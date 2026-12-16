@@ -17,7 +17,12 @@ function SheetClose({ ...props }: DialogPrimitive.Close.Props) {
   return <DialogPrimitive.Close data-slot="sheet-close" {...props} />;
 }
 
-function SheetContent({ className, children, ...props }: DialogPrimitive.Popup.Props) {
+function SheetContent({
+  className,
+  children,
+  size = 'default',
+  ...props
+}: DialogPrimitive.Popup.Props & { size?: 'default' | 'wide' }) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Backdrop
@@ -27,7 +32,8 @@ function SheetContent({ className, children, ...props }: DialogPrimitive.Popup.P
       <DialogPrimitive.Popup
         data-slot="sheet-content"
         className={cn(
-          'sheet-content fixed inset-y-0 right-0 z-50 flex w-[min(560px,100vw)] flex-col gap-4 overflow-y-auto border-l bg-surface p-6 text-popover-foreground outline-none duration-150 data-open:animate-in data-open:slide-in-from-right data-closed:animate-out data-closed:slide-out-to-right',
+          'sheet-content fixed inset-y-0 right-0 z-50 flex flex-col gap-4 overflow-y-auto border-l bg-surface p-6 text-popover-foreground outline-none duration-150 data-open:animate-in data-open:slide-in-from-right data-closed:animate-out data-closed:slide-out-to-right',
+          size === 'wide' ? 'w-[min(860px,100vw)]' : 'w-[min(560px,100vw)]',
           className,
         )}
         {...props}

@@ -18,7 +18,7 @@ import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { ArrowLeft, KeyRound, ShieldCheck, Wrench } from 'lucide-react';
-import { Action, Code, Empty, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
+import { Code, Empty, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
 import { Disclosure } from '../../components/shared/Disclosure.js';
 import { IdentitySettings } from './IdentitySettings.js';
 import { RequestableSettings } from './RequestableSettings.js';
@@ -43,10 +43,13 @@ export function WorkspacePage({
   onAccess: (profile: Profile) => void;
   onDiscovery: (profile: Profile) => void;
 }) {
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [showFootprint, setShowFootprint] = useState(false);
   const profile = useQuery({
     queryKey: ['profile', profileId],
     queryFn: () => api<Profile>(`/profiles/${profileId}`),
   });
+  const current = profile.data;
   const connections = useQuery({
     queryKey: ['connections'],
     queryFn: () => api<Connection[]>('/connections'),
@@ -58,20 +61,34 @@ export function WorkspacePage({
     queryFn: () =>
       api<{ tools: Tool[] }>(`/profiles/${profileId}/agent/catalog`).then((c) => c.tools),
   });
-  const tools = useQuery({ queryKey: ['tools'], queryFn: () => api<Tool[]>('/tools') });
+  // Secondary catalogs load lazily only when the Agent grants them or when 高级 is expanded.
+  const tools = useQuery({
+    queryKey: ['tools'],
+    queryFn: () => api<Tool[]>('/tools'),
+    enabled: advancedOpen,
+  });
   const content = useQuery({
     queryKey: ['catalog'],
     queryFn: () => api<ContentEntry[]>('/catalog'),
+    enabled: Boolean(current && (advancedOpen || current.contentIds.length > 0)),
   });
   const artifacts = useQuery({
     queryKey: ['artifacts'],
     queryFn: () => api<Artifact[]>('/artifacts'),
+    enabled: Boolean(current && (advancedOpen || current.artifactIds.length > 0)),
   });
-  const skills = useQuery({ queryKey: ['skills'], queryFn: () => api<Skill[]>('/skills') });
+  const skills = useQuery({
+    queryKey: ['skills'],
+    queryFn: () => api<Skill[]>('/skills'),
+    enabled: Boolean(current && (advancedOpen || current.skillVersionIds.length > 0)),
+  });
+  const footprint = useQuery({
+    queryKey: ['context-footprint', profileId],
+    queryFn: () => api<ContextFootprint>(`/profiles/${profileId}/context-footprint`),
+    enabled: showFootprint,
+  });
   const names = useConnectionNames();
   const deviceById = new Map(devices.data?.map((device) => [device.id, device]));
-  const [footprint, setFootprint] = useState<ContextFootprint>();
-  const current = profile.data;
   const groups = new Map<string, Tool[]>();
   for (const tool of agentTools.data ?? [])
     groups.set(tool.connectionId, [...(groups.get(tool.connectionId) ?? []), tool]);
@@ -84,7 +101,23 @@ export function WorkspacePage({
     <>
       <PageHeader
         title={current?.name ?? 'Agent 详情'}
-        badge={current ? <Badge variant="outline">第 {current.revision} 版</Badge> : null}
+        badge={
+          current ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="outline">第 {current.revision} 版</Badge>
+              {current.discoveryMode === 'search' ? (
+                <Badge variant="secondary">
+                  智能发现 ·{' '}
+                  {current.searchOptions.strategy === 'lexical'
+                    ? '本地词法'
+                    : current.searchOptions.strategy === 'hnsw'
+                      ? 'HNSW'
+                      : '精确向量'}
+                </Badge>
+              ) : null}
+            </div>
+          ) : null
+        }
         actions={
           <Button variant="ghost" onClick={onBack}>
             <ArrowLeft aria-hidden="true" /> 返回
@@ -191,26 +224,44 @@ export function WorkspacePage({
               <Link to="/activity" search={{ profileId: current.id }}>
                 查看此 Agent 的调用记录
               </Link>
-              <Action
-                action={async () =>
-                  setFootprint(
-                    await api<ContextFootprint>(`/profiles/${current.id}/context-footprint`),
-                  )
-                }
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={footprint.isFetching}
+                onClick={() => {
+                  if (showFootprint) void footprint.refetch();
+                  else setShowFootprint(true);
+                }}
               >
-                估算上下文 Token
-              </Action>
+                {footprint.isFetching
+                  ? '估算中…'
+                  : showFootprint
+                    ? '刷新 Token 估算'
+                    : '估算上下文 Token'}
+              </Button>
               <Button variant="outline" size="sm" onClick={() => onDiscovery(current)}>
                 {current.discoveryMode === 'search' ? '配置智能发现' : '开启智能发现'}
               </Button>
             </div>
-            {footprint ? (
+            {footprint.error ? (
+              <div className="mt-3">
+                <Feedback error={footprint.error} />
+              </div>
+            ) : null}
+            {footprint.data ? (
               <div className="mt-4">
-                <TokenFootprintCard footprint={footprint} onOptimize={() => onDiscovery(current)} />
+                <TokenFootprintCard
+                  footprint={footprint.data}
+                  onOptimize={() => onDiscovery(current)}
+                />
               </div>
             ) : null}
           </Card>
-          <Disclosure title="高级：临时授权、身份、可申请范围、任务与技术详情">
+          <Disclosure
+            title="高级：临时授权、身份、可申请范围、任务与技术详情"
+            open={advancedOpen}
+            onOpenChange={setAdvancedOpen}
+          >
             <div className="space-y-5">
               <ApprovalPanel profileId={profileId} />
               <Card className="panel padded">

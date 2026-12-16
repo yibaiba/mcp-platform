@@ -17,6 +17,7 @@ import { PageHeaderProvider } from './PageHeader.js';
 import { PageTabs } from './PageTabs.js';
 import { GettingStarted } from '../../features/onboarding/GettingStarted.js';
 import { CommandPalette, commandShortcut, useCommandShortcut } from './CommandPalette.js';
+import { Toaster } from './Toast.js';
 const noop = () => {};
 export function Shell() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -133,6 +134,7 @@ export function Shell() {
                 piEnabled={piEnabled}
                 onGuide={guide}
               />
+              <Toaster />
             </div>
           </div>
         )}

@@ -12,7 +12,7 @@ import './motion.css';
 import './style.css';
 initTheme();
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 5000, retry: false, refetchOnWindowFocus: true } },
+  defaultOptions: { queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: true } },
 });
 function RouteError({ error, reset }: { error: Error; reset: () => void }) {
   const chunkError =

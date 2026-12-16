@@ -151,6 +151,7 @@ export default function ToolsPage() {
                 <strong>
                   {tool.name}
                   {tool.unavailable ? <Status value="error" label="不可用" /> : null}
+                  {tool.definitionChangedAt ? <Status value="pending" label="定义已变更" /> : null}
                 </strong>
                 <small>
                   {connectionNames.get(tool.connectionId) ?? '未知连接'}

@@ -68,7 +68,11 @@ export default function ProfilesPage() {
   const navigate = useNavigate({ from: '/profiles' });
   const [drawer, setDrawer] = useState<Drawer>();
   const [key, setKey] = useState<IssuedAccess>();
-  const editing = drawer?.kind === 'edit' ? drawer.profile : undefined;
+  const drawerProfile =
+    drawer && 'profile' in drawer
+      ? (profiles.data?.find((item) => item.id === drawer.profile.id) ?? drawer.profile)
+      : undefined;
+  const editing = drawer?.kind === 'edit' ? drawerProfile : undefined;
   const close = () => setDrawer(undefined);
   useEffect(() => {
     // Onboarding links to #create-profile; open the drawer instead of scrolling to a form.
@@ -76,7 +80,6 @@ export default function ProfilesPage() {
     setDrawer({ kind: 'create' });
     void navigate({ hash: '', replace: true, search: (previous) => previous });
   }, [hash, navigate]);
-  const drawerProfile = drawer && 'profile' in drawer ? drawer.profile : undefined;
   const source =
     connections.data?.find((connection) => connection.id === connectionId) ??
     shares.data?.find((share) => share.connectionId === connectionId);
@@ -141,6 +144,15 @@ export default function ProfilesPage() {
                           ? `${activeKeys} 个密钥`
                           : '未生成密钥'}
                     {profile.deploymentState !== 'ready' ? ' · 批量配置待处理' : ''}
+                    {profile.discoveryMode === 'search'
+                      ? ` · 智能发现（${
+                          profile.searchOptions.strategy === 'lexical'
+                            ? '本地词法'
+                            : profile.searchOptions.strategy === 'hnsw'
+                              ? 'HNSW'
+                              : '精确向量'
+                        }）`
+                      : ''}
                     {tools.isSuccess && profile.toolIds.some((id) => !toolIdsKnown.has(id)) ? (
                       <span className="text-destructive">
                         {' '}
@@ -212,7 +224,13 @@ export default function ProfilesPage() {
           if (!open) close();
         }}
       >
-        <SheetContent>
+        <SheetContent
+          size={
+            drawer && ['discovery', 'edit', 'create', 'catalog'].includes(drawer.kind)
+              ? 'wide'
+              : 'default'
+          }
+        >
           <SheetHeader>
             <SheetTitle>
               {drawer?.kind === 'create'

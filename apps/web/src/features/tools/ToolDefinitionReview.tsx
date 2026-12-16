@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
 import { api, type PendingToolReview } from '../../lib/api.js';
 import { Button } from '../../components/ui/button.js';
@@ -12,6 +12,7 @@ import {
   SheetTitle,
 } from '../../components/ui/sheet.js';
 import { Action, Feedback } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 
 const FIELD_LABELS: Record<PendingToolReview['diff'][number]['field'], string> = {
   title: '显示标题 (title)',
@@ -30,7 +31,6 @@ function formatDiffValue(value: unknown): string {
 /** Surfaces upstream tool definition drift (Rug-Pull protection) with field-level Before/After diff and explicit approval. */
 export function ToolDefinitionReview() {
   const [open, setOpen] = useState(false);
-  const queryClient = useQueryClient();
   const reviews = useQuery({
     queryKey: ['pending-tool-reviews'],
     queryFn: () => api<PendingToolReview[]>('/tools/pending-reviews'),
@@ -58,7 +58,7 @@ export function ToolDefinitionReview() {
         </Button>
       </div>
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent>
+        <SheetContent size="wide">
           <SheetHeader>
             <SheetTitle>工具定义变更复核（防 Rug-Pull）</SheetTitle>
             <SheetDescription>
@@ -114,12 +114,16 @@ export function ToolDefinitionReview() {
                 )}
 
                 <Action
+                  invalidate={[
+                    ['pending-tool-reviews'],
+                    ['tools'],
+                    ['connections'],
+                    ['context-footprint'],
+                  ]}
                   action={async () => {
                     await api(`/tools/${item.id}/approve-definition`, { method: 'POST' });
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ['pending-tool-reviews'] }),
-                      queryClient.invalidateQueries({ queryKey: ['tools'] }),
-                    ]);
+                    toast.success(`已确认「${item.name}」的新定义并放行`);
+                    if (items.length <= 1) setOpen(false);
                   }}
                 >
                   确认新定义并放行

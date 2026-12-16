@@ -2,7 +2,16 @@ import { useState } from 'react';
 import { connectorPresets } from '@platform/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Info, KeyRound, LoaderCircle, MoreHorizontal, RefreshCw, Settings2 } from 'lucide-react';
+import {
+  Info,
+  KeyRound,
+  LoaderCircle,
+  MoreHorizontal,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+} from 'lucide-react';
+import { toast } from '../../components/shared/Toast.js';
 import { api, type Connection, type Device } from '../../lib/api.js';
 import { InlineStatus, Status } from '../../components/shared/Controls.js';
 import { Hint } from '../../components/ui/tooltip.js';
@@ -70,10 +79,12 @@ export function ConnectionItem({
       const result = await operation.action();
       if (operation.inspect)
         onInspect({ title: `${connection.name} · ${operation.label}`, result });
-      else
-        setMessage(
-          operation.label === '刷新工具列表' ? '工具列表已刷新' : `${operation.label}已完成`,
-        );
+      else {
+        const text =
+          operation.label === '刷新工具列表' ? '工具列表已刷新' : `${operation.label}已完成`;
+        setMessage(text);
+        toast.success(`${connection.name}：${text}`);
+      }
     } catch (error) {
       setFailure({
         label: operation.label,
@@ -120,6 +131,18 @@ export function ConnectionItem({
                     : undefined
               }
             />
+            {connection.pinToolDefinitions ? (
+              <Hint content="已开启防 Rug-Pull 锁定：上游静默修改工具定义后将暂停调用，待人工复核确认">
+                <span
+                  tabIndex={0}
+                  className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                  aria-label="已开启防篡改锁定"
+                >
+                  <ShieldCheck size={12} aria-hidden="true" />
+                  已锁定
+                </span>
+              </Hint>
+            ) : null}
             <Hint content={`${executionLocation(connection, devices)} · ${identity}`}>
               <span
                 tabIndex={0}

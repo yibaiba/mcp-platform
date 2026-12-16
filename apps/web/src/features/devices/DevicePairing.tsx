@@ -9,6 +9,7 @@ import { Disclosure } from '../../components/shared/Disclosure.js';
 import { OriginNotice } from '../../components/shared/OriginNotice.js';
 import { Code, date, Feedback, Field, Form, value } from '../../components/shared/Controls.js';
 import { api, json, type Device } from '../../lib/api.js';
+import { toast } from '../../components/shared/Toast.js';
 import { useMe } from '../../lib/me.js';
 import { DeviceInstaller } from './DeviceInstaller.js';
 
@@ -51,10 +52,14 @@ export function DevicePairing({
 
   const onlineDevice = pairing ? findOnlineDevice(polled.data ?? devices, pairing) : undefined;
 
+  const onlineDeviceId = onlineDevice?.id;
+  const onlineDeviceName = onlineDevice?.name;
+
   useEffect(() => {
-    if (!onlineDevice) return;
+    if (!onlineDeviceId || !onlineDeviceName) return;
+    toast.success(`设备「${onlineDeviceName}」已配对并上线`);
     void queryClient.invalidateQueries({ queryKey: ['devices'] });
-  }, [onlineDevice, queryClient]);
+  }, [onlineDeviceId, onlineDeviceName, queryClient]);
 
   async function copyText(kind: 'origin' | 'code', text: string) {
     setCopiedField(undefined);
@@ -62,6 +67,7 @@ export function DevicePairing({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(kind);
+      toast.success(kind === 'code' ? '配对码已复制' : '平台地址已复制');
     } catch (error) {
       setCopyError(error instanceof Error ? error : new Error(String(error)));
     }

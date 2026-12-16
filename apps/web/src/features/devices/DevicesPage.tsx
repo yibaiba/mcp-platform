@@ -210,7 +210,7 @@ export default function DevicesPage() {
         ) : null}
       </Card>
       <Sheet open={adding} onOpenChange={setAdding}>
-        <SheetContent>
+        <SheetContent size="wide">
           <SheetHeader>
             <SheetTitle>添加设备</SheetTitle>
             <SheetDescription>在要控制的电脑上安装连接器并配对。</SheetDescription>

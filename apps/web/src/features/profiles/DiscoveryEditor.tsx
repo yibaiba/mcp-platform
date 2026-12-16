@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { CheckChoice } from '../../components/shared/CheckChoice.js';
 import { Action, Code, Field, Form, value } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 export function DiscoveryEditor({
   profile,
   tools,
@@ -24,6 +25,12 @@ export function DiscoveryEditor({
     <div className="grid gap-4">
       <Form
         label="保存发现配置"
+        invalidate={[
+          ['profiles'],
+          ['profile', profile.id],
+          ['tools', profile.id],
+          ['context-footprint', profile.id],
+        ]}
         submit={async (data) => {
           await api(`/profiles/${profile.id}`, {
             method: 'PUT',
@@ -74,6 +81,13 @@ export function DiscoveryEditor({
                     : profile.embedding,
             }),
           });
+          toast.success(
+            mode === 'search'
+              ? strategy === 'lexical'
+                ? '已开启免 Embedding 本地词法发现'
+                : '已保存智能发现配置'
+              : '已切换为直接目录',
+          );
           close();
         }}
       >
@@ -288,21 +302,25 @@ export function DiscoveryEditor({
             以下操作使用已保存配置及当前管理身份，不执行业务工具。Agent 凭据拥有独立索引作用域。
           </p>
           <Action
+            invalidate={false}
             action={async () => setInspection(await api(`/profiles/${profile.id}/search-index`))}
           >
             检查索引
           </Action>
           <Action
-            action={async () =>
+            invalidate={false}
+            action={async () => {
               setInspection(
                 await api(`/profiles/${profile.id}/search-index/rebuild`, { method: 'POST' }),
-              )
-            }
+              );
+              toast.success('当前身份索引已重建');
+            }}
           >
             重建当前身份索引
           </Action>
           <Form
             label="测试已保存检索配置"
+            invalidate={false}
             submit={async (data) =>
               setInspection(
                 await api(`/profiles/${profile.id}/search-test`, {
@@ -326,6 +344,7 @@ export function DiscoveryEditor({
         关闭
       </Button>
       <Action
+        invalidate={false}
         action={async () =>
           setFootprint(await api<ContextFootprint>(`/profiles/${profile.id}/context-footprint`))
         }
