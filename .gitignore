@@ -60,6 +60,9 @@ connector/internal/localhttp/assets/*
 
 # Local agent & scratch tooling
 .agents/
+.claude/
 .codex/
+.cursor/
 .lattice/
+.pi/
 scripts/verify-share-loading-browser.mts
