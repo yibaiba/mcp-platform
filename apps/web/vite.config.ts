@@ -3,6 +3,19 @@ import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+function getNodeModulePackage(id: string): string | undefined {
+  const normalized = id.replaceAll('\\', '/');
+  const marker = '/node_modules/';
+  const index = normalized.lastIndexOf(marker);
+  if (index === -1) return undefined;
+  const rest = normalized.slice(index + marker.length);
+  if (rest.startsWith('@')) {
+    const [scope, name] = rest.split('/');
+    return scope && name ? `${scope}/${name}` : undefined;
+  }
+  return rest.split('/')[0] || undefined;
+}
+
 export default defineConfig({
   plugins: [tailwindcss(), tanstackRouter({ autoCodeSplitting: true }), react()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
@@ -10,13 +23,14 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (!id.includes('node_modules')) return undefined;
-          if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/'))
-            return 'vendor-react';
-          if (id.includes('/@tanstack/')) return 'vendor-tanstack';
-          if (id.includes('/@base-ui/')) return 'vendor-baseui';
-          if (id.includes('/better-auth/')) return 'vendor-auth';
-          if (id.includes('/lucide-react/')) return 'vendor-icons';
+          const pkg = getNodeModulePackage(id);
+          if (!pkg) return undefined;
+          if (pkg === 'react' || pkg === 'react-dom' || pkg === 'scheduler') return 'vendor-react';
+          if (pkg.startsWith('@tanstack/')) return 'vendor-tanstack';
+          if (pkg.startsWith('@base-ui/')) return 'vendor-baseui';
+          if (pkg === 'better-auth' || pkg.startsWith('@better-auth/') || pkg === 'better-call')
+            return 'vendor-auth';
+          if (pkg === 'lucide-react') return 'vendor-icons';
           return undefined;
         },
       },

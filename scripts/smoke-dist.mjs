@@ -1,8 +1,36 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+function assertAcyclicWebChunks(assetsDir) {
+  if (!existsSync(assetsDir)) return;
+  const files = readdirSync(assetsDir).filter((file) => file.endsWith('.js'));
+  const graph = new Map();
+  for (const file of files) {
+    const code = readFileSync(join(assetsDir, file), 'utf8');
+    const imports = [
+      ...code.matchAll(/(?:import|export)\s*(?:[^"']*from\s*)?["']\.\/([^"']+\.js)["']/g),
+    ].map((match) => match[1]);
+    graph.set(file, [...new Set(imports)]);
+  }
+  const visiting = new Set();
+  const visited = new Set();
+  function dfs(node, stack) {
+    if (visiting.has(node)) {
+      throw new Error(`Circular web chunk dependency detected: ${[...stack, node].join(' -> ')}`);
+    }
+    if (visited.has(node)) return;
+    visiting.add(node);
+    for (const next of graph.get(node) ?? []) dfs(next, [...stack, node]);
+    visiting.delete(node);
+    visited.add(node);
+  }
+  for (const file of files) dfs(file, []);
+}
+
+assertAcyclicWebChunks(join(process.cwd(), 'apps/web/dist/assets'));
 
 const databaseUrl =
   process.env.SMOKE_DATABASE_URL || process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
