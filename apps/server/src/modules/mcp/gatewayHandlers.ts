@@ -115,49 +115,64 @@ export async function createGatewayServer(
       if (profile.discoveryMode !== 'code')
         throw new AppError('CODE_MODE_DISABLED', '当前 Agent 未开启 Code Mode（沙箱代码编排）', 409);
       const parsed = codeModeInput.parse(request.params.arguments ?? {});
-      const output = await executeCodeMode({
-        code: parsed.code,
-        timeoutMs: parsed.timeoutMs,
-        signal: context.mcpReq.signal,
-        search: (query, limit) =>
-          input.profiles.discovery.read(principal.ownerId, {
-            profileId: principal.profileId,
-            name: 'platform_tools_search',
-            arguments: { query, ...(limit !== undefined ? { limit } : {}) },
-          }),
-        definition: (toolId) =>
-          input.profiles.discovery.read(principal.ownerId, {
-            profileId: principal.profileId,
-            name: 'platform_tools_definition',
-            arguments: { toolId },
-          }),
-        call: async (toolId, args) => {
-          await input.profiles.access!.assert(access(), 'toolIds', toolId);
-          return input.invocations
-            .dispatch({
-              ...access(),
-              toolId,
-              arguments: args,
-              ...(input.era === 'legacy'
-                ? { signal: context.mcpReq.signal }
-                : { requestSignal: context.mcpReq.signal }),
-            })
-            .catch((error: unknown) => {
-              if (error instanceof AppError && error.code === 'CONNECTION_UNAVAILABLE')
-                return {
-                  isError: true,
-                  content: [
-                    { type: 'text' as const, text: `CONNECTION_UNAVAILABLE: ${error.message}` },
-                  ],
-                };
-              throw error;
-            });
-        },
-      });
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(output, null, 2) }],
-        structuredContent: output,
-      };
+      try {
+        const output = await executeCodeMode({
+          code: parsed.code,
+          timeoutMs: parsed.timeoutMs,
+          signal: context.mcpReq.signal,
+          search: (query, limit) =>
+            execution(() =>
+              input.profiles.discovery.read(principal.ownerId, {
+                profileId: principal.profileId,
+                name: 'platform_tools_search',
+                arguments: { query, ...(limit !== undefined ? { limit } : {}) },
+              }),
+            ),
+          definition: (toolId) =>
+            execution(() =>
+              input.profiles.discovery.read(principal.ownerId, {
+                profileId: principal.profileId,
+                name: 'platform_tools_definition',
+                arguments: { toolId },
+              }),
+            ),
+          call: (toolId, args) =>
+            execution(async () => {
+              await input.profiles.access!.assert(access(), 'toolIds', toolId);
+              return input.invocations
+                .dispatch({
+                  ...access(),
+                  toolId,
+                  arguments: args,
+                  ...(input.era === 'legacy'
+                    ? { signal: context.mcpReq.signal }
+                    : { requestSignal: context.mcpReq.signal }),
+                })
+                .catch((error: unknown) => {
+                  if (error instanceof AppError && error.code === 'CONNECTION_UNAVAILABLE')
+                    return {
+                      isError: true,
+                      content: [
+                        { type: 'text' as const, text: `CONNECTION_UNAVAILABLE: ${error.message}` },
+                      ],
+                    };
+                  throw error;
+                });
+            }),
+        });
+        return {
+          content: [{ type: 'text' as const, text: JSON.stringify(output, null, 2) }],
+          structuredContent: output,
+        };
+      } catch (error) {
+        if (error instanceof AppError && error.code.startsWith('CODE_MODE_')) {
+          return {
+            isError: true,
+            content: [{ type: 'text' as const, text: `${error.code}: ${error.message}` }],
+          };
+        }
+        throw error;
+      }
     }
     if (name === 'platform_permissions_catalog')
       return {
