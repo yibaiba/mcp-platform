@@ -226,7 +226,7 @@ export function CommandPalette({
                       role="option"
                       aria-selected={index === active}
                       className="command-item"
-                      onMouseMove={() => setActive(index)}
+                      onMouseEnter={() => setActive(index)}
                       onClick={() => run(command)}
                     >
                       <command.icon size={16} aria-hidden="true" />

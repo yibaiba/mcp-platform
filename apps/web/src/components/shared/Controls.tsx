@@ -10,7 +10,7 @@ import {
   type FormEvent,
 } from 'react';
 import { PageHeader } from './PageHeader.js';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CircleCheck, LoaderCircle, ShieldAlert, type LucideIcon } from 'lucide-react';
 import { ConfirmDialog, type Confirmation } from './ConfirmDialog.js';
@@ -250,20 +250,25 @@ export function Action({
   children,
   action,
   danger = false,
+  disabled = false,
   confirmation,
   onError,
   variant,
   confirmed = false,
+  invalidate,
 }: {
   children: ReactNode;
   action: () => Promise<unknown>;
   danger?: boolean;
+  disabled?: boolean;
   confirmation?: Confirmation;
   /** Lets the caller show the failure elsewhere, for example under the owning row. */
   onError?: (error: Error | null) => void;
   variant?: 'outline' | 'ghost' | 'default' | 'destructive';
   /** The surrounding UI already asked the user to confirm (inline confirmation step). */
   confirmed?: boolean;
+  /** Explicit query keys to invalidate after completion, or `false` for read-only actions. */
+  invalidate?: QueryKey[] | false;
 }) {
   const [confirming, setConfirming] = useState(false);
   const query = useQueryClient();
@@ -272,6 +277,7 @@ export function Action({
   if (import.meta.env.DEV && danger && !confirmation && !confirmed)
     console.warn('Destructive Action rendered without confirmation:', children);
   async function run() {
+    if (disabled || busy) return;
     setBusy(true);
     setError(null);
     onError?.(null);
@@ -283,7 +289,9 @@ export function Action({
       else setError(failure);
     } finally {
       // Failed connection attempts also persist a new diagnostic status.
-      await query.invalidateQueries();
+      if (invalidate === undefined) await query.invalidateQueries();
+      else if (invalidate !== false)
+        await Promise.all(invalidate.map((queryKey) => query.invalidateQueries({ queryKey })));
       setBusy(false);
     }
   }
@@ -291,7 +299,7 @@ export function Action({
     <span className="action">
       <Button
         variant={variant ?? (danger ? 'destructive' : 'outline')}
-        disabled={busy}
+        disabled={disabled || busy}
         aria-busy={busy}
         type="button"
         onClick={() => (confirmation ? setConfirming(true) : void run())}
@@ -344,6 +352,7 @@ export function Form({
   onDirtyChange,
   onChange,
   onInvalid,
+  invalidate,
 }: {
   children: ReactNode;
   submit: (data: FormData) => Promise<unknown>;
@@ -356,6 +365,8 @@ export function Form({
   onDirtyChange?: (dirty: boolean) => void;
   onChange?: () => void;
   onInvalid?: (event: FormEvent<HTMLFormElement>) => void;
+  /** Explicit query keys to invalidate after submit, or `false` for read-only forms (search/preview). */
+  invalidate?: QueryKey[] | false;
 }) {
   const query = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -385,7 +396,9 @@ export function Form({
     setFeedback(undefined);
     try {
       await submit(data);
-      await query.invalidateQueries();
+      if (invalidate === undefined) await query.invalidateQueries();
+      else if (invalidate !== false)
+        await Promise.all(invalidate.map((queryKey) => query.invalidateQueries({ queryKey })));
       setFeedback({ version: feedbackVersion, outcome: 'success' });
     } catch (error) {
       setFeedback({

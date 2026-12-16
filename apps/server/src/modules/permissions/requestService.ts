@@ -40,8 +40,11 @@ export class RequestService {
     },
   ) {
     deps.access.onChanged(async () => {
-      for (const row of await deps.db.select({ id: profiles.id }).from(profiles))
-        await this.reconcile(row.id);
+      const pendingProfiles = await deps.db
+        .selectDistinct({ id: permissionRequests.profileId })
+        .from(permissionRequests)
+        .where(eq(permissionRequests.status, 'pending'));
+      for (const row of pendingProfiles) await this.reconcile(row.id);
     });
   }
   async catalog(access: Access) {

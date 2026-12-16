@@ -25,9 +25,9 @@ func (s *Service) bundleRequest(ctx context.Context, request model.Request, remo
 			}
 		}
 		if remote {
-			return s.options.Bundles.Install(request.Content)
+			return s.options.Bundles.InstallContext(ctx, request.Content)
 		}
-		return s.bundleMutation(ctx, func() (any, error) { return s.options.Bundles.Install(request.Content) })
+		return s.bundleMutation(ctx, func() (any, error) { return s.options.Bundles.InstallContext(ctx, request.Content) })
 	case "mcpb.list":
 		return s.options.Bundles.List()
 	case "mcpb.remove":

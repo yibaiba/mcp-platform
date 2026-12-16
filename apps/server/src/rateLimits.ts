@@ -19,6 +19,7 @@ const authPaths = [
   /^\/api\/v1\/oauth\/(register|authorize|token|revoke)$/,
   /^\/api\/v1\/cli\/(authorize|token)$/,
   /^\/api\/v1\/devices\/pair$/,
+  /^\/_apps\/(sandbox|frames)$/,
 ];
 
 /**

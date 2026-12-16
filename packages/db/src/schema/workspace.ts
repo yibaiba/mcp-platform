@@ -1,4 +1,13 @@
-import { pgTable, text, uuid, jsonb, integer, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  text,
+  uuid,
+  jsonb,
+  integer,
+  timestamp,
+  uniqueIndex,
+  index,
+} from 'drizzle-orm/pg-core';
 import type { PermissionSet } from '@platform/contracts';
 import { user } from './auth.js';
 import { profiles } from './platform.js';
@@ -31,24 +40,33 @@ export const permissionRequests = pgTable(
   },
   (t) => [
     uniqueIndex('permission_request_idempotency').on(t.profileId, t.subject, t.idempotencyKey),
+    index('permission_requests_status_profile').on(t.status, t.profileId),
+    index('permission_requests_owner').on(t.ownerId),
   ],
 );
-export const temporaryGrants = pgTable('temporary_grants', {
-  id: uuid('id').primaryKey(),
-  ownerId: owner(),
-  profileId: uuid('profile_id')
-    .notNull()
-    .references(() => profiles.id, { onDelete: 'cascade' }),
-  subject: text('subject').notNull(),
-  taskId: uuid('task_id'),
-  requestId: uuid('request_id').unique(),
-  profileRevision: integer('profile_revision').notNull(),
-  bindings: jsonb('bindings').$type<Record<string, string>>().notNull(),
-  permissions: jsonb('permissions').$type<PermissionSet>().notNull(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: created(),
-});
+export const temporaryGrants = pgTable(
+  'temporary_grants',
+  {
+    id: uuid('id').primaryKey(),
+    ownerId: owner(),
+    profileId: uuid('profile_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    subject: text('subject').notNull(),
+    taskId: uuid('task_id'),
+    requestId: uuid('request_id').unique(),
+    profileRevision: integer('profile_revision').notNull(),
+    bindings: jsonb('bindings').$type<Record<string, string>>().notNull(),
+    permissions: jsonb('permissions').$type<PermissionSet>().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: created(),
+  },
+  (t) => [
+    index('temporary_grants_lookup').on(t.ownerId, t.profileId, t.subject, t.expiresAt),
+    index('temporary_grants_owner_expires').on(t.ownerId, t.expiresAt),
+  ],
+);
 export const workspaceEvents = pgTable(
   'workspace_events',
   {

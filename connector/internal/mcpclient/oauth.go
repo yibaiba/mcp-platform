@@ -52,9 +52,13 @@ func (m *Manager) OAuthRequest(ctx context.Context, raw json.RawMessage) (any, e
 		return nil, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
+	const maxOAuthBodyBytes = 4 << 20
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxOAuthBodyBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > maxOAuthBodyBytes {
+		return nil, fmt.Errorf("OAuth response body exceeds size limit")
 	}
 	headers := map[string]string{}
 	for _, name := range []string{"Content-Type", "WWW-Authenticate", "Location"} {

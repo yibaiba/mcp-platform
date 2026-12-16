@@ -37,10 +37,12 @@ export const logInput = z
 export type LogInput = z.infer<typeof logInput>;
 export type LogEntry = typeof systemLogs.$inferSelect;
 
+const MAX_RECORDED_FAILURES = 100;
 export class SystemLogger {
   private readonly pending = new Set<Promise<unknown>>();
   private readonly failures: unknown[] = [];
   private readonly listeners = new Set<(entry: LogEntry) => void>();
+  private readonly streamClosers = new Set<() => void>();
   constructor(
     private readonly effects: {
       persist: (input: LogInput) => Promise<LogEntry>;
@@ -77,6 +79,7 @@ export class SystemLogger {
     this.pending.add(pending);
     void pending
       .catch((error: unknown) => {
+        if (this.failures.length >= MAX_RECORDED_FAILURES) this.failures.shift();
         this.failures.push(error);
       })
       .finally(() => this.pending.delete(pending));
@@ -86,9 +89,17 @@ export class SystemLogger {
     if (this.failures.length)
       throw new AggregateError(this.failures.splice(0), '系统日志持久化失败');
   }
-  subscribe(listener: (entry: LogEntry) => void) {
+  subscribe(listener: (entry: LogEntry) => void, onClose?: () => void) {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    if (onClose) this.streamClosers.add(onClose);
+    return () => {
+      this.listeners.delete(listener);
+      if (onClose) this.streamClosers.delete(onClose);
+    };
+  }
+  closeStreams() {
+    for (const closer of [...this.streamClosers]) closer();
+    this.streamClosers.clear();
   }
 }
 export type DiagnosticLogger = Pick<SystemLogger, 'report'>;

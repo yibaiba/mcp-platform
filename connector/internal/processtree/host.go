@@ -43,10 +43,12 @@ func HostCommand(command *exec.Cmd, grace time.Duration) error {
 	go func() { exited <- tree.Wait() }()
 	select {
 	case <-ctx.Done():
+		_ = input.Close()
 		return tree.Stop(grace)
 	case err := <-copied:
 		return errors.Join(err, tree.Stop(grace))
 	case err := <-exited:
+		_ = input.Close()
 		return errors.Join(err, tree.Stop(grace))
 	}
 }

@@ -257,6 +257,13 @@ export class ShareService extends ShareAccess {
       contentIds: [...new Set(value.contentIds)],
     };
     const { team, touched } = await this.db.transaction(async (tx) => {
+      // Lock the parent connection row before touching team/member rows so concurrent
+      // direct-share revocations see a newly created team share instead of racing on a phantom row.
+      await tx
+        .select({ id: connections.id })
+        .from(connections)
+        .where(eq(connections.id, connectionId))
+        .for('no key update');
       const [existing] = await tx
         .select()
         .from(connectionTeamShares)
@@ -372,22 +379,29 @@ export class ShareService extends ShareAccess {
     checkpoint?: (db: Pick<Database, 'update'>) => Promise<unknown>;
   }) {
     const outcome = await this.db.transaction(async (tx) => {
+      const [locatedRow] = await tx
+        .select()
+        .from(connectionShares)
+        .where(and(eq(connectionShares.id, input.id), eq(connectionShares.ownerId, input.ownerId)));
+      const located = requireValue(locatedRow);
+      // Lock order: connections (share) -> connection_team_shares (share) -> connection_shares (update).
+      await tx
+        .select({ id: connections.id })
+        .from(connections)
+        .where(eq(connections.id, located.connectionId))
+        .for('share');
+      // Match team edits/revocation: lock the parent before locking any member copy.
+      const [parent] = await tx
+        .select()
+        .from(connectionTeamShares)
+        .where(eq(connectionTeamShares.connectionId, located.connectionId))
+        .for('share');
+      const team = parent?.revoked ? undefined : parent;
       const [current] = await tx
         .select()
         .from(connectionShares)
         .where(and(eq(connectionShares.id, input.id), eq(connectionShares.ownerId, input.ownerId)))
         .for('update');
-      const [team] = current
-        ? await tx
-            .select()
-            .from(connectionTeamShares)
-            .where(
-              and(
-                eq(connectionTeamShares.connectionId, current.connectionId),
-                eq(connectionTeamShares.revoked, false),
-              ),
-            )
-        : [];
       // Revoking a direct grant of someone who is also in an active team grant leaves them
       // with the team grant (4A: direct wins only while it exists). Revoking a team copy
       // excludes that account from the team grant.

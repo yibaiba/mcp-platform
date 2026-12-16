@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/coder/websocket"
 	"log"
+	"math/rand/v2"
 	"mcplatform/connector/internal/config"
 	"mcplatform/connector/internal/mcpclient"
 	"net/http"
@@ -44,28 +45,55 @@ func (r *Runner) report(phase string, err error) {
 	r.Changed(state)
 }
 
+const (
+	wsWriteTimeout = 15 * time.Second
+	wsPingTimeout  = 10 * time.Second
+	// Fits a 50 MiB MCPB archive base64-encoded (~66.7 MiB) plus JSON envelope.
+	wsReadLimit           = 72 << 20
+	maxReconnectDelay     = 30 * time.Second
+	maxConcurrentRequests = 64
+)
+
 func (r *Runner) Run(ctx context.Context) error {
+	delay := ReconnectDelay
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		err := r.session(ctx)
+		connectedAt := time.Time{}
+		err := r.session(ctx, func() { connectedAt = time.Now() })
 		if handler, ok := r.Handler.(interface{ Disconnected() error }); ok {
 			err = errors.Join(err, handler.Disconnected())
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
+		if !connectedAt.IsZero() && time.Since(connectedAt) >= 30*time.Second {
+			delay = ReconnectDelay
+		}
+		wait := delay
+		var originMismatch *OriginMismatchError
+		if errors.As(err, &originMismatch) && wait < maxReconnectDelay {
+			wait = maxReconnectDelay
+		}
+		jitter := time.Duration(rand.Int64N(int64(wait/4) + 1))
+		sleep := wait + jitter
 		r.report("reconnecting", err)
-		r.Logger.Printf("device channel disconnected: %v; reconnecting in %s; requests are not replayed", err, ReconnectDelay)
+		r.Logger.Printf("device channel disconnected: %v; reconnecting in %s; requests are not replayed", err, sleep)
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(ReconnectDelay):
+		case <-time.After(sleep):
+		}
+		if delay < maxReconnectDelay {
+			delay *= 2
+			if delay > maxReconnectDelay {
+				delay = maxReconnectDelay
+			}
 		}
 	}
 }
-func (r *Runner) session(parent context.Context) error {
+func (r *Runner) session(parent context.Context, onConnected func()) error {
 	r.report("connecting", nil)
 	u, err := config.ValidateServer(r.Config.Server)
 	if err != nil {
@@ -88,7 +116,7 @@ func (r *Runner) session(parent context.Context) error {
 	if err = r.authenticate(parent, conn); err != nil {
 		return err
 	}
-	conn.SetReadLimit(-1)
+	conn.SetReadLimit(wsReadLimit)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	hostname, err := os.Hostname()
@@ -101,6 +129,9 @@ func (r *Runner) session(parent context.Context) error {
 	}
 	if err = r.send(ctx, conn, map[string]any{"v": 1, "type": "hello", "os": runtime.GOOS, "version": Version, "hostname": hostname, "capabilities": capabilities}); err != nil {
 		return err
+	}
+	if onConnected != nil {
+		onConnected()
 	}
 	r.report("connected", nil)
 	if handler, ok := r.Handler.(interface{ SetLocalNotifier(func()) }); ok {
@@ -131,7 +162,9 @@ func (r *Runner) send(ctx context.Context, conn *websocket.Conn, value any) erro
 	if err != nil {
 		return err
 	}
-	return conn.Write(ctx, websocket.MessageText, data)
+	writeCtx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
+	defer cancel()
+	return conn.Write(writeCtx, websocket.MessageText, data)
 }
 func (r *Runner) heartbeat(ctx context.Context, conn *websocket.Conn) {
 	ticker := time.NewTicker(HeartbeatInterval)
@@ -141,6 +174,14 @@ func (r *Runner) heartbeat(ctx context.Context, conn *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, wsPingTimeout)
+			pingErr := conn.Ping(pingCtx)
+			cancel()
+			if pingErr != nil {
+				r.Logger.Printf("heartbeat ping: %v", pingErr)
+				conn.CloseNow()
+				return
+			}
 			if err := r.send(ctx, conn, map[string]any{"v": 1, "type": "heartbeat", "services": r.Handler.Status()}); err != nil {
 				r.Logger.Printf("heartbeat: %v", err)
 				conn.CloseNow()
@@ -152,6 +193,7 @@ func (r *Runner) heartbeat(ctx context.Context, conn *websocket.Conn) {
 func (r *Runner) read(ctx context.Context, conn *websocket.Conn) error {
 	var mu sync.Mutex
 	active := map[string]context.CancelFunc{}
+	slots := make(chan struct{}, maxConcurrentRequests)
 	var workers sync.WaitGroup
 	defer func() {
 		mu.Lock()
@@ -190,6 +232,14 @@ func (r *Runner) read(ctx context.Context, conn *websocket.Conn) error {
 			defer workers.Done()
 			defer cancel()
 			defer func() { mu.Lock(); delete(active, msg.ID); mu.Unlock() }()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-callCtx.Done():
+				response := Result{V: 1, Type: "result", ID: msg.ID, Error: executionError(callCtx, callCtx.Err())}
+				_ = r.send(ctx, conn, response)
+				return
+			}
 			result, err := r.Handler.Execute(callCtx, msg.Method, msg.Params)
 			response := Result{V: 1, Type: "result", ID: msg.ID, Result: result}
 			if err != nil {

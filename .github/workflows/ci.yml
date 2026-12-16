@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -33,6 +37,13 @@ jobs:
         run: |
           corepack enable
           corepack prepare pnpm@10.12.4 --activate
+          printf 'PNPM_STORE_DIR=%s\n' "$(pnpm store path --silent)" >> "$GITHUB_ENV"
+      - name: Restore pnpm store cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PNPM_STORE_DIR }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
       - name: Frozen install
         run: node scripts/check.mjs 300 pnpm install --frozen-lockfile
       - name: Start isolated test database
@@ -52,8 +63,10 @@ jobs:
           node scripts/check.mjs 60 pnpm db:migrate
           node scripts/check.mjs 60 pnpm db:migrate
       - name: Type checking
+        if: matrix.node == '24'
         run: node scripts/check.mjs 120 pnpm check-types
       - name: Lint
+        if: matrix.node == '24'
         run: node scripts/check.mjs 120 pnpm lint
       - name: Production build
         env:
@@ -69,6 +82,7 @@ jobs:
       - name: Pi bridge without inference
         run: pnpm test:pi
       - name: Go tests and vet
+        if: matrix.node == '24'
         working-directory: connector
         run: |
           node ../scripts/check.mjs 60 go test -timeout 60s ./...
@@ -152,6 +166,14 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - uses: docker/setup-buildx-action@v4
+      - name: Image metadata
+        if: github.event_name == 'release'
+        id: metadata
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=sha-${{ github.sha }}-${{ matrix.arch }}
       - name: Build image for acceptance
         uses: docker/build-push-action@v7
         with:
@@ -163,6 +185,7 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           load: true
           tags: mcp-platform:local
+          labels: ${{ github.event_name == 'release' && steps.metadata.outputs.labels || '' }}
           cache-from: type=gha,scope=${{ matrix.cache }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
       - name: Verify this repository's packaged application
@@ -184,29 +207,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Image metadata
-        if: github.event_name == 'release'
-        id: metadata
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=sha-${{ github.sha }}-${{ matrix.arch }}
       - name: Publish verified architecture image
         if: github.event_name == 'release'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: app
-          build-args: |
-            PLATFORM_COMMIT=${{ github.sha }}
-            PLATFORM_RELEASE_TAG=${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
-          platforms: linux/${{ matrix.arch }}
-          push: true
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.cache }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
+        env:
+          TAGS: ${{ steps.metadata.outputs.tags }}
+        run: |
+          for tag in $TAGS; do
+            docker tag mcp-platform:local "$tag"
+            docker push "$tag"
+          done
 
   publish:
     name: Publish multi-platform image

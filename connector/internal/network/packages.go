@@ -76,9 +76,13 @@ func queryPackage(ctx context.Context, p Package, client interface {
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("package source returned HTTP %d", res.StatusCode)
 	}
-	data, err := io.ReadAll(res.Body)
+	const maxPackageResponseBytes = 16 << 20
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxPackageResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("package source response read failed")
+	}
+	if len(data) > maxPackageResponseBytes {
+		return nil, fmt.Errorf("package source response exceeds size limit")
 	}
 	if p.Ecosystem == "npm" {
 		return npmVersions(data)

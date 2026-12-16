@@ -110,7 +110,7 @@ test('env: empty Compose values fall back to defaults; 0 turns a limit off', asy
     PUBLIC_URL: 'http://localhost:4300',
     WEB_ORIGIN: 'http://localhost:4301',
     BETTER_AUTH_SECRET: 'x'.repeat(32),
-    ENCRYPTION_KEY: 'k',
+    ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
     DEVICE_AUTH_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
   };
   const empty = envSchema.parse({

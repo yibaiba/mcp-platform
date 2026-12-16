@@ -116,7 +116,7 @@ export function ToolRunner({
         <Field label="参数（JSON 对象）">
           <Textarea name="args" defaultValue="{}" rows={8} required />
         </Field>
-        <Disclosure title="高级">
+        <Disclosure keepMounted title="高级">
           <Field label="交互等待截止时间" hint="留空不限制等待用户补充信息的时间。">
             <Input name="deadline" type="datetime-local" />
           </Field>

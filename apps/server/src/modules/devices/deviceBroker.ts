@@ -65,6 +65,7 @@ export class DeviceBroker {
       alive = false;
       socket.ping();
     }, HEARTBEAT_MS);
+    heartbeat.unref();
     socket.on('pong', () => {
       alive = true;
     });

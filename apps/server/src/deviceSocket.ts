@@ -9,7 +9,7 @@ import {
 } from '@platform/contracts';
 import { secretToken } from './shared/crypto.js';
 import type { Services } from './services.js';
-function authenticateSocket(ws: WebSocket, services: Services) {
+function authenticateSocket(ws: WebSocket, services: Services, onAuthenticated?: () => void) {
   const challenge: DeviceAuthChallenge = {
     type: 'auth.challenge',
     v: 1,
@@ -68,6 +68,7 @@ function authenticateSocket(ws: WebSocket, services: Services) {
             return fail('REGISTER_LATE');
           clearTimeout(timer);
           ws.removeListener('message', receive);
+          onAuthenticated?.();
           services.broker.attach(response.deviceId, ws);
           ws.send(JSON.stringify({ type: 'auth.success', v: 1 }));
         },
@@ -77,8 +78,11 @@ function authenticateSocket(ws: WebSocket, services: Services) {
   ws.on('message', receive);
   ws.send(JSON.stringify(challenge));
 }
+const MAX_DEVICE_WS_PAYLOAD = 16 * 1024 * 1024;
+const MAX_PENDING_HANDSHAKES = 64;
 export function attachDeviceSocket(server: Server, services: Services) {
-  const sockets = new WebSocketServer({ noServer: true });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_DEVICE_WS_PAYLOAD });
+  let pendingHandshakes = 0;
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/api/v1/devices/channel') {
       socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -88,7 +92,23 @@ export function attachDeviceSocket(server: Server, services: Services) {
       socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
       return;
     }
-    sockets.handleUpgrade(request, socket, head, (ws) => authenticateSocket(ws, services));
+    if (pendingHandshakes >= MAX_PENDING_HANDSHAKES) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+      return;
+    }
+    pendingHandshakes += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      pendingHandshakes = Math.max(0, pendingHandshakes - 1);
+    };
+    socket.once('close', release);
+    socket.once('error', release);
+    sockets.handleUpgrade(request, socket, head, (ws) => {
+      ws.once('close', release);
+      authenticateSocket(ws, services, release);
+    });
   });
   return sockets;
 }

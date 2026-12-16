@@ -37,22 +37,38 @@ export class NetworkClient {
     });
     request = rewriteRequest(request, this.config);
     for (let redirects = 0; ; redirects++) {
-      const replay = request.clone();
-      const response = await this.request(request, {
-        redirect: 'manual',
-        dispatcher: this.dispatcher(new URL(request.url)),
-      } as RequestInit);
+      const replay =
+        request.body !== null && request.redirect === 'follow' ? request.clone() : undefined;
+      let response: Response;
+      try {
+        response = await this.request(request, {
+          redirect: 'manual',
+          dispatcher: this.dispatcher(new URL(request.url)),
+        } as RequestInit);
+      } catch (error) {
+        void replay?.body?.cancel();
+        throw error;
+      }
       const location = response.headers.get('location');
       if (
         ![301, 302, 303, 307, 308].includes(response.status) ||
         !location ||
         request.redirect === 'manual'
-      )
+      ) {
+        void replay?.body?.cancel();
         return response;
+      }
       await response.body?.cancel();
-      if (request.redirect === 'error' || redirects >= MAX_REDIRECTS)
+      if (request.redirect === 'error' || redirects >= MAX_REDIRECTS) {
+        void replay?.body?.cancel();
         throw new Error('网络请求重定向失败');
-      request = redirectedRequest({ request, response, replay, location });
+      }
+      try {
+        request = redirectedRequest({ request, response, replay, location });
+      } catch (error) {
+        void replay?.body?.cancel();
+        throw error;
+      }
     }
   };
   async retire() {
@@ -84,7 +100,7 @@ function rewriteRequest(request: Request, config: NetworkConfig) {
 function redirectedRequest(input: {
   request: Request;
   response: Response;
-  replay: Request;
+  replay?: Request;
   location: string;
 }) {
   const { request, response, replay, location } = input;
@@ -98,12 +114,15 @@ function redirectedRequest(input: {
     ([301, 302].includes(response.status) && request.method === 'POST');
   rejectGithubBodyRedirect(request, next, get);
   if (get) {
+    void replay?.body?.cancel();
     headers.delete('content-type');
     headers.delete('content-length');
   }
   return get
     ? new Request(next, { method: 'GET', headers, signal: request.signal })
-    : new Request(next, new Request(replay, { headers }));
+    : replay
+      ? new Request(next, new Request(replay, { headers }))
+      : new Request(next, { method: request.method, headers, signal: request.signal });
 }
 
 function rejectGithubBodyRedirect(request: Request, target: URL, changesToGet: boolean) {

@@ -4,6 +4,7 @@ type ProxyOptions = {
   iframe: HTMLIFrameElement;
   bridge: AppBridge;
   sandboxOrigin: string;
+  frameToken?: string;
   onError: (error: unknown) => void;
 };
 
@@ -16,7 +17,14 @@ export function mountSandboxProxy(options: ProxyOptions) {
     connected = true;
     const transport = proxyTransport(iframe.contentWindow, onError);
     void bridge.connect(transport).catch(onError);
-    iframe.contentWindow.postMessage({ jsonrpc: '2.0', method: 'platform/proxy-check' }, '*');
+    iframe.contentWindow.postMessage(
+      {
+        jsonrpc: '2.0',
+        method: 'platform/proxy-check',
+        ...(options.frameToken ? { params: { token: options.frameToken } } : {}),
+      },
+      '*',
+    );
   };
   void fetch(
     `${options.sandboxOrigin}/_apps/sandbox?parent=${encodeURIComponent(window.location.origin)}`,

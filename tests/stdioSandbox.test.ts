@@ -128,6 +128,29 @@ describe('sandbox decisions', () => {
     );
     expect(wrapped.env.HOME).toMatch(new RegExp(`^${dir}/sandbox/[0-9a-f]{32}/home$`));
     expect(existsSync(wrapped.env.HOME!)).toBe(true);
+    // Args/env pointing at DATA_DIR/secrets are never bind-mounted; cwd exposing DATA_DIR is refused.
+    const secretsDir = join(dir, 'secrets');
+    const secretFile = join(secretsDir, 'ENCRYPTION_KEY');
+    await mkdir(secretsDir, { recursive: true });
+    await writeFile(secretFile, 'top-secret');
+    const safeWrapped = await sandbox.wrap(
+      {
+        command: 'npx',
+        args: ['--cfg', secretFile],
+        env: { SECRET: `key=${secretFile}` },
+      },
+      'conn/2',
+    );
+    expect(safeWrapped.args.slice(0, safeWrapped.args.indexOf('--'))).not.toContain(secretFile);
+    await expect(
+      sandbox.wrap({ command: 'npx', args: [], env: {}, cwd: dir }, 'conn/2'),
+    ).rejects.toMatchObject({ code: 'STDIO_SANDBOX_CWD', status: 400 });
+    await expect(
+      sandbox.wrap({ command: 'npx', args: [], env: {}, cwd: secretsDir }, 'conn/2'),
+    ).rejects.toMatchObject({ code: 'STDIO_SANDBOX_CWD', status: 400 });
+    await expect(
+      sandbox.wrap({ command: 'npx', args: [], env: {}, cwd: '/' }, 'conn/2'),
+    ).rejects.toMatchObject({ code: 'STDIO_SANDBOX_CWD', status: 400 });
     await rm(dir, { recursive: true, force: true });
   });
 });

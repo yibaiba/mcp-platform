@@ -162,6 +162,8 @@ export class ArtifactService {
           'Content-Type': 'application/octet-stream',
           'Content-Length': String(artifact.size),
           'X-Content-SHA256': artifact.sha256,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-store',
           'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(artifact.name)}`,
         },
       },

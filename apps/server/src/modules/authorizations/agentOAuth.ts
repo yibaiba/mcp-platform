@@ -75,8 +75,8 @@ export class AgentOAuth {
   async register(input: unknown) {
     const value = z
       .object({
-        client_name: z.string().min(1),
-        redirect_uris: z.array(redirectSchema).min(1),
+        client_name: z.string().min(1).max(200),
+        redirect_uris: z.array(redirectSchema.max(2048)).min(1).max(16),
         token_endpoint_auth_method: z.literal('none').optional(),
       })
       .passthrough()

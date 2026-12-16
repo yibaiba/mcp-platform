@@ -8,8 +8,8 @@ export function githubTarget(input: URL, config: NetworkConfig) {
   if (isDownloadURL(input) && config.githubDownload) {
     const url = new URL(
       config.githubDownload
-        .replace('{url}', input.href)
-        .replace('{encodedUrl}', encodeURIComponent(input.href)),
+        .replace('{url}', () => input.href)
+        .replace('{encodedUrl}', () => encodeURIComponent(input.href)),
     );
     assertSafeRewrite(input, url);
     return { url, token: config.secrets.githubDownloadToken };

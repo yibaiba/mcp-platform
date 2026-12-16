@@ -73,7 +73,9 @@ export function ToolGrants({
             <small>该连接还没有可用工具，请先完成授权并刷新工具列表。</small>
           ) : null}
           {others.length ? (
-            <Disclosure title={`其他连接的工具（${others.length}）`}>{choices(others)}</Disclosure>
+            <Disclosure keepMounted title={`其他连接的工具（${others.length}）`}>
+              {choices(others)}
+            </Disclosure>
           ) : null}
         </>
       ) : (

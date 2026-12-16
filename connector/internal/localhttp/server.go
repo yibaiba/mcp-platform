@@ -50,7 +50,13 @@ func Start(manager Manager) (*Server, error) {
 	s.origin = "http://" + s.host
 	// Cookies are shared across loopback ports; each instance needs its own name.
 	s.cookieName = "mcplatform-local-" + token()
-	s.server = &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	s.server = &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	return s, nil
 }
 func (s *Server) OpenURL() string { return s.origin + "/#open=" + s.openToken }
@@ -122,7 +128,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request model.Request
-	if err := decode(r, &request); err != nil {
+	if err := decode(w, r, &request, maxLocalRequestBytes); err != nil {
 		failure(w, err.Error(), 400)
 		return
 	}
@@ -150,7 +156,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Token string `json:"token"`
 	}
-	if err := decode(r, &input); err != nil {
+	if err := decode(w, r, &input, maxLocalAuthBytes); err != nil {
 		failure(w, err.Error(), 400)
 		return
 	}
@@ -164,11 +170,17 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: s.cookieName, Value: s.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	respond(w, map[string]string{"csrf": s.csrf})
 }
-func decode(r *http.Request, target any) error {
+const (
+	// Fits a 50 MiB MCPB archive base64-encoded (~66.7 MiB) plus JSON envelope.
+	maxLocalRequestBytes = 72 << 20
+	maxLocalAuthBytes    = 64 << 10
+)
+
+func decode(w http.ResponseWriter, r *http.Request, target any, maxBytes int64) error {
 	if r.Header.Get("Content-Type") != "application/json" {
 		return fmt.Errorf("Content-Type must be application/json")
 	}
-	decoder := json.NewDecoder(r.Body)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("invalid request JSON")

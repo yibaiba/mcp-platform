@@ -42,8 +42,8 @@ export function InteractionPanel({
 }) {
   const query = useQuery({
     queryKey: ['interactions'],
-    queryFn: () => api<Interaction[]>('/interactions'),
-    refetchInterval: 1000,
+    queryFn: ({ signal }) => api<Interaction[]>('/interactions', { signal }),
+    refetchInterval: (q) => (q.state.data?.some((entry) => entry.active) ? 1500 : 5000),
   });
   return (
     <>

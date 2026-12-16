@@ -22,6 +22,7 @@ import { adminUser } from '../users/userAccess.js';
 const ID = 'platform';
 export class NetworkService {
   private current?: { revision: number; client: NetworkClient };
+  private cachedSnapshot?: { revision: number; config: NetworkConfig };
   private readonly retired = new Set<NetworkClient>();
   constructor(
     private readonly deps: {
@@ -33,16 +34,27 @@ export class NetworkService {
     },
   ) {}
   async snapshot() {
-    const [row] = await this.deps.db
-      .select()
+    const [meta] = await this.deps.db
+      .select({ revision: networkConfiguration.revision })
       .from(networkConfiguration)
       .where(eq(networkConfiguration.id, ID));
-    return {
+    const revision = meta?.revision ?? 0;
+    if (this.cachedSnapshot && this.cachedSnapshot.revision === revision)
+      return this.cachedSnapshot;
+    const [row] = meta
+      ? await this.deps.db
+          .select()
+          .from(networkConfiguration)
+          .where(eq(networkConfiguration.id, ID))
+      : [];
+    const resolved = {
       revision: row?.revision ?? 0,
       config: row
         ? this.deps.vault.open<NetworkConfig>(row.encrypted, 'network-settings')
         : { ...networkSettings.parse({}), secrets: {} },
     };
+    this.cachedSnapshot = resolved;
+    return resolved;
   }
   async view(actor: string): Promise<NetworkView> {
     await adminUser(this.deps.db, actor);
@@ -88,6 +100,7 @@ export class NetworkService {
             )
             .returning();
     if (!saved.length) throw new AppError('REVISION_CONFLICT', '网络设置已变化，请重新加载', 409);
+    this.cachedSnapshot = undefined;
     return this.view(actor);
   }
   fetch: typeof fetch = async (input, init) => {

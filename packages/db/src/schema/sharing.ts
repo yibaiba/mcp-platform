@@ -69,5 +69,6 @@ export const connectionShares = pgTable(
   (t) => [
     uniqueIndex('connection_share_recipient').on(t.connectionId, t.recipientId),
     index('connection_shares_recipient').on(t.recipientId, t.revoked),
+    index('connection_shares_team_share').on(t.teamShareId),
   ],
 );

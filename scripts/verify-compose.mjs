@@ -150,18 +150,44 @@ async function verifyManagement() {
   console.log('PASS: single-port web, database health, authentication and management API');
   return cookie;
 }
-async function verifySandbox() {
+async function verifySandbox(cookie) {
   const response = await request(`${origin}/_apps/sandbox?parent=${encodeURIComponent(origin)}`);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-security-policy'), /script-src 'sha256-/);
   assert.equal((await request(`${origin}/_apps/api/v1/connections`)).status, 404);
   const html = '<!doctype html><h1>Disposable isolated frame</h1>';
-  const creation = await request(`${origin}/_apps/frames`, {
+  const unauthenticated = await request(`${origin}/_apps/frames`, {
     method: 'POST',
     headers: { Origin: 'null', 'Content-Type': 'application/json' },
     body: JSON.stringify({ html }),
   });
+  assert.equal(unauthenticated.status, 401);
+  const tokenResponse = await request(`${origin}/api/v1/apps/frame-token`, {
+    method: 'POST',
+    headers: { Cookie: cookie, Origin: origin },
+  });
+  assert.equal(tokenResponse.status, 200);
+  const { token } = await tokenResponse.json();
+  const creation = await request(`${origin}/_apps/frames`, {
+    method: 'POST',
+    headers: {
+      Origin: 'null',
+      'Content-Type': 'application/json',
+      'X-App-Frame-Token': token,
+    },
+    body: JSON.stringify({ html }),
+  });
   assert.equal(creation.status, 200);
+  const reused = await request(`${origin}/_apps/frames`, {
+    method: 'POST',
+    headers: {
+      Origin: 'null',
+      'Content-Type': 'application/json',
+      'X-App-Frame-Token': token,
+    },
+    body: JSON.stringify({ html }),
+  });
+  assert.equal(reused.status, 401);
   const { path } = await creation.json();
   const frame = await request(new URL(path, origin));
   assert.equal(frame.status, 200);
@@ -329,7 +355,7 @@ try {
     compose,
     waitForHealth,
   });
-  await verifySandbox();
+  await verifySandbox(cookie);
   await compose(['exec', '-T', 'server', 'node', 'scripts/check.mjs', '60', 'pnpm', 'test:pi']);
   console.log('PASS: fresh Compose migrations, repeat migration and actual no-model Pi bridge');
 } catch (error) {

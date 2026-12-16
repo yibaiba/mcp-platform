@@ -5,6 +5,7 @@ import type { AppSessionService } from './appSessionService.js';
 export function appRoutes(service: AppSessionService) {
   const app = new Hono<ApiEnv>();
   app.get('/', (c) => c.json(service.list(owner(c), c.req.query('taskId'))));
+  app.post('/frame-token', (c) => c.json({ token: service.issueFrameToken() }));
   app.get('/:id', async (c) => c.json(await service.view(owner(c), paramId(c))));
   app.delete('/:id', (c) => {
     service.close(owner(c), paramId(c));

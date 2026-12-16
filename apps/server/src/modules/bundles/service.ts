@@ -15,7 +15,7 @@ import type { FileStore } from '../artifacts/fileStore.js';
 import type { BundleDiskStore } from './diskStore.js';
 import { digest } from '../../shared/crypto.js';
 import { AppError, requireValue } from '../../shared/errors.js';
-import { unpackBundle } from './archive.js';
+import { MAX_BUNDLE_ARCHIVE_BYTES, unpackBundle } from './archive.js';
 const target = z
   .object({
     adapter: z.enum(['direct', 'pi', 'device']),
@@ -56,7 +56,7 @@ export class BundleService {
   }
   async upload(ownerId: string, body: ReadableStream<Uint8Array>) {
     const id = randomUUID();
-    const saved = await this.deps.files.write({ id, body });
+    const saved = await this.deps.files.write({ id, body, maxBytes: MAX_BUNDLE_ARCHIVE_BYTES });
     try {
       const pkg = unpackBundle(
         new Uint8Array(await (await this.deps.files.blob(id)).arrayBuffer()),

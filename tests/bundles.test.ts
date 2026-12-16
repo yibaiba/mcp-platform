@@ -43,11 +43,32 @@ test('compiler uses target overrides, typed values, argv arrays and redacted pre
   expect(() => compileBundle({ ...input, values: { key: 10 } })).toThrow('类型');
   expect(() => mcpbManifest.parse({ ...manifest(), manifest_version: '0.4' })).toThrow();
 });
-test('archive rejects traversal, missing entry and duplicate names without execution', () => {
+test('archive rejects traversal, missing entry, case-colliding duplicates and oversized files without execution', () => {
   expect(() => unpackBundle(zipSync({ '../escape': strToU8('bad') }))).toThrow();
   expect(() =>
     unpackBundle(zipSync({ 'manifest.json': strToU8(JSON.stringify(manifest())) })),
   ).toThrow('入口');
+  expect(() =>
+    unpackBundle(
+      zipSync({
+        'manifest.json': strToU8(JSON.stringify(manifest())),
+        'server.cjs': strToU8('a'),
+        'SERVER.CJS': strToU8('b'),
+      }),
+    ),
+  ).toThrow();
+  // A highly-compressible payload exceeding MAX_BUNDLE_FILE_BYTES (20 MiB) is rejected.
+  expect(() =>
+    unpackBundle(
+      zipSync(
+        {
+          'manifest.json': strToU8(JSON.stringify(manifest())),
+          'server.cjs': new Uint8Array(21 * 1024 * 1024),
+        },
+        { level: 9 },
+      ),
+    ),
+  ).toThrow(/超出限制/);
   expect(() => unpackBundle(new Uint8Array())).toThrow();
 });
 test('platform preview does not start MCP; install discovers real tools and is idempotent', async () => {

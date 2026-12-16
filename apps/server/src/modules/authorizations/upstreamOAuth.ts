@@ -10,6 +10,7 @@ import {
   type CredentialCoordination,
 } from './credentialScope.js';
 import { PersistedProvider } from './persistedProvider.js';
+const MAX_OAUTH_PROVIDERS = 512;
 export class UpstreamOAuth {
   private readonly coordination = new Map<string, CredentialCoordination>();
   private readonly providers = new Map<string, PersistedProvider>();
@@ -27,7 +28,23 @@ export class UpstreamOAuth {
     const scope = credentialKey(context);
     const key = `${scope}:${context.shareId ?? 'owner'}`;
     let provider = this.providers.get(key);
-    if (!provider) {
+    if (provider) {
+      // Refresh LRU position.
+      this.providers.delete(key);
+      this.providers.set(key, provider);
+    } else {
+      if (this.providers.size >= MAX_OAUTH_PROVIDERS) {
+        for (const candidateKey of this.providers.keys()) {
+          const candidateScope = candidateKey.slice(0, candidateKey.lastIndexOf(':'));
+          if (this.refreshing.has(candidateScope)) continue;
+          this.providers.delete(candidateKey);
+          const stillReferenced = [...this.providers.keys()].some((k) =>
+            k.startsWith(`${candidateScope}:`),
+          );
+          if (!stillReferenced) this.coordination.delete(candidateScope);
+          break;
+        }
+      }
       let state = this.coordination.get(scope);
       if (!state) {
         state = credentialCoordination();

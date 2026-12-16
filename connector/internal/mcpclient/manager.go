@@ -71,6 +71,10 @@ type Entry struct {
 	Fingerprint   string
 	LastError     string
 }
+type keyMutex struct {
+	mu   sync.Mutex
+	refs int
+}
 type Manager struct {
 	Prepare       func(Config) (Config, error)
 	interactiveMu sync.Mutex
@@ -78,6 +82,10 @@ type Manager struct {
 	callSlots     map[string]chan struct{}
 	mu            sync.Mutex
 	entries       map[string]*Entry
+	closeGen      uint64
+	keyCloseGen   map[string]uint64
+	connectMu     sync.Mutex
+	connecting    map[string]*keyMutex
 	ctx           context.Context
 	stderr        io.Writer
 	transport     http.RoundTripper
@@ -136,42 +144,104 @@ func (m *Manager) recordError(id string, err error) {
 		e.LastError = sanitize(err.Error(), e.Secrets)
 	}
 }
+func (m *Manager) acquireKeyLock(key string) func() {
+	m.connectMu.Lock()
+	if m.connecting == nil {
+		m.connecting = make(map[string]*keyMutex)
+	}
+	entry := m.connecting[key]
+	if entry == nil {
+		entry = &keyMutex{}
+		m.connecting[key] = entry
+	}
+	entry.refs++
+	m.connectMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		m.connectMu.Lock()
+		entry.refs--
+		if entry.refs == 0 && m.connecting[key] == entry {
+			delete(m.connecting, key)
+		}
+		m.connectMu.Unlock()
+	}
+}
 func (m *Manager) connect(ctx context.Context, p Params) (*mcp.ClientSession, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	encoded, err := json.Marshal(p.Config)
 	if err != nil {
 		return nil, err
 	}
-	e := m.entries[p.key()]
-	if e != nil && e.Fingerprint != string(encoded) {
-		if err := closeEntry(e); err != nil {
-			return nil, err
-		}
-		delete(m.entries, p.key())
+	fingerprint := string(encoded)
+	key := p.key()
+	releaseKey := m.acquireKeyLock(key)
+	defer releaseKey()
+
+	m.mu.Lock()
+	globalGen := m.closeGen
+	keyGen := m.keyCloseGen[key]
+	e := m.entries[key]
+	if e != nil && e.Fingerprint == fingerprint && e.Session != nil {
+		session := e.Session
+		m.mu.Unlock()
+		return session, nil
+	}
+	var stale *Entry
+	if e != nil && e.Fingerprint != fingerprint {
+		stale = e
+		delete(m.entries, key)
 		e = nil
 	}
-	if e == nil {
-		e = &Entry{ConnectionID: p.ConnectionID, Fingerprint: string(encoded), ResourceID: p.Config.DeviceResourceID, SourceID: p.Config.DeviceSourceID, Secrets: credentialStrings(p.Config)}
-		m.entries[p.key()] = e
+	m.mu.Unlock()
+
+	if stale != nil {
+		if err := closeEntry(stale); err != nil {
+			return nil, err
+		}
 	}
-	if e.Session != nil {
-		return e.Session, nil
+
+	candidate := &Entry{
+		ConnectionID: p.ConnectionID,
+		Fingerprint:  fingerprint,
+		ResourceID:   p.Config.DeviceResourceID,
+		SourceID:     p.Config.DeviceSourceID,
+		Secrets:      credentialStrings(p.Config),
 	}
-	transport, err := m.makeTransport(p.Config, e)
+	transport, err := m.makeTransport(p.Config, candidate)
 	if err != nil {
-		e.LastError = sanitize(err.Error(), e.Secrets)
+		candidate.LastError = sanitize(err.Error(), candidate.Secrets)
+		m.mu.Lock()
+		if m.ctx.Err() == nil && m.closeGen == globalGen && m.keyCloseGen[key] == keyGen {
+			m.entries[key] = candidate
+		}
+		m.mu.Unlock()
 		return nil, err
 	}
-	e.Session, e.cancelSession, err = m.openSession(ctx, transport, p)
+	session, cancelSession, err := m.openSession(ctx, transport, p)
 	if err != nil {
-		e.LastError = sanitize(err.Error(), e.Secrets)
-		cleanup := closeEntry(e)
-		delete(m.entries, p.key())
+		candidate.LastError = sanitize(err.Error(), candidate.Secrets)
+		cleanup := closeEntry(candidate)
+		m.mu.Lock()
+		delete(m.entries, key)
+		m.mu.Unlock()
 		return nil, errors.Join(err, cleanup)
 	}
-	e.LastError = ""
-	return e.Session, nil
+	candidate.Session = session
+	candidate.cancelSession = cancelSession
+	candidate.LastError = ""
+	m.mu.Lock()
+	if m.ctx.Err() != nil || m.closeGen != globalGen || m.keyCloseGen[key] != keyGen {
+		m.mu.Unlock()
+		_ = closeEntry(candidate)
+		if m.ctx.Err() != nil {
+			return nil, m.ctx.Err()
+		}
+		return nil, fmt.Errorf("MCP session closed during initialization")
+	}
+	m.entries[key] = candidate
+	m.mu.Unlock()
+	return session, nil
 }
 func (m *Manager) openSessionFor(ctx context.Context, transport mcp.Transport, connectionID string, sessionIDs ...string) (*mcp.ClientSession, context.CancelFunc, error) {
 	p := Params{ConnectionID: connectionID}
@@ -341,24 +411,36 @@ func closeEntry(e *Entry) error {
 	return nil
 }
 func (m *Manager) Close(id string) error {
+	m.releaseInteractive(id)
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	if m.keyCloseGen == nil {
+		m.keyCloseGen = make(map[string]uint64)
+	}
+	m.keyCloseGen[id]++
 	e := m.entries[id]
 	delete(m.entries, id)
+	m.mu.Unlock()
 	if e == nil {
 		return nil
 	}
 	return closeEntry(e)
 }
 func (m *Manager) CloseAll() error {
+	m.releaseAllInteractive()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	var errors []string
+	m.closeGen++
+	m.keyCloseGen = nil
+	detached := make([]*Entry, 0, len(m.entries))
 	for id, e := range m.entries {
+		detached = append(detached, e)
+		delete(m.entries, id)
+	}
+	m.mu.Unlock()
+	var errors []string
+	for _, e := range detached {
 		if err := closeEntry(e); err != nil {
 			errors = append(errors, err.Error())
 		}
-		delete(m.entries, id)
 	}
 	if len(errors) > 0 {
 		return fmt.Errorf("%s", strings.Join(errors, "; "))

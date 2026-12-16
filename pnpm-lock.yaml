@@ -213,9 +213,6 @@ importers:
       clsx:
         specifier: 2.1.1
         version: 2.1.1
-      dotenv:
-        specifier: 'catalog:'
-        version: 17.2.3
       fflate:
         specifier: 0.8.2
         version: 0.8.2

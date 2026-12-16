@@ -13,8 +13,13 @@ type RuntimeEvent = Readonly<{
 }>;
 export class RuntimeEvents {
   private readonly listeners = new Set<(event: RuntimeEvent) => void>();
+  private readonly closers = new Set<() => void>();
   publish(event: RuntimeEvent) {
     for (const listener of this.listeners) listener(event);
+  }
+  close() {
+    for (const closer of [...this.closers]) closer();
+    this.closers.clear();
   }
   routes() {
     const app = new Hono<ApiEnv>();
@@ -44,11 +49,13 @@ export class RuntimeEvents {
             cleanup = resolve;
             stream.onAbort(resolve);
           });
+          this.closers.add(cleanup);
           try {
             await stream.writeSSE({ event: 'ready', data: JSON.stringify({ kind }) });
             await Promise.race([aborted, failure]);
           } finally {
             this.listeners.delete(listener);
+            this.closers.delete(cleanup);
             cleanup();
           }
         });

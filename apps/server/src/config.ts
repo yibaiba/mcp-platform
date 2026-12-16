@@ -13,17 +13,19 @@ const perMinute = (fallback: number) =>
   );
 const withDefault = <T extends z.ZodType>(schema: T) =>
   z.preprocess((value) => (value === '' ? undefined : value), schema);
+const canonicalKey32 = (name: string) =>
+  z.string().refine((value) => {
+    const key = Buffer.from(value, 'base64');
+    return key.length === 32 && key.toString('base64') === value;
+  }, `${name} must be canonical base64 for 32 bytes`);
 export const envSchema = z
   .object({
     DATABASE_URL: z.url(),
     PUBLIC_URL: z.url(),
     WEB_ORIGIN: z.url(),
     BETTER_AUTH_SECRET: z.string().min(32),
-    ENCRYPTION_KEY: z.string(),
-    DEVICE_AUTH_ENCRYPTION_KEY: z.string().refine((value) => {
-      const key = Buffer.from(value, 'base64');
-      return key.length === 32 && key.toString('base64') === value;
-    }, 'DEVICE_AUTH_ENCRYPTION_KEY must be canonical base64 for 32 bytes'),
+    ENCRYPTION_KEY: canonicalKey32('ENCRYPTION_KEY'),
+    DEVICE_AUTH_ENCRYPTION_KEY: canonicalKey32('DEVICE_AUTH_ENCRYPTION_KEY'),
 
     PORT: z.coerce.number().int().positive().default(4300),
     DATA_DIR: z.string().default('.data'),

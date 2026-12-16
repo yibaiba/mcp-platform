@@ -25,29 +25,39 @@ export async function loadConfig(
   if (!env.PUBLIC_URL?.trim()) {
     env.PUBLIC_URL = `http://localhost:${port}`;
     log(`未设置 PUBLIC_URL，暂用 ${env.PUBLIC_URL}；从其他机器访问前请设置成对外地址。`);
+  } else {
+    env.PUBLIC_URL = env.PUBLIC_URL.trim().replace(/\/+$/, '');
   }
   if (!env.WEB_ORIGIN?.trim()) env.WEB_ORIGIN = new URL(env.PUBLIC_URL).origin;
+  else env.WEB_ORIGIN = new URL(env.WEB_ORIGIN.trim()).origin;
   const dataDir = resolve(platformRoot, env.DATA_DIR?.trim() || '.data');
   const database = createDatabase(env.DATABASE_URL);
   const autoMigrate = env.AUTO_MIGRATE?.trim() !== 'false';
   try {
     if (autoMigrate) {
-      const result = await runMigrations(database.pool, { log });
+      const result = await runMigrations(database.pool, {
+        migrationsFolder: resolve(platformRoot, 'packages/db/migrations'),
+        log,
+      });
       if (result.applied.length)
         log(`数据库迁移完成：应用了 ${result.applied.length} 个，当前版本 ${result.current}。`);
     }
     const store = (options.store ?? databaseSecretStore)(database.db);
+    let parsed: Config | undefined;
     const { values } = await resolveSecrets({
       env,
       dataDir,
       store,
       generate: env.AUTO_GENERATE_SECRETS?.trim() !== 'false',
+      validate: (resolvedValues) => {
+        parsed = envSchema.parse({ ...env, ...resolvedValues });
+      },
       log,
     }).catch((error: unknown) => {
       throw missingMigration(error, autoMigrate) ?? error;
     });
-    const parsed = envSchema.parse({ ...env, ...values });
-    return { ...database, config: { ...parsed, DATA_DIR: dataDir } };
+    const config = parsed ?? envSchema.parse({ ...env, ...values });
+    return { ...database, config: { ...config, DATA_DIR: dataDir } };
   } catch (error) {
     await database.pool.end();
     throw error;

@@ -72,9 +72,14 @@ func (m *Manager) startLegacy(ctx context.Context, session *mcp.ClientSession, p
 		defer func() { <-slot }()
 		result, err := session.CallTool(lifetime, params)
 		m.interactiveMu.Lock()
-		delete(m.interactive, p.key())
+		if m.interactive[p.key()] == state {
+			delete(m.interactive, p.key())
+		}
 		m.interactiveMu.Unlock()
-		state.boundary <- callBoundary{result, err}
+		select {
+		case state.boundary <- callBoundary{result, err}:
+		case <-lifetime.Done():
+		}
 	}()
 	return waitLegacy(ctx, state)
 }
@@ -102,12 +107,40 @@ func (m *Manager) elicit(ctx context.Context, key string, req *mcp.ElicitRequest
 	state.answer = answer
 	result := map[string]any{"resultType": "input_required", "requestState": state.token, "inputRequests": map[string]any{state.question: map[string]any{"method": "elicitation/create", "params": req.Params}}}
 	m.interactiveMu.Unlock()
-	state.boundary <- callBoundary{result: result}
+	select {
+	case state.boundary <- callBoundary{result: result}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	select {
 	case response := <-answer:
 		return response, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+func (m *Manager) releaseInteractive(key string) {
+	m.interactiveMu.Lock()
+	defer m.interactiveMu.Unlock()
+	if state := m.interactive[key]; state != nil {
+		state.abort()
+		delete(m.interactive, key)
+	}
+	if slot := m.callSlots[key]; slot != nil && len(slot) == 0 {
+		delete(m.callSlots, key)
+	}
+}
+func (m *Manager) releaseAllInteractive() {
+	m.interactiveMu.Lock()
+	defer m.interactiveMu.Unlock()
+	for key, state := range m.interactive {
+		state.abort()
+		delete(m.interactive, key)
+	}
+	for key, slot := range m.callSlots {
+		if len(slot) == 0 {
+			delete(m.callSlots, key)
+		}
 	}
 }
 func (m *Manager) resumeLegacy(ctx context.Context, p Params) (any, error) {

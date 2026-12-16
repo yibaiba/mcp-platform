@@ -8,6 +8,7 @@ import { Feedback } from '../../components/shared/Controls.js';
 import { Textarea } from '../../components/ui/textarea.js';
 type View = {
   sandboxOrigin: string;
+  frameToken?: string;
   arguments: Record<string, unknown>;
   result: Parameters<AppBridge['sendToolResult']>[0];
   resource: {
@@ -169,6 +170,7 @@ export function AppHost({
       iframe,
       bridge: instance,
       sandboxOrigin: data.sandboxOrigin,
+      frameToken: data.frameToken,
       onError: failure,
     });
     return () => {

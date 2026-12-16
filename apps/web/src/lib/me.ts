@@ -18,8 +18,14 @@ export type Me = {
     | { mode: 'bwrap'; ready: false; error: string; hint: string };
 };
 
-export function useMe() {
-  return useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/me') });
+export function useMe(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['me'],
+    queryFn: () => api<Me>('/me'),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    enabled: options?.enabled,
+  });
 }
 
 export type Role = Me['role'];

@@ -54,12 +54,20 @@ async function main() {
       process.removeListener('SIGINT', cancel);
     }
   } else if (group === 'logout') {
-    await client.request({ path: '/api/v1/cli/logout', method: 'POST' });
+    const envOverride = Boolean(process.env.MCP_PLATFORM_ACCESS_TOKEN);
+    try {
+      await client.request({ path: '/api/v1/cli/logout', method: 'POST' });
+    } catch (error) {
+      // Already expired/revoked tokens should still clear local stored credentials.
+      if (!(error instanceof CliError && error.exitCode === 3 && !envOverride)) throw error;
+    }
     const { config, name, environment } = await client.environment();
-    await store.write({
-      ...config,
-      environments: { ...config.environments, [name]: { url: environment.url } },
-    });
+    if (!envOverride) {
+      await store.write({
+        ...config,
+        environments: { ...config.environments, [name]: { url: environment.url } },
+      });
+    }
     output = { revoked: true, environment: name };
   } else {
     if (command.values.file && command.values.data)

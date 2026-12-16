@@ -70,12 +70,25 @@ export function createApp(deps: {
   const { db, auth, config, services: s } = deps;
   const limits = deps.rateLimits ?? createRateLimits(config);
   const app = new Hono<ApiEnv>();
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    if (!c.req.path.startsWith('/_apps')) {
+      c.header('Referrer-Policy', 'no-referrer');
+      c.header('X-Frame-Options', 'DENY');
+    }
+    if (c.req.path.startsWith('/api/v1/') || c.req.path.startsWith('/mcp/')) {
+      if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
+    }
+  });
+  app.use('/_apps/*', limits.authAddress);
   app.route(
     '/_apps',
     sandboxApp(
       [new URL(config.WEB_ORIGIN).origin, new URL(config.PUBLIC_URL).origin],
       config.PUBLIC_URL,
       '/_apps',
+      { tokens: s.frameTokens },
     ),
   );
   app.all('/_apps/*', (c) => c.notFound());
@@ -117,6 +130,8 @@ export function createApp(deps: {
       );
     if (error instanceof AppError)
       return c.json({ code: error.code, error: error.message }, error.status as 400);
+    if (error instanceof SyntaxError || error instanceof URIError)
+      return c.json({ code: 'VALIDATION', error: '请求格式无效' }, 400);
     s.logger.report('HTTP_UNHANDLED_ERROR', c.get('ownerId'));
     return c.json({ code: 'INTERNAL_ERROR', error: '服务执行失败；请查看服务日志' }, 500);
   });
@@ -363,7 +378,9 @@ function registerManagement(
           ),
         )
         .orderBy(desc(calls.startedAt))
-        .limit(z.coerce.number().int().positive().default(100).parse(c.req.query('limit'))),
+        .limit(
+          z.coerce.number().int().positive().max(500).default(100).parse(c.req.query('limit')),
+        ),
     ),
   );
   app.post('/api/v1/calls/:id/cancel', (c) => {

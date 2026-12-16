@@ -5,6 +5,10 @@
 **/.data
 connector/bin
 .git
+.agents
+.codex
+.lattice
+docs
 
 connector/internal/localhttp/assets/*
 !connector/internal/localhttp/assets/README.txt

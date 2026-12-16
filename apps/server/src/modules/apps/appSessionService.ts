@@ -28,9 +28,13 @@ type Session = {
   context?: unknown;
   pendingMessage?: unknown;
   viewed?: boolean;
+  lastActiveAt: number;
 };
+const APP_SESSION_IDLE_MS = 30 * 60_000;
+const APP_SESSION_SWEEP_MS = 60_000;
 export class AppSessionService {
   private readonly sessions = new Map<string, Session>();
+  private readonly sweeper: NodeJS.Timeout;
   constructor(
     private readonly deps: {
       connections: ConnectionService;
@@ -38,9 +42,27 @@ export class AppSessionService {
       profiles: ProfileService;
       invoke: InvocationService['call'];
       sandboxOrigin: string;
+      issueFrameToken?: () => string;
       send: (ownerId: string, input: { profileId: string; prompt: string }) => Promise<unknown>;
     },
-  ) {}
+  ) {
+    this.sweeper = setInterval(() => this.sweepIdle(), APP_SESSION_SWEEP_MS);
+    this.sweeper.unref();
+  }
+  private sweepIdle(now = Date.now()) {
+    for (const session of this.sessions.values()) {
+      if (now - session.lastActiveAt > APP_SESSION_IDLE_MS) this.close(session.ownerId, session.id);
+    }
+  }
+  closeAll() {
+    clearInterval(this.sweeper);
+    for (const session of [...this.sessions.values()]) this.close(session.ownerId, session.id);
+  }
+  issueFrameToken() {
+    if (!this.deps.issueFrameToken)
+      throw new AppError('APP_SANDBOX_UNAVAILABLE', 'App 沙箱令牌未配置', 503);
+    return this.deps.issueFrameToken();
+  }
   async capture(input: {
     ownerId: string;
     connectionId: string;
@@ -55,39 +77,41 @@ export class AppSessionService {
     const id = randomUUID();
     const execution = currentExecution();
     const uri = scopedUri(input.connectionId, ui.resourceUri);
-    await this.deps.content.resolveResource(
+    const resolved = await this.deps.content.resolveResource(
       { ownerId: input.ownerId, profileId: execution?.profileId },
       uri,
     );
     const lease = await this.deps.connections.lease(input.ownerId, input.connectionId);
     const abort = new AbortController();
+    const signal = AbortSignal.any([
+      abort.signal,
+      lease.signal,
+      ...(execution?.signal ? [execution.signal] : []),
+    ]);
     this.sessions.set(id, {
       ...input,
       id,
       resourceUri: uri,
       execution,
       abort,
-      signal: AbortSignal.any([
-        abort.signal,
-        lease.signal,
-        ...(execution?.signal ? [execution.signal] : []),
-      ]),
+      signal,
       release: lease.release,
+      lastActiveAt: Date.now(),
     });
-    const permissionRelease = await this.deps.profiles.access?.monitor({
-      access: { ownerId: input.ownerId, profileId: execution?.profileId },
-      kind: 'contentIds',
-      id: (
-        await this.deps.content.resolveResource(
-          { ownerId: input.ownerId, profileId: execution?.profileId },
-          uri,
-        )
-      ).entry.id,
-      cancel: () => this.close(input.ownerId, id),
-    });
-    const session = this.sessions.get(id);
-    if (session) session.permissionRelease = permissionRelease;
-    const signal = session?.signal ?? AbortSignal.abort();
+    try {
+      const permissionRelease = await this.deps.profiles.access?.monitor({
+        access: { ownerId: input.ownerId, profileId: execution?.profileId },
+        kind: 'contentIds',
+        id: resolved.entry.id,
+        cancel: () => this.close(input.ownerId, id),
+      });
+      const session = this.sessions.get(id);
+      if (session) session.permissionRelease = permissionRelease;
+      else permissionRelease?.();
+    } catch (error) {
+      this.close(input.ownerId, id);
+      throw error;
+    }
     signal.addEventListener('abort', () => this.close(input.ownerId, id), { once: true });
     if (signal.aborted) this.close(input.ownerId, id);
     return { ...input.result, _meta: { ...input.result._meta, 'platform/appSession': id } };
@@ -116,6 +140,7 @@ export class AppSessionService {
         result: session.result,
         resource,
         sandboxOrigin: this.deps.sandboxOrigin,
+        ...(this.deps.issueFrameToken ? { frameToken: this.deps.issueFrameToken() } : {}),
       };
     });
   }
@@ -192,6 +217,7 @@ export class AppSessionService {
     const session = this.sessions.get(id);
     if (!session || session.ownerId !== ownerId || session.signal.aborted)
       throw new AppError('APP_VIEW_ENDED', 'App 视图已结束；不会重放工具恢复视图', 410);
+    session.lastActiveAt = Date.now();
     const invoke = async () => {
       await this.deps.content.resolveResource(
         { ownerId, profileId: session.execution?.profileId },

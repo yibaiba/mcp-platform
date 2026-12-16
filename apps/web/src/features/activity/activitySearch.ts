@@ -1,16 +1,33 @@
-import { z } from 'zod';
-export const activitySearch = z.object({
-  from: z.string().optional(),
-  before: z.string().optional(),
-  profileId: z.string().optional(),
-  taskId: z.string().optional(),
-  connectionId: z.string().optional(),
-  deviceId: z.string().optional(),
-  toolId: z.string().optional(),
-  status: z.string().optional(),
-  callId: z.string().optional(),
-});
-export type ActivitySearch = z.infer<typeof activitySearch>;
+export type ActivitySearch = {
+  from?: string;
+  before?: string;
+  profileId?: string;
+  taskId?: string;
+  connectionId?: string;
+  deviceId?: string;
+  toolId?: string;
+  status?: string;
+  callId?: string;
+};
+const optStr = (value: unknown) => (typeof value === 'string' ? value : undefined);
+export function parseActivitySearch(search: Record<string, unknown>): ActivitySearch {
+  const result: ActivitySearch = {};
+  for (const key of [
+    'from',
+    'before',
+    'profileId',
+    'taskId',
+    'connectionId',
+    'deviceId',
+    'toolId',
+    'status',
+    'callId',
+  ] as const) {
+    const value = optStr(search[key]);
+    if (value !== undefined) result[key] = value;
+  }
+  return result;
+}
 export const callStatuses = [
   { id: 'running', name: '执行中' },
   { id: 'waiting', name: '等待上游交互' },

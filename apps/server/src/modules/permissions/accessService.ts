@@ -167,7 +167,11 @@ export class AccessService {
         return false;
     }
     const permissions = await this.effective(access);
-    if (permissions && !permissions[kind].includes(id)) return false;
+    if (permissions) {
+      if (!permissions[kind].includes(id)) return false;
+      // `effective()` already intersected `toolIds` and `contentIds` with `shares.permitted()`.
+      if (kind !== 'artifactIds') return true;
+    }
     return (await this.deps.shares.permitted(access.ownerId, kind, [id])).includes(id);
   }
   async assert(access: Access, kind: PermissionKind, id: string) {

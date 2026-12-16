@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { digest } from '../../shared/crypto.js';
 import { AppError } from '../../shared/errors.js';
 
 /**
@@ -137,10 +138,12 @@ export class StdioSandbox {
     proc: 'proc' | 'bind';
     home: string;
     cwd?: string;
+    cwdReadOnly?: boolean;
     /** Paths inside the data directory that this launch names (bundle files, config files). */
     referenced?: string[];
   }) {
     const dataDir = resolve(this.deps.dataDir);
+    const canonicalDataDir = realpathOrResolve(dataDir);
     const env = this.deps.env ?? process.env;
     const args = [
       '--die-with-parent',
@@ -156,6 +159,7 @@ export class StdioSandbox {
       '/tmp',
       '--tmpfs',
       dataDir,
+      ...(canonicalDataDir !== dataDir ? ['--tmpfs', canonicalDataDir] : []),
     ];
     for (const key of ['UV_CACHE_DIR', 'UV_TOOL_DIR', 'UV_TOOL_BIN_DIR']) {
       const dir = env[key] && resolve(env[key]!);
@@ -163,7 +167,14 @@ export class StdioSandbox {
     }
     for (const path of input.referenced ?? []) args.push('--ro-bind', path, path);
     args.push('--bind', input.home, input.home);
-    if (input.cwd) args.push('--bind', input.cwd, input.cwd, '--chdir', input.cwd);
+    if (input.cwd)
+      args.push(
+        input.cwdReadOnly ? '--ro-bind' : '--bind',
+        input.cwd,
+        input.cwd,
+        '--chdir',
+        input.cwd,
+      );
     for (const file of envFiles()) args.push('--ro-bind', '/dev/null', file);
     return args;
   }
@@ -171,7 +182,7 @@ export class StdioSandbox {
    * Returns the launch rewritten to run inside bwrap, or unchanged when the switch is off.
    * `key` names the connection runtime; it selects the private HOME.
    */
-  async wrap<T extends Launch>(launch: T, key: string): Promise<T> {
+  async wrap<T extends Launch>(launch: T, key: string, options?: { ownerId?: string }): Promise<T> {
     if (this.deps.mode === 'off') return launch;
     const status = await this.status();
     if (status.mode !== 'bwrap' || !status.ready)
@@ -183,22 +194,45 @@ export class StdioSandbox {
     if (!launch.command) throw new AppError('STDIO_COMMAND', 'stdio 连接缺少启动命令');
     // Runtime keys can be long (shares, bindings); a digest keeps one short directory per runtime.
     const slot = createHash('sha256').update(key).digest('hex').slice(0, 32);
-    const home = join(resolve(this.deps.dataDir), 'sandbox', slot, 'home');
-    await mkdir(home, { recursive: true });
-    const cwd = launch.cwd ? resolve(launch.cwd) : undefined;
     const dataDir = resolve(this.deps.dataDir);
+    const canonicalDataDir = realpathOrResolve(dataDir);
+    const home = join(dataDir, 'sandbox', slot, 'home');
+    await mkdir(home, { recursive: true });
+    const allowedBundleRoot = options?.ownerId
+      ? join(canonicalDataDir, 'mcpb-installed', digest(options.ownerId))
+      : join(canonicalDataDir, 'mcpb-installed');
+    let cwd: string | undefined;
+    let cwdReadOnly = false;
+    if (launch.cwd) {
+      const resolvedCwd = resolve(launch.cwd);
+      const realCwd = realpathOrResolve(resolvedCwd);
+      const exposesDataDir =
+        realCwd === '/' || realCwd === canonicalDataDir || isSubpath(realCwd, canonicalDataDir);
+      const insideDataDir = isSubpath(canonicalDataDir, realCwd);
+      const insideAllowedBundle = isSubpath(allowedBundleRoot, realCwd);
+      if (exposesDataDir || (insideDataDir && !insideAllowedBundle))
+        throw new AppError(
+          'STDIO_SANDBOX_CWD',
+          'stdio 沙箱拒绝使用平台数据目录或其上级目录作为工作目录',
+          400,
+        );
+      cwd = realCwd;
+      cwdReadOnly = insideAllowedBundle;
+    }
     const referenced = [
       ...new Set(
         [launch.command, ...launch.args, ...Object.values(launch.env)]
           .flatMap((value) => [value, value.split('=').at(-1)!])
-          .filter((value) => value.startsWith(`${dataDir}/`) && existsSync(value)),
+          .filter((value) => isAbsolute(value) && existsSync(value))
+          .map((value) => realpathOrResolve(value))
+          .filter((real) => isSubpath(allowedBundleRoot, real)),
       ),
     ];
     return {
       ...launch,
       command: status.path,
       args: [
-        ...this.profile({ proc: status.proc, home, cwd, referenced }),
+        ...this.profile({ proc: status.proc, home, cwd, cwdReadOnly, referenced }),
         '--',
         launch.command,
         ...launch.args,
@@ -227,4 +261,17 @@ function envFiles() {
     if (dirname(dir) === dir) break;
   }
   return files;
+}
+function realpathOrResolve(path: string) {
+  const absolute = resolve(path);
+  try {
+    return realpathSync(absolute);
+  } catch {
+    return absolute;
+  }
+}
+/** True when `child` is strictly inside `parent` (not equal and never traversing outside). */
+function isSubpath(parent: string, child: string) {
+  const diff = relative(parent, child);
+  return diff !== '' && !diff.startsWith('..') && !isAbsolute(diff);
 }

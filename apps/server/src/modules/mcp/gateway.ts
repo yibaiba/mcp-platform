@@ -23,8 +23,16 @@ type Session = {
   transport: WebStandardStreamableHTTPServerTransport;
   server: Server;
   channel: string;
+  lastActiveAt: number;
 };
-type Modern = { principal: Principal; handler: McpHttpHandler; channels: Set<string> };
+type Modern = {
+  principal: Principal;
+  handler: McpHttpHandler;
+  channels: Set<string>;
+  lastActiveAt: number;
+};
+const GATEWAY_IDLE_TTL_MS = 30 * 60_000;
+const GATEWAY_SWEEP_MS = 5 * 60_000;
 const listenRequest = z.object({
   method: z.literal('subscriptions/listen'),
   params: z.object({
@@ -39,6 +47,7 @@ export class Gateway {
   private readonly handlers: GatewayHandlers;
   private readonly unwatch: () => void;
   private readonly unwatchClosing: () => void;
+  private readonly sweeper: NodeJS.Timeout;
   constructor(
     private readonly deps: Omit<GatewayHandlers, 'subscriptions'> & {
       connections: ConnectionService;
@@ -48,6 +57,24 @@ export class Gateway {
     this.handlers = { ...deps, subscriptions: this.subscriptions };
     this.unwatch = deps.connections.watch((event) => this.notify(event));
     this.unwatchClosing = deps.connections.watchClosing((id) => this.connectionClosing(id));
+    this.sweeper = setInterval(() => {
+      void this.sweepIdle().catch(() => this.deps.logger.report('GATEWAY_SWEEP_FAILED'));
+    }, GATEWAY_SWEEP_MS);
+    this.sweeper.unref();
+  }
+  private async sweepIdle(now = Date.now()) {
+    for (const [id, session] of this.sessions) {
+      if (now - session.lastActiveAt <= GATEWAY_IDLE_TTL_MS) continue;
+      this.sessions.delete(id);
+      await session.server.close();
+      await this.subscriptions.release(session.channel);
+    }
+    for (const [id, entry] of this.modern) {
+      if (now - entry.lastActiveAt <= GATEWAY_IDLE_TTL_MS) continue;
+      this.modern.delete(id);
+      await entry.handler.close();
+      for (const channel of entry.channels) await this.subscriptions.release(channel);
+    }
   }
   async handle(request: Request, principal: Principal) {
     if (await isLegacyRequest(request)) return this.legacy(request, principal);
@@ -64,9 +91,10 @@ export class Gateway {
           }),
         { legacy: 'reject', onerror: () => this.deps.logger.report('MCP_GATEWAY_FAILED') },
       );
-      entry = { principal, handler, channels: new Set() };
+      entry = { principal, handler, channels: new Set(), lastActiveAt: Date.now() };
       this.modern.set(principal.credentialId, entry);
     }
+    entry.lastActiveAt = Date.now();
     entry.principal.token = principal.token;
     return withExecution(
       {
@@ -132,6 +160,7 @@ export class Gateway {
         session.principal.profileId !== principal.profileId
       )
         return Response.json({ error: '会话无效，请重新连接' }, { status: 404 });
+      session.lastActiveAt = Date.now();
       session.principal.token = principal.token;
       return withExecution(
         {
@@ -183,7 +212,13 @@ export class Gateway {
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
       onsessioninitialized: (id) => {
-        this.sessions.set(id, { principal, transport, server, channel });
+        this.sessions.set(id, {
+          principal,
+          transport,
+          server,
+          channel,
+          lastActiveAt: Date.now(),
+        });
       },
       onsessionclosed: (id) => {
         this.sessions.delete(id);
@@ -323,6 +358,7 @@ export class Gateway {
     }
   }
   async close() {
+    clearInterval(this.sweeper);
     this.unwatch();
     this.unwatchClosing();
     await this.remove(() => true);

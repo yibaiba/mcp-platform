@@ -1,13 +1,19 @@
-import { z } from 'zod';
 import type { Connection, Device, Profile, Tool } from '../../lib/api.js';
-export const toolSearch = z.object({
-  profileId: z.string().optional(),
-  connectionId: z.string().optional(),
-  deviceId: z.string().optional(),
-  toolId: z.string().optional(),
-  q: z.string().optional(),
-});
-export type ToolSearch = z.infer<typeof toolSearch>;
+export type ToolSearch = {
+  profileId?: string;
+  connectionId?: string;
+  deviceId?: string;
+  toolId?: string;
+  q?: string;
+};
+export function parseToolSearch(search: Record<string, unknown>): ToolSearch {
+  const result: ToolSearch = {};
+  for (const key of ['profileId', 'connectionId', 'deviceId', 'toolId', 'q'] as const) {
+    const value = search[key];
+    if (typeof value === 'string') result[key] = value;
+  }
+  return result;
+}
 export function executionLocation(connection: Connection, devices: ReadonlyMap<string, Device>) {
   if (connection.adapter !== 'device') return '平台服务器';
   if (!connection.deviceId) return '尚未选择设备';

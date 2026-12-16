@@ -63,13 +63,15 @@ export class ApiCredentialStore {
       if (!rows.length) throw new AppError('BINDING_REVOKED', '授权已撤销', 403);
       return next.result;
     });
-    this.queues.set(
-      key,
-      pending.then(
+    const settled = pending
+      .then(
         () => undefined,
         () => undefined,
-      ),
-    );
+      )
+      .finally(() => {
+        if (this.queues.get(key) === settled) this.queues.delete(key);
+      });
+    this.queues.set(key, settled);
     return pending;
   }
 }

@@ -28,9 +28,18 @@ export function HandoffPanel({ taskId, artifacts }: { taskId: string; artifacts:
   });
   const handoffs = useQuery({
     queryKey: ['handoffs'],
-    queryFn: () =>
-      api<{ id: string; sourceTaskId: string; status: string; error?: string }[]>('/handoffs'),
-    refetchInterval: 3000,
+    queryFn: ({ signal }) =>
+      api<{ id: string; sourceTaskId: string; status: string; error?: string }[]>('/handoffs', {
+        signal,
+      }),
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (item) =>
+          item.sourceTaskId === taskId &&
+          !['completed', 'failed', 'cancelled', 'exported'].includes(item.status),
+      )
+        ? 3000
+        : false,
   });
   const [preview, setPreview] = useState<{ selection: Selection; result: unknown; key: string }>();
   const [result, setResult] = useState<unknown>();
@@ -43,6 +52,7 @@ export function HandoffPanel({ taskId, artifacts }: { taskId: string; artifacts:
       <div onChange={() => setPreview(undefined)}>
         <Form
           label="预览交接"
+          invalidate={false}
           submit={async (data) => {
             const profile = profiles.data?.find((p) => p.id === value(data, 'target'));
             if (!profile) throw new Error('请选择目标 Agent');

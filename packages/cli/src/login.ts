@@ -21,18 +21,24 @@ export async function login(input: {
     reject = b;
   });
   const server = createServer((request, response) => {
-    const url = new URL(request.url ?? '/', callback);
+    let url: URL;
+    try {
+      url = new URL(request.url ?? '/', callback);
+    } catch {
+      response.writeHead(400, { Connection: 'close' }).end('Invalid login callback');
+      return;
+    }
     if (
       request.method !== 'GET' ||
       url.pathname !== '/callback' ||
       request.headers.host !== new URL(callback).host ||
       !timingSafeEqual(hash(url.searchParams.get('state') ?? ''), hash(state))
     ) {
-      response.writeHead(400).end('Invalid login callback');
+      response.writeHead(400, { Connection: 'close' }).end('Invalid login callback');
       return;
     }
     if (submitted) {
-      response.writeHead(409).end('Callback already submitted');
+      response.writeHead(409, { Connection: 'close' }).end('Callback already submitted');
       return;
     }
     submitted = true;
@@ -51,14 +57,17 @@ export async function login(input: {
         .writeHead(200, {
           'Content-Type': 'text/plain; charset=utf-8',
           'Cache-Control': 'no-store',
+          Connection: 'close',
         })
         .end('CLI 登录成功，可以关闭此页面。');
       resolve();
     })().catch((error) => {
-      response.writeHead(400).end('CLI login failed; see terminal.');
+      response.writeHead(400, { Connection: 'close' }).end('CLI login failed; see terminal.');
       reject(error);
     });
   });
+  const loginTimeout = setTimeout(() => reject(new CliError('登录超时，请重试', 3)), 5 * 60_000);
+  loginTimeout.unref();
   const abort = () => reject(new CliError('登录已取消', 3));
   input.signal.addEventListener('abort', abort, { once: true });
   // Observe cancellation even if the browser launcher has not returned yet.
@@ -81,11 +90,21 @@ export async function login(input: {
     }).toString();
     input.diagnostic(`请在浏览器确认平台地址、账号和权限：${url}`);
     if (input.signal.aborted) abort();
-    await input.open(url.toString());
-    await finished;
+    const opened = input.open(url.toString());
+    await Promise.race([
+      finished,
+      opened.then(
+        () => finished,
+        (error) => {
+          throw error;
+        },
+      ),
+    ]);
     return { loggedIn: true, environment: name, platform: environment.url };
   } finally {
+    clearTimeout(loginTimeout);
     input.signal.removeEventListener('abort', abort);
+    server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }

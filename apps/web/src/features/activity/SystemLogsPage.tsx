@@ -37,18 +37,23 @@ export default function SystemLogsPage() {
   ).toString();
   const logs = useQuery({
     queryKey: ['system-logs', search, cursor],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ items: Log[]; nextCursor: string | null }>(
         `/admin/logs?${search}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        { signal },
       ),
   });
   useEffect(() => {
     if (!streaming) return;
     setStreamError(null);
     const source = new EventSource('/api/v1/admin/logs/stream');
-    source.addEventListener('log', (event) =>
-      setLatest(JSON.parse((event as MessageEvent<string>).data) as Log),
-    );
+    source.addEventListener('log', (event) => {
+      try {
+        setLatest(JSON.parse((event as MessageEvent<string>).data) as Log);
+      } catch {
+        setStreamError(new Error('收到无法解析的日志事件'));
+      }
+    });
     source.addEventListener('error', () => {
       source.close();
       setStreaming(false);

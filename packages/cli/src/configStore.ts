@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir, platform, userInfo } from 'node:os';
 import { execFile } from 'node:child_process';
@@ -66,11 +66,16 @@ export class ConfigStore {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await protect(this.directory, 0o700);
     const temporary = join(this.directory, `${randomUUID()}.tmp`);
-    await writeFile(temporary, JSON.stringify(configSchema.parse(config), null, 2), {
-      mode: 0o600,
-      flag: 'wx',
-    });
-    await protect(temporary, 0o600);
-    await rename(temporary, join(this.directory, 'config.json'));
+    try {
+      await writeFile(temporary, JSON.stringify(configSchema.parse(config), null, 2), {
+        mode: 0o600,
+        flag: 'wx',
+      });
+      await protect(temporary, 0o600);
+      await rename(temporary, join(this.directory, 'config.json'));
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
   }
 }

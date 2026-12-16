@@ -46,26 +46,30 @@ export type SecretStore = {
   fingerprint(name: SecretName): Promise<string | undefined>;
   /** Records `fingerprint` unless one exists; returns the stored fingerprint either way. */
   record(name: SecretName, fingerprint: string): Promise<string>;
+  /** Runs fingerprint recording atomically when backed by a transactional store. */
+  transaction?<T>(run: (store: SecretStore) => Promise<T>): Promise<T>;
 };
 
 export function databaseSecretStore(db: Database): SecretStore {
-  return {
-    hasUsers: () => hasUsers(db),
+  const from = (executor: Pick<Database, 'execute'>): SecretStore => ({
+    hasUsers: () => hasUsers(executor as Database),
     async fingerprint(name) {
-      const result = await db.execute<{ fingerprint: string }>(
+      const result = await executor.execute<{ fingerprint: string }>(
         sql`select "fingerprint" from "deployment_secrets" where "name" = ${name}`,
       );
       return result.rows[0]?.fingerprint;
     },
     async record(name, fingerprint) {
-      await db.execute(
+      await executor.execute(
         sql`insert into "deployment_secrets" ("name", "fingerprint") values (${name}, ${fingerprint}) on conflict ("name") do nothing`,
       );
       const stored = await this.fingerprint(name);
       if (!stored) throw new SecretError(`无法记录 ${name} 的指纹`);
       return stored;
     },
-  };
+    transaction: (run) => db.transaction((tx) => run(from(tx))),
+  });
+  return from(db);
 }
 
 /** One-way, name-scoped fingerprint; the value itself never reaches the database. */
@@ -80,11 +84,15 @@ export async function resolveSecrets(options: {
   store: SecretStore;
   /** AUTO_GENERATE_SECRETS=false turns step 3 off (values must then come from env or files). */
   generate: boolean;
+  /** Reject invalid startup settings before recording any first-use fingerprints. */
+  validate?: (values: Readonly<Record<SecretName, string>>) => void;
   log?: (message: string) => void;
 }): Promise<{ values: Record<SecretName, string>; resolved: ResolvedSecret[] }> {
   const directory = join(options.dataDir, 'secrets');
   const values = {} as Record<SecretName, string>;
   const resolved: ResolvedSecret[] = [];
+  const pendingWrites: { spec: (typeof generatedSecrets)[number]; path: string; index: number }[] =
+    [];
   for (const spec of generatedSecrets) {
     const path = join(directory, spec.name);
     const explicit = options.env[spec.name]?.trim() || undefined;
@@ -100,19 +108,42 @@ export async function resolveSecrets(options: {
         source = 'file';
       } else {
         await mayGenerate(spec, options);
-        const written = await persist(path, spec.generate(), spec.name);
-        value = written.value;
-        source = written.created ? 'generated' : 'file';
-        if (written.created)
-          options.log?.(
-            `已自动生成 ${spec.name} 并保存到 ${path}（权限 0600）。请把它和数据库一起备份；丢失后已登录会话或加密数据将无法恢复。`,
-          );
+        value = spec.generate();
+        source = 'generated';
+        pendingWrites.push({ spec, path, index: resolved.length });
       }
     }
-    await checkFingerprint(spec.name, value, source, path, options.store);
+    await checkFingerprint({ name: spec.name, value, source, path, store: options.store });
     values[spec.name] = value;
     resolved.push({ name: spec.name, source, ...(source === 'env' ? {} : { path }) });
   }
+  options.validate?.(values);
+  let replacedFromDisk = false;
+  for (const item of pendingWrites) {
+    const written = await persist(item.path, values[item.spec.name], item.spec.name);
+    values[item.spec.name] = written.value;
+    if (written.created) {
+      options.log?.(
+        `已自动生成 ${item.spec.name} 并保存到 ${item.path}（权限 0600）。请把它和数据库一起备份；丢失后已登录会话或加密数据将无法恢复。`,
+      );
+    } else {
+      replacedFromDisk = true;
+      resolved[item.index] = { name: item.spec.name, source: 'file', path: item.path };
+    }
+  }
+  if (replacedFromDisk) options.validate?.(values);
+  const runAtomic =
+    options.store.transaction ?? ((fn: (s: SecretStore) => Promise<void>) => fn(options.store));
+  await runAtomic(async (store) => {
+    for (const entry of resolved)
+      await checkFingerprint({
+        ...entry,
+        path: join(directory, entry.name),
+        value: values[entry.name],
+        store,
+        record: true,
+      });
+  });
   return { values, resolved };
 }
 
@@ -164,15 +195,24 @@ async function persist(path: string, value: string, name: SecretName) {
   }
 }
 
-async function checkFingerprint(
-  name: SecretName,
-  value: string,
-  source: SecretSource,
-  path: string,
-  store: SecretStore,
-) {
-  const stored = await store.record(name, secretFingerprint(name, value));
-  if (stored === secretFingerprint(name, value)) return;
+async function checkFingerprint({
+  name,
+  value,
+  source,
+  path,
+  store,
+  record,
+}: {
+  name: SecretName;
+  value: string;
+  source: SecretSource;
+  path: string;
+  store: SecretStore;
+  record?: boolean;
+}) {
+  const fingerprint = secretFingerprint(name, value);
+  const stored = record ? await store.record(name, fingerprint) : await store.fingerprint(name);
+  if (!stored || stored === fingerprint) return;
   const from = source === 'env' ? `环境变量 ${name}` : path;
   throw new SecretError(
     `${name}（来自 ${from}）和这个数据库第一次使用的值不一致，拒绝启动以免会话失效或加密数据无法解密。` +

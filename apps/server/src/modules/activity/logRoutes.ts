@@ -47,7 +47,7 @@ export function logRoutes(deps: { db: Database; logs: LogService; logger: System
             }
           });
         void writes.catch(() => fail(new Error('System log stream write failed')));
-      });
+      }, finish);
       try {
         await stream.writeSSE({ event: 'ready', data: '{}' });
         await Promise.race([stopped, failed]);

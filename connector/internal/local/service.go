@@ -84,8 +84,17 @@ func (s *Service) Watch(ctx context.Context) {
 			return
 		case <-ticker.C:
 			s.mu.Lock()
+			srcs := append([]model.Source(nil), s.state.Sources...)
+			sourcesDigest := documents.Digest(documents.Encode(srcs))
+			s.mu.Unlock()
+			resources, issues := sources.Scan(ctx, srcs)
+			s.mu.Lock()
+			if documents.Digest(documents.Encode(s.state.Sources)) != sourcesDigest {
+				s.mu.Unlock()
+				continue
+			}
 			before := documents.Digest(documents.Encode(s.state.Resources))
-			s.scan(ctx)
+			toInvalidate := s.mergeScanDeferred(resources, issues)
 			changed := before != documents.Digest(documents.Encode(s.state.Resources))
 			var err error
 			if changed {
@@ -94,6 +103,7 @@ func (s *Service) Watch(ctx context.Context) {
 			}
 			notify := s.notifierLocked()
 			s.mu.Unlock()
+			s.runInvalidations(toInvalidate)
 			if err != nil {
 				s.options.Error(err)
 			}
@@ -108,16 +118,43 @@ func (s *Service) scan(ctx context.Context) {
 	s.mergeScan(resources, issues)
 }
 func (s *Service) mergeScan(resources map[string]model.Resource, issues []string) {
+	toInvalidate := s.mergeScanDeferred(resources, issues)
+	for _, item := range toInvalidate {
+		if err := s.invalidate(item.id); err != nil {
+			s.options.Error(err)
+			if current, ok := s.state.Resources[item.id]; ok {
+				current.Issues = append(current.Issues, item.message)
+				s.state.Resources[item.id] = current
+			}
+		}
+	}
+}
+type pendingInvalidation struct {
+	id      string
+	message string
+}
+func (s *Service) runInvalidations(items []pendingInvalidation) {
+	for _, item := range items {
+		if err := s.invalidate(item.id); err != nil {
+			s.options.Error(err)
+			s.mu.Lock()
+			if current, ok := s.state.Resources[item.id]; ok {
+				current.Issues = append(current.Issues, item.message)
+				s.state.Resources[item.id] = current
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+func (s *Service) mergeScanDeferred(resources map[string]model.Resource, issues []string) []pendingInvalidation {
+	var toInvalidate []pendingInvalidation
 	for id, old := range s.state.Resources {
 		if current, ok := resources[id]; ok {
 			current.Selected = old.Selected
 			current.Runtime = old.Runtime
 			if current.Digest != old.Digest || current.Deleted != old.Deleted {
 				if current.Kind == "mcp" {
-					if err := s.invalidate(id); err != nil {
-						current.Issues = append(current.Issues, "Failed to close changed MCP sessions")
-						s.options.Error(err)
-					}
+					toInvalidate = append(toInvalidate, pendingInvalidation{id: id, message: "Failed to close changed MCP sessions"})
 				}
 			}
 			current.ReloadRequired = old.ReloadRequired || current.Digest != old.Digest
@@ -128,10 +165,7 @@ func (s *Service) mergeScan(resources map[string]model.Resource, issues []string
 		old.Issues = s.resourceIssues(old, issues)
 		if len(old.Issues) == 0 {
 			if !old.Deleted && old.Kind == "mcp" {
-				if err := s.invalidate(id); err != nil {
-					s.options.Error(err)
-					old.Issues = append(old.Issues, "Failed to close deleted MCP sessions")
-				}
+				toInvalidate = append(toInvalidate, pendingInvalidation{id: id, message: "Failed to close deleted MCP sessions"})
 			}
 			old.Deleted = true
 			if data, err := os.ReadFile(old.RealPath); err == nil {
@@ -142,6 +176,97 @@ func (s *Service) mergeScan(resources map[string]model.Resource, issues []string
 	}
 	s.state.Resources = resources
 	s.state.Issues = issues
+	return toInvalidate
+}
+func (s *Service) refreshSources(ctx context.Context, sourceIDs []string) {
+	idSet := map[string]bool{}
+	for _, id := range sourceIDs {
+		if id != "" {
+			idSet[id] = true
+		}
+	}
+	s.mu.Lock()
+	if len(idSet) > 0 {
+		// Expand transitively across multi-source resources so shared resources are never
+		// overwritten with a partial SourceIDs/Clients list or falsely marked deleted.
+		for expanded := true; expanded; {
+			expanded = false
+			for _, r := range s.state.Resources {
+				touches := false
+				for _, sid := range r.SourceIDs {
+					if idSet[sid] {
+						touches = true
+						break
+					}
+				}
+				if !touches {
+					continue
+				}
+				for _, sid := range r.SourceIDs {
+					if !idSet[sid] {
+						idSet[sid] = true
+						expanded = true
+					}
+				}
+			}
+		}
+	}
+	var targets []model.Source
+	for _, src := range s.state.Sources {
+		if len(idSet) == 0 || idSet[src.ID] {
+			targets = append(targets, src)
+		}
+	}
+	s.mu.Unlock()
+	if len(targets) == 0 {
+		return
+	}
+	scanned, issues := sources.Scan(ctx, targets)
+	var toInvalidate []pendingInvalidation
+	s.mu.Lock()
+	if len(idSet) == 0 {
+		toInvalidate = s.mergeScanDeferred(scanned, issues)
+	} else {
+		for id, current := range scanned {
+			if old, ok := s.state.Resources[id]; ok {
+				current.Selected = old.Selected
+				current.Runtime = old.Runtime
+				if (current.Digest != old.Digest || current.Deleted != old.Deleted) && current.Kind == "mcp" {
+					toInvalidate = append(toInvalidate, pendingInvalidation{id: id, message: "Failed to close changed MCP sessions"})
+				}
+				current.ReloadRequired = old.ReloadRequired || current.Digest != old.Digest
+			}
+			s.state.Resources[id] = current
+		}
+		for id, old := range s.state.Resources {
+			matched := false
+			for _, sid := range old.SourceIDs {
+				if idSet[sid] {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			if _, ok := scanned[id]; ok {
+				continue
+			}
+			old.Issues = s.resourceIssues(old, issues)
+			if len(old.Issues) == 0 {
+				if !old.Deleted && old.Kind == "mcp" {
+					toInvalidate = append(toInvalidate, pendingInvalidation{id: id, message: "Failed to close deleted MCP sessions"})
+				}
+				old.Deleted = true
+				if data, err := os.ReadFile(old.RealPath); err == nil {
+					old.FileDigest = documents.Digest(data)
+				}
+			}
+			s.state.Resources[id] = old
+		}
+	}
+	s.mu.Unlock()
+	s.runInvalidations(toInvalidate)
 }
 func (s *Service) Execute(ctx context.Context, request model.Request, remote bool) (any, error) {
 	if strings.HasPrefix(request.Action, "mcpb.") {

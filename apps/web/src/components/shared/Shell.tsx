@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog.j
 import { TooltipProvider } from '../ui/tooltip.js';
 import { authClient } from '../../lib/auth-client.js';
 import { api } from '../../lib/api.js';
+import { useMe } from '../../lib/me.js';
 import { AuthScreen } from './AuthScreen.js';
 import { Feedback } from './Controls.js';
 import { AccountMenu } from './AccountMenu.js';
@@ -17,7 +18,6 @@ import { PageTabs } from './PageTabs.js';
 import { GettingStarted } from '../../features/onboarding/GettingStarted.js';
 import { CommandPalette, commandShortcut, useCommandShortcut } from './CommandPalette.js';
 const noop = () => {};
-const openGuide = (set: (open: boolean) => void) => () => set(true);
 export function Shell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -26,15 +26,14 @@ export function Shell() {
   const { data: session, isPending, error } = authClient.useSession();
   const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
   useCommandShortcut(session ? togglePalette : noop);
-  const info = useQuery({
-    queryKey: ['me'],
-    queryFn: () => api<{ piEnabled: boolean; role: 'admin' | 'member' }>('/me'),
-    enabled: Boolean(session),
-  });
+  const openGuide = useCallback(() => setGuideOpen(true), []);
+  const info = useMe({ enabled: Boolean(session) });
   const version = useQuery({
     queryKey: ['version'],
     queryFn: () => api<VersionStatus>('/version'),
     enabled: Boolean(session),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
   if (isPending)
     return (
@@ -56,7 +55,7 @@ export function Shell() {
       ? version.data.build.version
       : `dev · ${version.data.build.commit.slice(0, 8)}`
     : undefined;
-  const guide = openGuide(setGuideOpen);
+  const guide = openGuide;
   const account = (
     <AccountMenu
       user={session.user}

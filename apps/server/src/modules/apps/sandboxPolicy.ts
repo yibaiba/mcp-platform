@@ -19,17 +19,18 @@ const origin = (connect = false) =>
       return false;
     }
   }, 'CSP domain must be an HTTP origin (or WebSocket origin for connections)');
+export const MAX_APP_FRAME_BYTES = 2 * 1024 * 1024;
 export const resourceInput = z
   .object({
-    html: z.string(),
-    sandbox: z.string().optional(),
+    html: z.string().max(MAX_APP_FRAME_BYTES),
+    sandbox: z.string().max(256).optional(),
     permissions: z.record(z.string(), z.unknown()).optional(),
     csp: z
       .object({
-        resourceDomains: z.array(origin()).default([]),
-        connectDomains: z.array(origin(true)).default([]),
-        frameDomains: z.array(origin()).default([]),
-        baseUriDomains: z.array(origin()).default([]),
+        resourceDomains: z.array(origin()).max(64).default([]),
+        connectDomains: z.array(origin(true)).max(64).default([]),
+        frameDomains: z.array(origin()).max(64).default([]),
+        baseUriDomains: z.array(origin()).max(64).default([]),
       })
       .strict()
       .default({ resourceDomains: [], connectDomains: [], frameDomains: [], baseUriDomains: [] }),

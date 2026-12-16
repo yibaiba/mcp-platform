@@ -59,6 +59,7 @@ function updateNetwork(snapshot?: { revision: number; config: NetworkConfig }) {
 let session: AgentSession | undefined;
 let extension: ExtensionAPI;
 let catalog: McpCatalog | undefined;
+let catalogLoading: Promise<McpCatalog> | undefined;
 const observed = new WeakSet<Client>();
 const interactive = new WeakMap<Client, InteractiveClient>();
 function client() {
@@ -249,20 +250,35 @@ async function dispatch(
     await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
     session.dispose();
     session = undefined;
+    await networkClient?.close();
+    networkClient = undefined;
     return { closed: true };
   }
   const onprogress = params.progress
     ? (progress: unknown) => sendToParent({ type: 'progress', id: requestId, progress })
     : undefined;
+  const loadCatalog = async (opSignal: AbortSignal) => {
+    await proxy({ connect: server }, opSignal);
+    const next = await discoverCatalog(client(), opSignal, requestTimeoutMs);
+    catalog = next;
+    return next;
+  };
   if (method === 'catalog' || method === 'discover') {
-    await proxy({ connect: server }, signal);
-    catalog = await discoverCatalog(client(), signal, requestTimeoutMs);
-    return method === 'discover' ? catalog.tools : catalog;
+    const next = await loadCatalog(signal);
+    return method === 'discover' ? next.tools : next;
   }
   if (method === 'request' || method === 'call' || method === 'check') {
     if (!catalog) {
-      await proxy({ connect: server }, signal);
-      catalog = await discoverCatalog(client(), signal, requestTimeoutMs);
+      if (!catalogLoading) {
+        // Decouple shared discovery from any single caller's cancellation signal.
+        const sharedSignal = AbortSignal.timeout(requestTimeoutMs ?? 30_000);
+        const pending = loadCatalog(sharedSignal).finally(() => {
+          if (catalogLoading === pending) catalogLoading = undefined;
+        });
+        void pending.catch(() => {});
+        catalogLoading = pending;
+      }
+      await raceWithSignal(catalogLoading, signal);
     }
   }
   if (method === 'check') {
@@ -361,6 +377,8 @@ process.on('disconnect', () => {
   void (async () => {
     await session?.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
     session?.dispose();
+    await networkClient?.close();
+    networkClient = undefined;
   })().then(
     () => process.exit(0),
     () => {
@@ -369,3 +387,21 @@ process.on('disconnect', () => {
     },
   );
 });
+
+function raceWithSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('Aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}

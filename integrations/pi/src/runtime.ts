@@ -3,7 +3,7 @@ import { fork } from 'node:child_process';
 import { authorizationCoordinator } from './authorizationCoordinator.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -110,11 +110,16 @@ export async function bridge(options: {
               return;
             }
             authLeases.set(message.id, lease.release);
-            worker.send({ type: 'auth-granted', id: message.id });
+            worker.send({ type: 'auth-granted', id: message.id }, (error) => {
+              if (!error) return;
+              authLeases.delete(message.id);
+              lease.release();
+              diagnostic('PI_IPC_DELIVERY_FAILED');
+            });
           },
           (error) => {
             if (worker.connected)
-              worker.send({ type: 'auth-granted', id: message.id, error: String(error) });
+              worker.send({ type: 'auth-granted', id: message.id, error: String(error) }, () => {});
           },
         );
         return;
@@ -176,7 +181,7 @@ export async function bridge(options: {
         return;
       }
       const abort = () => {
-        if (worker.connected) worker.send({ type: 'cancel', id });
+        if (worker.connected) worker.send({ type: 'cancel', id }, () => {});
         pending.delete(id);
         cleanup();
         reject(new Error('Pi call interrupted; execution result unknown'));
@@ -289,12 +294,11 @@ export async function bridge(options: {
       for (const removeListener of interactions.values()) removeListener();
       interactions.clear();
       listeners.clear();
-      if (!worker.connected) return;
       try {
-        await request('close', {});
+        if (worker.connected) await request('close', {});
       } finally {
-        worker.disconnect();
-        worker.kill();
+        if (worker.connected) worker.disconnect();
+        if (worker.exitCode === null && !worker.killed) worker.kill();
       }
     },
   };
@@ -313,14 +317,17 @@ type RunOptions = {
   activeTools?: () => Promise<string[]>;
 };
 export async function run(options: RunOptions) {
-  const skillDirectory = join(options.directory, 'skills');
+  const skillDirectory = resolve(options.directory, 'skills');
   await mkdir(skillDirectory, { recursive: true, mode: 0o700 });
-  for (const skill of options.skills)
-    for (const [relative, encoded] of Object.entries(skill.files)) {
-      const target = join(skillDirectory, skill.name, relative);
+  for (const skill of options.skills) {
+    if (typeof skill.files['SKILL.md'] !== 'string')
+      throw new Error(`Skill ${skill.name} is missing SKILL.md`);
+    for (const [relativePath, encoded] of Object.entries(skill.files)) {
+      const target = safeSkillTarget(skillDirectory, skill.name, relativePath);
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
       await writeFile(target, Buffer.from(encoded, 'base64'), { mode: 0o600 });
     }
+  }
   const modelRuntime = await ModelRuntime.create({
     authPath: join(options.directory, 'auth.json'),
     modelsPath: null,
@@ -403,4 +410,30 @@ export async function run(options: RunOptions) {
     options.signal.removeEventListener('abort', abort);
     session.dispose();
   }
+}
+
+function safeSkillTarget(skillRoot: string, skillName: string, relativePath: string) {
+  if (
+    !skillName ||
+    skillName === '.' ||
+    skillName === '..' ||
+    /[/\\\0]/.test(skillName) ||
+    isAbsolute(skillName)
+  )
+    throw new Error(`Invalid skill name: ${skillName}`);
+  if (
+    !relativePath ||
+    relativePath.includes('\0') ||
+    relativePath.includes('\\') ||
+    isAbsolute(relativePath)
+  )
+    throw new Error(`Invalid skill file path: ${relativePath}`);
+  const segments = relativePath.split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..'))
+    throw new Error(`Invalid skill file path: ${relativePath}`);
+  const target = resolve(skillRoot, skillName, relativePath);
+  const diff = relative(skillRoot, target);
+  if (!diff || diff.startsWith('..') || isAbsolute(diff))
+    throw new Error(`Skill file escapes skill directory: ${relativePath}`);
+  return target;
 }

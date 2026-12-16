@@ -57,3 +57,9 @@ connector/internal/localhttp/assets/*
 !connector/internal/localhttp/assets/README.txt
 
 .build-info.json
+
+# Local agent & scratch tooling
+.agents/
+.codex/
+.lattice/
+scripts/verify-share-loading-browser.mts

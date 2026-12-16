@@ -15,8 +15,16 @@ const cwd = fileURLToPath(new URL('../', import.meta.url));
 if (!process.argv[2]) throw new Error('Usage: pnpm backup /absolute/new-backup-directory');
 const envFile = resolve(cwd, '.env');
 const configuration = existsSync(envFile) ? parse(readFileSync(envFile)) : {};
-const databaseUrl = process.env.DATABASE_URL ?? configuration.DATABASE_URL;
+let databaseUrl = process.env.DATABASE_URL ?? configuration.DATABASE_URL;
 if (!databaseUrl) throw new Error('Set DATABASE_URL to the external PostgreSQL database');
+const passwordFile = process.env.DATABASE_PASSWORD_FILE ?? configuration.DATABASE_PASSWORD_FILE;
+if (passwordFile) {
+  const parsed = new URL(databaseUrl);
+  if (!parsed.password) {
+    parsed.password = readFileSync(passwordFile, 'utf8').replace(/\r?\n$/, '');
+    databaseUrl = parsed.toString();
+  }
+}
 const connection = backupConnection(databaseUrl);
 execFileSync('pg_dump', ['--version'], { timeout: 10_000, stdio: 'ignore' });
 const destination = resolve(process.argv[2]);

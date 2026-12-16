@@ -187,6 +187,7 @@ export function ConnectionForm({
         }}
       />
       <Disclosure
+        keepMounted
         title={transport === 'stdio' ? '环境变量' : needsCommand ? '请求头与环境变量' : '请求头'}
       >
         <div className="grid gap-4">
@@ -206,7 +207,7 @@ export function ConnectionForm({
           ) : null}
         </div>
       </Disclosure>
-      <Disclosure title="高级：其他连接字段（JSON）">
+      <Disclosure keepMounted title="高级：其他连接字段（JSON）">
         <Field
           label="其他连接字段（JSON）"
           hint={

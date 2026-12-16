@@ -302,6 +302,37 @@ describe('loadConfig against PostgreSQL', () => {
   }
   const quiet = () => {};
 
+  test.each([
+    ['BETTER_AUTH_SECRET', 'short'],
+    ['DEVICE_AUTH_ENCRYPTION_KEY', 'invalid-base64'],
+    ['ENCRYPTION_KEY', 'invalid-base64'],
+    ['PORT', 'not-a-port'],
+  ])('invalid %s does not pin any keys before a corrected restart', async (name, invalid) => {
+    const databaseUrl = await deployment();
+    const dir = await dataDir();
+    const env = {
+      DATABASE_URL: databaseUrl,
+      AUTO_MIGRATE: 'false',
+      DATA_DIR: dir,
+      ...explicitKeys(),
+    };
+    await expect(loadConfig({ env: { ...env, [name]: invalid }, log: quiet })).rejects.toThrow();
+    await expect(stat(join(dir, 'secrets', 'PI_MCP_ADAPTER_OAUTH_FILE_KEY'))).rejects.toThrow(
+      /ENOENT/,
+    );
+    const check = createDatabase(databaseUrl);
+    try {
+      expect((await check.pool.query('select name from deployment_secrets')).rows).toEqual([]);
+    } finally {
+      await check.pool.end();
+    }
+    const corrected = await loadConfig({ env, log: quiet });
+    await corrected.pool.end();
+    expect(corrected.config.BETTER_AUTH_SECRET).toBe(env.BETTER_AUTH_SECRET);
+    expect(corrected.config.ENCRYPTION_KEY).toBe(env.ENCRYPTION_KEY);
+    expect(corrected.config.DEVICE_AUTH_ENCRYPTION_KEY).toBe(env.DEVICE_AUTH_ENCRYPTION_KEY);
+  });
+
   test('only DATABASE_URL: defaults filled, keys generated and stable across restarts', async () => {
     const databaseUrl = await deployment();
     const dir = await dataDir();

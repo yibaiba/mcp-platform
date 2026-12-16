@@ -1,6 +1,6 @@
 import { createFileRoute, lazyRouteComponent } from '@tanstack/react-router';
-import { activitySearch } from '../features/activity/activitySearch.js';
+import { parseActivitySearch } from '../features/activity/activitySearch.js';
 export const Route = createFileRoute('/activity')({
-  validateSearch: (search) => activitySearch.parse(search),
+  validateSearch: parseActivitySearch,
   component: lazyRouteComponent(() => import('../features/activity/ActivityPage.js')),
 });

@@ -27,11 +27,15 @@ export class HttpClient {
     return { config, name, environment };
   }
   async exchange(url: string, body: unknown) {
-    const result = await this.send(new URL('/api/v1/cli/token', url), {
-      method: 'POST',
-      body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const result = await this.send(
+      new URL('/api/v1/cli/token', url),
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json' },
+      },
+      30_000,
+    );
     return tokenResponse.parse(result.body);
   }
   async saveTokens(input: {
@@ -62,7 +66,7 @@ export class HttpClient {
     const { config, name, environment } = await this.environment();
     const credential = environment.credentials;
     if (!credential) throw new CliError('当前环境尚未登录，请运行 login', 3);
-    if (credential.expiresAt > Date.now()) return credential.accessToken;
+    if (credential.expiresAt > Date.now() + 30_000) return credential.accessToken;
     const token = await this.exchange(environment.url, {
       grant_type: 'refresh_token',
       refresh_token: credential.refreshToken,
@@ -86,20 +90,26 @@ export class HttpClient {
         '业务调用需要 MCP_PLATFORM_AGENT_TOKEN 和 --profile；管理令牌不能调用工具',
         3,
       );
-    return this.send(new URL(input.path, environment.url), {
-      method: input.method ?? 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        ...(input.idempotencyKey ? { 'Idempotency-Key': input.idempotencyKey } : {}),
+    return this.send(
+      new URL(input.path, environment.url),
+      {
+        method: input.method ?? 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          ...(input.idempotencyKey ? { 'Idempotency-Key': input.idempotencyKey } : {}),
+        },
+        ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
       },
-      ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
-    });
+      5 * 60_000,
+    );
   }
-  private async send(url: URL, input: RequestInit): Promise<HttpResult> {
+  private async send(url: URL, input: RequestInit, timeoutMs = 30_000): Promise<HttpResult> {
     let response: Response;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
     try {
-      response = await this.deps.fetch(url, { ...input, redirect: 'error' });
+      response = await this.deps.fetch(url, { ...input, signal, redirect: 'error' });
     } catch {
       throw new CliError('连接平台失败；操作未自动重试。业务调用请核实原调用状态', 4);
     }

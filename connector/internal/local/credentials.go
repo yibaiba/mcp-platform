@@ -117,8 +117,22 @@ func (s *Service) Resolve(raw json.RawMessage) (json.RawMessage, error) {
 		return raw, nil
 	}
 	s.mu.Lock()
+	var sourceIDs []string
+	if r, ok := s.state.Resources[input.Config.DeviceResourceID]; ok {
+		sourceIDs = append(sourceIDs, r.SourceIDs...)
+	}
+	if input.Config.LocalIdentity != "" && input.Config.LocalIdentity != "default" {
+		if mappedID, ok := s.state.IdentityResources[input.Config.LocalIdentity]; ok {
+			if r, ok := s.state.Resources[mappedID]; ok {
+				sourceIDs = append(sourceIDs, r.SourceIDs...)
+			}
+		}
+	}
+	s.mu.Unlock()
+	// Refresh only the referenced MCP source(s) outside the mutex; fall back to full scan if unknown.
+	s.refreshSources(s.ctx, sourceIDs)
+	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.scan(s.ctx)
 	resourceID := input.Config.DeviceResourceID
 	if _, err := s.selectedResource(resourceID); err != nil {
 		return nil, err

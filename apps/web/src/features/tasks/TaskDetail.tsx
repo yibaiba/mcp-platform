@@ -20,12 +20,16 @@ type Detail = {
   interactions: unknown[];
   handoffId?: string;
 };
+const ACTIVE_STATUSES = new Set(['running', 'waiting_authorization']);
 export function TaskDetail({ id }: { id: string }) {
   const query = useQueryClient();
   const task = useQuery({
     queryKey: ['task', id],
-    queryFn: () => api<Detail>(`/tasks/${id}`),
-    refetchInterval: 3000,
+    queryFn: ({ signal }) => api<Detail>(`/tasks/${id}`, { signal }),
+    refetchInterval: (q) => {
+      const status = q.state.data?.status;
+      return !status || ACTIVE_STATUSES.has(status) ? 3000 : false;
+    },
   });
   useEffect(() => {
     const stream = new EventSource('/api/v1/tasks/events', { withCredentials: true });
@@ -56,7 +60,7 @@ export function TaskDetail({ id }: { id: string }) {
             ) : null}
             <Code value={task.data.output} />
             {task.data.error ? <p className="error">{task.data.error}</p> : null}
-            <TaskApps taskId={id} />
+            <TaskApps taskId={id} active={ACTIVE_STATUSES.has(task.data.status)} />
             <h3>工具调用与阶段</h3>
             {task.data.calls.map((call) => (
               <Code key={call.id} value={call} />

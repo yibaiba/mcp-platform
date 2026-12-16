@@ -9,6 +9,7 @@ export function Disclosure({
   defaultOpen,
   open,
   onOpenChange,
+  keepMounted = false,
 }: {
   title: string;
   children: ReactNode;
@@ -16,6 +17,8 @@ export function Disclosure({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Keep collapsed children mounted (e.g., hidden inputs that must remain in FormData). */
+  keepMounted?: boolean;
 }) {
   return (
     <Collapsible
@@ -35,7 +38,7 @@ export function Disclosure({
         <ChevronDown className="size-4 -rotate-90 group-data-panel-open:rotate-0" />
         {title}
       </CollapsibleTrigger>
-      <CollapsibleContent keepMounted className="pt-4 data-closed:hidden">
+      <CollapsibleContent keepMounted={keepMounted} className="pt-4 data-closed:hidden">
         {children}
       </CollapsibleContent>
     </Collapsible>

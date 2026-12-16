@@ -29,12 +29,13 @@ export function ApprovalPanel({ profileId, taskId }: { profileId?: string; taskI
   const labels = usePermissionLabels();
   const requests = useQuery({
     queryKey: ['permission-requests'],
-    queryFn: () => api<Request[]>('/permission-requests'),
-    refetchInterval: 3000,
+    queryFn: ({ signal }) => api<Request[]>('/permission-requests', { signal }),
+    refetchInterval: (query) =>
+      query.state.data?.some((item) => item.status === 'pending') ? 3000 : 15000,
   });
   const grants = useQuery({
     queryKey: ['temporary-grants'],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<
         {
           id: string;
@@ -45,8 +46,8 @@ export function ApprovalPanel({ profileId, taskId }: { profileId?: string; taskI
           expiresAt: string;
           revokedAt?: string;
         }[]
-      >('/temporary-grants'),
-    refetchInterval: 3000,
+      >('/temporary-grants', { signal }),
+    refetchInterval: (query) => (query.state.data?.some((item) => !item.revokedAt) ? 5000 : 15000),
   });
   const relevant = (row: { profileId: string; taskId?: string }) =>
     (!profileId || row.profileId === profileId) && (!taskId || row.taskId === taskId);

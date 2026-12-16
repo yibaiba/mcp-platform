@@ -56,6 +56,8 @@ export function ConnectionShares({ connectionId }: { connectionId: string }) {
     queryFn: () => api<{ role: 'admin' | 'member' }>('/me'),
   });
   const [notice, setNotice] = useState<string>();
+  const ready = grants.isSuccess && catalog.isSuccess && me.isSuccess;
+  const loadError = grants.error ?? catalog.error ?? me.error;
   // Team copies are summarised by the team section; the list shows direct grants and exclusions.
   const listed = grants.data?.filter((grant) => !grant.teamShareId || grant.revoked);
   return (
@@ -64,9 +66,13 @@ export function ConnectionShares({ connectionId }: { connectionId: string }) {
         接收者只能使用选中的工具和内容，并需在自己的 Agent 中再次授权。设备管理、文件同步和 Skill
         安装不会随连接共享。
       </p>
-      <Feedback error={grants.error ?? catalog.error} />
+      <Feedback
+        error={loadError}
+        onRetry={() => Promise.all([grants.refetch(), catalog.refetch(), me.refetch()])}
+      />
+      {!ready && !loadError ? <p role="status">正在加载共享授权和目录…</p> : null}
       {me.data?.role === 'admin' && (
-        <TeamShareSection connectionId={connectionId} catalog={catalog.data} />
+        <TeamShareSection connectionId={connectionId} catalog={catalog.data} disabled={!ready} />
       )}
       {notice && <p role="status">{notice}</p>}
       {listed?.length ? <h3 className="text-sm font-medium">单独共享</h3> : null}
@@ -84,12 +90,13 @@ export function ConnectionShares({ connectionId }: { connectionId: string }) {
                     ? '用我的账号凭证'
                     : '独立授权'}
           </span>
-          <Button variant="outline" onClick={() => setEditing(grant)}>
+          <Button variant="outline" disabled={!ready} onClick={() => setEditing(grant)}>
             {grant.revoked ? '重新授权' : '编辑授权'}
           </Button>
           {!grant.revoked && (
             <Action
               danger
+              disabled={!ready}
               confirmation={{
                 title: '撤销这个共享？',
                 description: '接收方将立即无法使用该连接。',
@@ -114,6 +121,7 @@ export function ConnectionShares({ connectionId }: { connectionId: string }) {
       <Form
         key={`${editing?.id ?? 'new'}:${editing?.version ?? 0}`}
         label={editing ? '更新共享授权' : '创建共享授权'}
+        disabled={!ready}
         submit={async (data) => {
           await api(base, {
             method: 'PUT',
@@ -181,7 +189,15 @@ export function ConnectionShares({ connectionId }: { connectionId: string }) {
   );
 }
 
-function TeamShareSection({ connectionId, catalog }: { connectionId: string; catalog?: Catalog }) {
+function TeamShareSection({
+  connectionId,
+  catalog,
+  disabled,
+}: {
+  connectionId: string;
+  catalog?: Catalog;
+  disabled: boolean;
+}) {
   const path = `/connections/${connectionId}/team-share`;
   const client = useQueryClient();
   const team = useQuery({
@@ -204,10 +220,12 @@ function TeamShareSection({ connectionId, catalog }: { connectionId: string; cat
           ? `生效中 · ${active.members} 人可用${active.excluded ? ` · 已排除 ${active.excluded} 人` : ''}${active.direct ? ` · ${active.direct} 人按单独共享生效` : ''}。之后新加入的账号自动包含；停用的账号不包含。`
           : '把所选工具共享给除你以外的所有已启用账号（包括其他管理员），之后新加入的账号自动包含。已有单独共享的成员按单独共享生效。'}
       </p>
-      <Feedback error={team.error} />
+      <Feedback error={team.error} onRetry={() => team.refetch()} />
+      {team.isPending ? <p role="status">正在加载全员共享授权…</p> : null}
       <Form
         key={`team:${active?.version ?? 0}`}
         label={active ? '更新全员共享' : '共享给所有成员'}
+        disabled={disabled || !team.isSuccess}
         submit={async (data) => {
           await api(path, {
             method: 'PUT',
@@ -271,6 +289,7 @@ function TeamShareSection({ connectionId, catalog }: { connectionId: string; cat
       {active && (
         <Action
           danger
+          disabled={disabled || !team.isSuccess}
           confirmation={{
             title: '取消全员共享？',
             description: '所有通过全员共享使用该连接的成员将立即失去这些工具；单独共享不受影响。',

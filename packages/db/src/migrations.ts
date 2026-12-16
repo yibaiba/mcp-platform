@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Pool, PoolClient } from 'pg';
 
@@ -14,7 +14,13 @@ import type { Pool, PoolClient } from 'pg';
  * one transaction, as drizzle does, so a failure leaves the database at its previous version.
  */
 export const MIGRATION_LOCK_KEY = 7_263_660_010n;
-export const defaultMigrationsFolder = fileURLToPath(new URL('../migrations', import.meta.url));
+const relativeMigrations = fileURLToPath(new URL('../migrations', import.meta.url));
+const bundledMigrations = fileURLToPath(
+  new URL('../../../packages/db/migrations', import.meta.url),
+);
+export const defaultMigrationsFolder = existsSync(`${relativeMigrations}/meta/_journal.json`)
+  ? relativeMigrations
+  : bundledMigrations;
 
 export type MigrationFile = { tag: string; when: number; hash: string; statements: string[] };
 export type MigrationResult = {

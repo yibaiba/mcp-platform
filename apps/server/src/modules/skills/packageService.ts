@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parse } from 'yaml';
-import { unzipSync } from 'fflate';
+import { Unzip, UnzipInflate } from 'fflate';
 import { skillPackage, type SkillPackage } from '@platform/contracts';
 import { AppError } from '../../shared/errors.js';
+
+export const MAX_SKILL_ARCHIVE_BYTES = 20 * 1024 * 1024;
+const MAX_SKILL_ENTRIES = 500;
+const MAX_SKILL_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_SKILL_TOTAL_BYTES = 20 * 1024 * 1024;
 export function safeRelativePath(path: string) {
   if (
     !path ||
@@ -43,15 +48,69 @@ export function validatePackage(input: unknown) {
   return { ...value, metadata, digest: filesDigest(value.files) };
 }
 export function unpackZip(data: Uint8Array, dependencies: string[]): SkillPackage {
-  const entries = unzipSync(data);
+  if (data.byteLength > MAX_SKILL_ARCHIVE_BYTES)
+    throw new AppError('SKILL_TOO_LARGE', 'Skill 压缩包体积超出限制', 413);
   const files: Record<string, string> = {};
-  for (const [path, content] of Object.entries(entries)) {
-    if (path.endsWith('/')) {
-      safeRelativePath(path.slice(0, -1));
-      continue;
+  const seen = new Set<string>();
+  let entries = 0;
+  let totalBytes = 0;
+  let failure: unknown;
+  const unzipper = new Unzip((file) => {
+    if (failure) return;
+    entries += 1;
+    if (entries > MAX_SKILL_ENTRIES) {
+      failure = new AppError('SKILL_TOO_LARGE', 'Skill 压缩包文件数量超出限制', 413);
+      return;
     }
-    files[safeRelativePath(path)] = Buffer.from(content).toString('base64');
+    if (file.name.endsWith('/')) {
+      try {
+        safeRelativePath(file.name.slice(0, -1));
+      } catch (error) {
+        failure = error;
+      }
+      return;
+    }
+    let path: string;
+    try {
+      path = safeRelativePath(file.name);
+    } catch (error) {
+      failure = error;
+      return;
+    }
+    const key = path.toLowerCase();
+    if (seen.has(key)) {
+      failure = new AppError('INVALID_PATH', `Skill 压缩包包含重复路径：${path}`);
+      return;
+    }
+    seen.add(key);
+    const chunks: Uint8Array[] = [];
+    let fileBytes = 0;
+    file.ondata = (err, chunk, final) => {
+      if (failure) return;
+      if (err) {
+        failure = err;
+        return;
+      }
+      fileBytes += chunk.byteLength;
+      totalBytes += chunk.byteLength;
+      if (fileBytes > MAX_SKILL_FILE_BYTES || totalBytes > MAX_SKILL_TOTAL_BYTES) {
+        failure = new AppError('SKILL_TOO_LARGE', 'Skill 压缩包解压体积超出限制', 413);
+        file.terminate();
+        return;
+      }
+      if (chunk.byteLength) chunks.push(chunk);
+      if (final) files[path] = Buffer.concat(chunks, fileBytes).toString('base64');
+    };
+    file.start();
+  });
+  unzipper.register(UnzipInflate);
+  const SLICE_BYTES = 4096;
+  for (let offset = 0; offset < data.byteLength; offset += SLICE_BYTES) {
+    const end = Math.min(offset + SLICE_BYTES, data.byteLength);
+    unzipper.push(data.subarray(offset, end), end >= data.byteLength);
+    if (failure) break;
   }
+  if (failure) throw failure;
   const source = Buffer.from(files['SKILL.md'] ?? '', 'base64').toString('utf8');
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);
   if (!frontmatter) throw new AppError('INVALID_SKILL', 'ZIP 根目录必须包含 SKILL.md');

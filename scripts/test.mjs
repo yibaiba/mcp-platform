@@ -1,18 +1,52 @@
 import { spawn, execFileSync } from 'node:child_process';
-execFileSync(
-  process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
-  ['--filter', 'web', 'build:local'],
-  {
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+function latestMtimeMs(dir, skipDirs = new Set()) {
+  let latest = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (skipDirs.has(entry.name)) continue;
+      const nested = latestMtimeMs(join(dir, entry.name), skipDirs);
+      if (nested > latest) latest = nested;
+    } else if (entry.isFile()) {
+      const mtime = statSync(join(dir, entry.name)).mtimeMs;
+      if (mtime > latest) latest = mtime;
+    }
+  }
+  return latest;
+}
+
+const requested = process.argv.slice(2);
+const connectorDir = fileURLToPath(new URL('../connector/', import.meta.url));
+const connectorBinary = join(connectorDir, 'bin/connector');
+const connectorDependentPattern =
+  /(device|connector|localManagement|localSync|bundlesDevice|bundleLocal|sshAccess|network|packageUpdates|installLinks|shares|teamShare|clientExport|workspace|catalogAdapters|connectionBudget|degradedConnections|legacyInteractions|manifestsLifecycle|upstreamOAuth)/i;
+const binaryStale =
+  !existsSync(connectorBinary) ||
+  latestMtimeMs(connectorDir, new Set(['bin'])) > statSync(connectorBinary).mtimeMs;
+const needsConnectorBuild =
+  process.env.FORCE_CONNECTOR_BUILD === '1' ||
+  requested.length === 0 ||
+  (requested.some((arg) => connectorDependentPattern.test(arg)) && binaryStale);
+
+if (needsConnectorBuild) {
+  execFileSync(
+    process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+    ['--filter', 'web', 'build:local'],
+    {
+      stdio: 'inherit',
+      timeout: 60_000,
+    },
+  );
+  // Build the actual connector before starting the hard-timed backend test process.
+  execFileSync('go', ['build', '-o', 'bin/connector', './cmd/connector'], {
+    cwd: new URL('../connector/', import.meta.url),
     stdio: 'inherit',
     timeout: 60_000,
-  },
-);
-// Build the actual connector before starting the hard-timed backend test process.
-execFileSync('go', ['build', '-o', 'bin/connector', './cmd/connector'], {
-  cwd: new URL('../connector/', import.meta.url),
-  stdio: 'inherit',
-  timeout: 60_000,
-});
+  });
+}
 const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 function runGroup(args) {
   return new Promise((resolve, reject) => {
@@ -37,7 +71,6 @@ function runGroup(args) {
 }
 
 // Core, Pi and protocol integration each retain their own hard timeout.
-const requested = process.argv.slice(2);
 const groups = requested.length
   ? [requested]
   : [
@@ -72,6 +105,8 @@ const groups = requested.length
         'tests/activity*.test.ts',
         '--exclude',
         'tests/shares*.test.ts',
+        '--exclude',
+        'tests/teamShare*.test.ts',
         '--exclude',
         'tests/core.test.ts',
         '--exclude',
@@ -172,6 +207,7 @@ const groups = requested.length
         'tests/activityLegacy.test.ts',
       ],
       ['tests/shares.test.ts'],
+      ['tests/teamShares.test.ts', 'tests/teamShareConcurrency.test.ts'],
       ['tests/market.test.ts', 'tests/discovery.test.ts', 'tests/rest.test.ts'],
       ['tests/sharesSurfaces.test.ts'],
       ['tests/sharesOAuth.test.ts'],

@@ -65,6 +65,8 @@ func sanitize(text string, secrets []string) string {
 	}
 	return text
 }
+const maxPendingDiagnosticBytes = 64 << 10
+
 func (w *diagnosticWriter) Write(data []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -78,6 +80,16 @@ func (w *diagnosticWriter) Write(data []byte) (int, error) {
 			return 0, err
 		}
 		w.pending = w.pending[end+1:]
+	}
+	if len(w.pending) > maxPendingDiagnosticBytes {
+		if _, err := io.WriteString(w.output, sanitize(string(w.pending), w.secrets)); err != nil {
+			return 0, err
+		}
+		w.pending = nil
+	} else if len(w.pending) == 0 {
+		w.pending = nil
+	} else if cap(w.pending) > maxPendingDiagnosticBytes && len(w.pending) < cap(w.pending)/2 {
+		w.pending = append([]byte(nil), w.pending...)
 	}
 	return len(data), nil
 }

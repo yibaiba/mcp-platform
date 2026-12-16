@@ -1,6 +1,6 @@
 import { LocalBundles } from '../bundles/LocalBundles.js';
 import { LocalNetwork } from '../network/LocalNetwork.js';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalDraftProtection } from '../../components/shared/useDraftProtection.js';
 import { CheckChoice } from '../../components/shared/CheckChoice.js';
 import type { LocalRequest, LocalResource } from '@platform/contracts';
@@ -41,25 +41,67 @@ export function LocalManager({ api }: { api: ManagementApi }) {
   };
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<LocalResource>();
-  const refresh = useCallback(async () => {
-    try {
-      setState(await api.load());
-      setLoadError('');
-    } catch (error) {
-      setLoadError((error as Error).message);
-    }
-  }, [api]);
+  const inFlight = useRef(false);
+  const pendingRefresh = useRef(false);
+  const mounted = useRef(true);
+  const seq = useRef(0);
+  const refresh = useCallback(
+    async (force = false) => {
+      if (inFlight.current) {
+        if (force) pendingRefresh.current = true;
+        return;
+      }
+      inFlight.current = true;
+      const token = ++seq.current;
+      try {
+        const next = await api.load();
+        if (!mounted.current || token !== seq.current) return;
+        setState(next);
+        setLoadError('');
+      } catch (error) {
+        if (!mounted.current || token !== seq.current) return;
+        setLoadError((error as Error).message);
+      } finally {
+        inFlight.current = false;
+        if (pendingRefresh.current && mounted.current) {
+          pendingRefresh.current = false;
+          void refresh(false);
+        }
+      }
+    },
+    [api],
+  );
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), 3000);
-    return () => clearInterval(timer);
+    mounted.current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      if (!mounted.current || document.hidden) return;
+      timer = setTimeout(async () => {
+        await refresh();
+        schedule();
+      }, 3000);
+    };
+    const onVisibility = () => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      if (!document.hidden) void refresh(true).finally(schedule);
+    };
+    void refresh().finally(schedule);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      mounted.current = false;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [refresh]);
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
     try {
       await work();
-      await refresh();
+      await refresh(true);
     } catch (error) {
       setError((error as Error).message);
     } finally {

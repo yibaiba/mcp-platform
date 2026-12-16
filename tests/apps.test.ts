@@ -4,7 +4,11 @@ import { afterAll, beforeAll, expect, test } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { harness } from './harness.js';
 import { fixtureApp } from './fixtureApp.js';
-import { sandboxApp } from '../apps/server/src/modules/apps/sandbox.js';
+import {
+  APP_FRAME_TOKEN_HEADER,
+  createFrameTokens,
+  sandboxApp,
+} from '../apps/server/src/modules/apps/sandbox.js';
 import { scopedUri } from '../apps/server/src/modules/mcp/catalogEntries.js';
 import {
   withExecution,
@@ -119,36 +123,78 @@ test('platform App calls use current grants and end on refresh without replaying
   await expect(h.services.apps.view(account.ownerId, id)).rejects.toThrow(/已结束/);
 });
 test('sandbox serves one-use documents for the opaque proxy and enforces declared CSP', async () => {
-  const app = sandboxApp(['https://platform.example'], 'https://platform.example');
-  const denied = await app.request('/frames', {
-    method: 'POST',
-    headers: { Origin: 'https://evil.example' },
-    body: JSON.stringify({ html: 'bad' }),
-  });
-  expect(denied.status).toBe(403);
-  const response = await app.request('/frames', {
-    method: 'POST',
-    headers: { Origin: 'null', 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      html: '<p>actual</p>',
-      csp: { connectDomains: ['https://api.example'] },
-    }),
-  });
-  expect(response.status).toBe(200);
-  const { path } = (await response.json()) as { path: string };
-  const frame = await app.request(path);
-  expect(await frame.text()).toBe('<p>actual</p>');
-  expect(frame.headers.get('Content-Security-Policy')).toContain('connect-src https://api.example');
-  expect(frame.headers.get('Content-Security-Policy')).toContain(
-    'sandbox allow-scripts allow-forms',
-  );
-  expect((await app.request(path)).status).toBe(410);
-  expect((await app.request('/sandbox?parent=https://evil.example')).status).toBe(403);
-  expect(
-    (await app.request('/sandbox?parent=https://platform.example')).headers.get(
-      'Content-Security-Policy',
-    ),
-  ).toContain("script-src 'sha256-");
+  const tokens = createFrameTokens({ ttlMs: 60_000, maxEntries: 4 });
+  try {
+    const app = sandboxApp(['https://platform.example'], 'https://platform.example', '', {
+      tokens,
+      maxBodyBytes: 1024,
+      maxFrames: 2,
+    });
+    const denied = await app.request('/frames', {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+      body: JSON.stringify({ html: 'bad' }),
+    });
+    expect(denied.status).toBe(403);
+    const noToken = await app.request('/frames', {
+      method: 'POST',
+      headers: { Origin: 'null', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html: '<p>unauthenticated</p>' }),
+    });
+    expect(noToken.status).toBe(401);
+    const token = tokens.issue();
+    const oversized = await app.request('/frames', {
+      method: 'POST',
+      headers: {
+        Origin: 'null',
+        'Content-Type': 'application/json',
+        [APP_FRAME_TOKEN_HEADER]: tokens.issue(),
+      },
+      body: JSON.stringify({ html: 'x'.repeat(2048) }),
+    });
+    expect(oversized.status).toBe(413);
+    const response = await app.request('/frames', {
+      method: 'POST',
+      headers: {
+        Origin: 'null',
+        'Content-Type': 'application/json',
+        [APP_FRAME_TOKEN_HEADER]: token,
+      },
+      body: JSON.stringify({
+        html: '<p>actual</p>',
+        csp: { connectDomains: ['https://api.example'] },
+      }),
+    });
+    expect(response.status).toBe(200);
+    const replay = await app.request('/frames', {
+      method: 'POST',
+      headers: {
+        Origin: 'null',
+        'Content-Type': 'application/json',
+        [APP_FRAME_TOKEN_HEADER]: token,
+      },
+      body: JSON.stringify({ html: '<p>reused</p>' }),
+    });
+    expect(replay.status).toBe(401);
+    const { path } = (await response.json()) as { path: string };
+    const frame = await app.request(path);
+    expect(await frame.text()).toBe('<p>actual</p>');
+    expect(frame.headers.get('Content-Security-Policy')).toContain(
+      'connect-src https://api.example',
+    );
+    expect(frame.headers.get('Content-Security-Policy')).toContain(
+      'sandbox allow-scripts allow-forms',
+    );
+    expect((await app.request(path)).status).toBe(410);
+    expect((await app.request('/sandbox?parent=https://evil.example')).status).toBe(403);
+    expect(
+      (await app.request('/sandbox?parent=https://platform.example')).headers.get(
+        'Content-Security-Policy',
+      ),
+    ).toContain("script-src 'sha256-");
+  } finally {
+    tokens.close();
+  }
 });
 test('mounting the sandbox does not expose management APIs to null origins', async () => {
   const response = await h.app.request('/api/v1/connections', {

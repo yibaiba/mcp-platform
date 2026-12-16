@@ -37,6 +37,9 @@ services:
       PORT: 4300
       DATA_DIR: /app/.data
       PLATFORM_STDIO_ENABLED: ${PLATFORM_STDIO_ENABLED:-false}
+      # off (default) | bwrap. bwrap also needs the security_opt lines below; see docs/deployment.md.
+      STDIO_SANDBOX: ${STDIO_SANDBOX:-off}
+      STDIO_SANDBOX_BWRAP: ${STDIO_SANDBOX_BWRAP:-}
       PI_ENABLED: ${PI_ENABLED:-false}
       PI_MODEL_PROVIDER: ${PI_MODEL_PROVIDER:-}
       PI_MODEL_ID: ${PI_MODEL_ID:-}
@@ -55,7 +58,23 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:4300/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     init: true
+    # Only for STDIO_SANDBOX=bwrap: uncomment both (and read docs/deployment.md first).
+    # security_opt:
+    #   - seccomp=unconfined
+    #   - apparmor=unconfined
     restart: unless-stopped
 volumes:
   files:

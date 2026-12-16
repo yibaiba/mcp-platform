@@ -139,23 +139,41 @@ if (config.STDIO_SANDBOX !== 'off') {
       `stdio sandbox: STDIO_SANDBOX=bwrap but unavailable: ${sandbox.error}. ${sandbox.hint}. Platform-host stdio connections will refuse to start until this is fixed.`,
     );
 }
+const SHUTDOWN_TIMEOUT_MS = 10_000;
 async function shutdown() {
-  await stopUpdates();
-  await stopRetention();
-  await stopManifests();
-  server.close();
-  services.broker.close();
-  await services.local.close();
-  sockets.close();
-  await services.gateway.close();
-  await services.connections.shutdown();
-  await services.rest.close();
-  await services.pi.close();
-  await services.network.close();
-  await services.logger.write({ level: 'info', event: 'server_stopped' });
-  await services.discovery.close();
-  await services.logger.drain();
-  await pool.end();
+  const watchdog = setTimeout(() => {
+    services.logger.report('SERVER_SHUTDOWN_TIMEOUT');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  watchdog.unref();
+  try {
+    await stopUpdates();
+    await stopRetention();
+    await stopManifests();
+    // Terminate long-lived SSE/MCP streams before draining HTTP server.close().
+    services.events.close();
+    services.logger.closeStreams();
+    await services.gateway.close();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      if ('closeIdleConnections' in server) server.closeIdleConnections();
+    });
+    services.apps.closeAll();
+    services.frameTokens.close();
+    services.broker.close();
+    await services.local.close();
+    sockets.close();
+    await services.connections.shutdown();
+    await services.rest.close();
+    await services.pi.close();
+    await services.network.close();
+    await services.logger.write({ level: 'info', event: 'server_stopped' });
+    await services.discovery.close();
+    await services.logger.drain();
+    await pool.end();
+  } finally {
+    clearTimeout(watchdog);
+  }
 }
 let stopping = false;
 function beginShutdown() {

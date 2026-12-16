@@ -36,7 +36,6 @@ export class HnswStore {
         'HNSW vector 索引最多支持 2000 维；精确模式不受此限制',
         409,
       );
-    await this.cleanup(input);
     const existing = await this.status(input);
     if (!existing)
       throw new AppError(

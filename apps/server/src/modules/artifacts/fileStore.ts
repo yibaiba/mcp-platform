@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { AppError } from '../../shared/errors.js';
+export const DEFAULT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 export interface FileStore {
   write(input: {
     id: string;
     body: ReadableStream<Uint8Array>;
     sha256?: string;
+    maxBytes?: number;
   }): Promise<{ size: number; sha256: string }>;
   blob(id: string): Promise<Blob>;
   exists(id: string): Promise<boolean>;
@@ -17,15 +19,28 @@ export interface FileStore {
   remove(id: string): Promise<void>;
 }
 export class DiskFileStore implements FileStore {
-  constructor(private readonly directory: string) {}
-  async write(input: { id: string; body: ReadableStream<Uint8Array>; sha256?: string }) {
+  constructor(
+    private readonly directory: string,
+    private readonly maxBytes = DEFAULT_MAX_UPLOAD_BYTES,
+  ) {}
+  async write(input: {
+    id: string;
+    body: ReadableStream<Uint8Array>;
+    sha256?: string;
+    maxBytes?: number;
+  }) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const temporary = join(this.directory, `${input.id}.${randomUUID()}.tmp`);
     const hash = createHash('sha256');
+    const limit = input.maxBytes ?? this.maxBytes;
     let size = 0;
     const meter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         size += chunk.length;
+        if (size > limit) {
+          callback(new AppError('FILE_TOO_LARGE', '文件体积超出限制', 413));
+          return;
+        }
         hash.update(chunk);
         callback(null, chunk);
       },

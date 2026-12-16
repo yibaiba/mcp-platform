@@ -20,6 +20,7 @@ export class ShareAccess {
    * or an exclusion (revoked team copy), is never overwritten here.
    */
   async joinTeamShares(recipientId: string) {
+    // Hold parent read locks through insertion so edits/revocation also see these copies.
     await this.db.execute(sql`
       insert into "connection_shares"
         ("connection_id", "owner_id", "recipient_id", "credential_mode", "tool_ids", "content_ids", "team_share_id")
@@ -27,10 +28,25 @@ export class ShareAccess {
       from "connection_team_shares" t
       join "user" u on u."id" = ${recipientId} and u."enabled" = true
       where t."revoked" = false and t."owner_id" <> ${recipientId}
+      order by t."id"
+      for share of t
       on conflict ("connection_id", "recipient_id") do nothing`);
   }
   async grants(recipientId: string) {
-    await this.joinTeamShares(recipientId);
+    // Fast read-only probe avoids write-on-read FOR SHARE locks when every active team grant
+    // already has a materialized copy for this account; any gap still runs full `joinTeamShares`.
+    const missing = await this.db.execute(sql`
+      select 1
+      from "connection_team_shares" t
+      join "user" u on u."id" = ${recipientId} and u."enabled" = true
+      where t."revoked" = false
+        and t."owner_id" <> ${recipientId}
+        and not exists (
+          select 1 from "connection_shares" s
+          where s."connection_id" = t."connection_id" and s."recipient_id" = ${recipientId}
+        )
+      limit 1`);
+    if (missing.rows.length) await this.joinTeamShares(recipientId);
     return this.db
       .select({ grant: connectionShares })
       .from(connectionShares)
@@ -40,6 +56,17 @@ export class ShareAccess {
           eq(connectionShares.recipientId, recipientId),
           eq(connectionShares.revoked, false),
           eq(user.enabled, true),
+          // Legacy copies cannot outlive or exceed their parent's current authorization.
+          sql`(${connectionShares.teamShareId} is null or exists (
+            select 1 from "connection_team_shares" t
+            where t."id" = ${connectionShares.teamShareId}
+              and t."connection_id" = ${connectionShares.connectionId}
+              and t."owner_id" = ${connectionShares.ownerId}
+              and t."revoked" = false
+              and t."credential_mode" = ${connectionShares.credentialMode}
+              and t."tool_ids" @> ${connectionShares.toolIds}
+              and t."content_ids" @> ${connectionShares.contentIds}
+          ))`,
           // Disabled recipients are not share audiences (direct or team).
           sql`exists (select 1 from "user" r where r."id" = ${connectionShares.recipientId} and r."enabled" = true)`,
         ),

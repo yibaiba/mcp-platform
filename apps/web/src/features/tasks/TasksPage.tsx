@@ -8,7 +8,9 @@ import { Textarea } from '../../components/ui/textarea.js';
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { useQuery } from '@tanstack/react-query';
+import { Link, useSearch } from '@tanstack/react-router';
 import { api, json, type Profile } from '../../lib/api.js';
+import { useMe } from '../../lib/me.js';
 import {
   Action,
   Code,
@@ -29,14 +31,31 @@ type Task = {
   error: string | null;
   createdAt: string;
 };
+const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_authorization']);
 export default function TasksPage() {
-  const me = useQuery({ queryKey: ['me'], queryFn: () => api<{ piEnabled: boolean }>('/me') });
+  const { task: selectedTaskId } = useSearch({ from: '/tasks' });
+  const me = useMe();
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: () => api<Profile[]>('/profiles') });
   const tasks = useQuery({
     queryKey: ['tasks'],
-    queryFn: () => api<Task[]>('/tasks'),
-    refetchInterval: 3000,
+    queryFn: ({ signal }) => api<Task[]>('/tasks', { signal }),
+    refetchInterval: (query) =>
+      query.state.data?.some((item) => ACTIVE_TASK_STATUSES.has(item.status)) ? 3000 : false,
   });
+  // Single batch query detects active MCP App sessions across all tasks (including just-completed
+  // ones) without mounting N per-row pollers or unmounting open AppHost views on completion.
+  const activeApps = useQuery({
+    queryKey: ['apps'],
+    queryFn: ({ signal }) => api<{ id: string; taskId?: string }[]>('/apps', { signal }),
+    refetchInterval: (query) =>
+      tasks.data?.some((item) => ACTIVE_TASK_STATUSES.has(item.status)) ||
+      (query.state.data?.length ?? 0) > 0
+        ? 3000
+        : false,
+  });
+  const tasksWithApps = new Set(
+    activeApps.data?.map((app) => app.taskId).filter((id): id is string => Boolean(id)),
+  );
   return (
     <>
       <PageHeader
@@ -86,11 +105,7 @@ export default function TasksPage() {
         </Card>
       ) : null}
       <InteractionPanel />
-      {new URLSearchParams(window.location.search).get('task') ? (
-        <TaskDetail id={new URLSearchParams(window.location.search).get('task')!} />
-      ) : (
-        <ApprovalPanel />
-      )}
+      {selectedTaskId ? <TaskDetail id={selectedTaskId} /> : <ApprovalPanel />}
       <Card className="panel">
         <div className="panel-heading">
           <h2>任务记录</h2>
@@ -98,25 +113,33 @@ export default function TasksPage() {
         <ErrorState title="任务记录加载失败" error={tasks.error} onRetry={() => tasks.refetch()} />
         {tasks.isPending ? <ListSkeleton rows={3} /> : null}
         {tasks.data?.length ? (
-          tasks.data.map((task) => (
-            <div key={task.id} className="connection-row">
-              <div className="row">
-                <Status value={task.status} />
-                <a className="grow" href={`/tasks?task=${task.id}`}>
-                  {task.prompt}
-                </a>
-                {task.status === 'running' ? (
-                  <Action action={() => api(`/tasks/${task.id}/cancel`, { method: 'POST' })}>
-                    取消
-                  </Action>
+          tasks.data.map((task) => {
+            const active = ACTIVE_TASK_STATUSES.has(task.status);
+            return (
+              <div key={task.id} className="connection-row">
+                <div className="row">
+                  <Status value={task.status} />
+                  <Link className="grow" to="/tasks" search={{ task: task.id }}>
+                    {task.prompt}
+                  </Link>
+                  {task.status === 'running' ? (
+                    <Action
+                      invalidate={[['tasks'], ['task', task.id]]}
+                      action={() => api(`/tasks/${task.id}/cancel`, { method: 'POST' })}
+                    >
+                      取消
+                    </Action>
+                  ) : null}
+                </div>
+                <small>{date(task.createdAt)}</small>
+                {(active || tasksWithApps.has(task.id)) && selectedTaskId !== task.id ? (
+                  <TaskApps taskId={task.id} active={active} />
                 ) : null}
+                {task.output ? <Code value={task.output} /> : null}
+                {task.error ? <div className="error">{task.error}</div> : null}
               </div>
-              <small>{date(task.createdAt)}</small>
-              <TaskApps taskId={task.id} />
-              {task.output ? <Code value={task.output} /> : null}
-              {task.error ? <div className="error">{task.error}</div> : null}
-            </div>
-          ))
+            );
+          })
         ) : tasks.isSuccess ? (
           <Empty>还没有任务记录。</Empty>
         ) : null}

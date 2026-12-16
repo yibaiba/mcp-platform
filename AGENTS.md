@@ -11,3 +11,15 @@
 - 升级前备份数据库、持久目录和加密密钥。回退使用升级前备份，不能假设旧程序可读取新授权数据。
 
 验证命令见 [测试说明](docs/testing.md)。每个后端测试进程必须保持 60 秒硬超时。测试结论须注明实际环境；协议夹具、交叉编译和无模型桥接不能替代真实设备、供应商授权或模型任务验证。
+
+<!-- lattice:start -->
+## Lattice Harness
+
+This repository uses **Lattice** (progressive CLI + real-time Hooks + 3 Skills; zero always-on MCP overhead).
+- Ground before editing: `lt map [query]` / `lt slice <file#symbol>` / `lt blast <file#symbol>`.
+- Task sizing: tiny 1–2 file fixes stay L0; for new features, refactors, or 3+ file changes, load `lattice-spec` to create/claim an L1 task before coding.
+- Autopilot & work queue: `lt next` / `lt task ready` / `lt status`.
+- Follow micro-steps, never leave stubs/TODOs/skipped or fake tests, and pass `lt gate <id>` before submitting.
+- On repeated identical errors, stop blind edits: run `lt mem search <query>` / `lt diff` / `lt rollback`.
+- Load skills on demand: `lattice-spec` (draft & validate specs/DAGs), `lattice-dev` (implement, wave, gate), `lattice-audit` (independent review & verify).
+<!-- lattice:end -->
