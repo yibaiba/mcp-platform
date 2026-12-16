@@ -215,7 +215,14 @@ export default function DevicesPage() {
             <SheetTitle>添加设备</SheetTitle>
             <SheetDescription>在要控制的电脑上安装连接器并配对。</SheetDescription>
           </SheetHeader>
-          <DevicePairing />
+          <DevicePairing
+            devices={devices.data}
+            onDone={() => setAdding(false)}
+            onManage={(device) => {
+              setAdding(false);
+              void navigate({ search: { device: device.id } });
+            }}
+          />
         </SheetContent>
       </Sheet>
       <ConfirmDialog

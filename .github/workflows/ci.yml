@@ -74,6 +74,12 @@ jobs:
         run: node scripts/check.mjs 180 pnpm build
       - name: Backend integration tests (60 seconds per process)
         run: node scripts/check.mjs 1200 pnpm test
+      - name: Bundled production server smoke test
+        if: matrix.node == '24'
+        run: |
+          docker exec platform-ci-db psql -U platform -d postgres -c "DROP DATABASE IF EXISTS platform_smoke; CREATE DATABASE platform_smoke OWNER platform;"
+          SMOKE_DATABASE_URL="${DATABASE_URL%/platform}/platform_smoke" node scripts/check.mjs 60 node scripts/smoke-dist.mjs
+          docker exec platform-ci-db psql -U platform -d postgres -c "DROP DATABASE IF EXISTS platform_smoke;"
       - name: Real OpenSSH reverse forwarding
         if: matrix.node == '24'
         run: |

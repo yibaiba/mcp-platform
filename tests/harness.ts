@@ -29,12 +29,14 @@ export async function harness(
     rateLimiter?: import('../apps/server/src/shared/rateLimit.js').RateLimiter;
   } = {},
 ) {
-  if (!process.env.DATABASE_URL)
-    throw new Error('Tests require a migrated PostgreSQL DATABASE_URL');
+  const databaseUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+  if (!databaseUrl)
+    throw new Error('Tests require a migrated PostgreSQL TEST_DATABASE_URL or DATABASE_URL');
   const directory = await mkdtemp(join(tmpdir(), 'platform-test-'));
-  const { db, pool } = createDatabase(process.env.DATABASE_URL);
+  const { db, pool } = createDatabase(databaseUrl);
   const config = envSchema.parse({
     ...process.env,
+    DATABASE_URL: databaseUrl,
     DATA_DIR: directory,
     PI_ENABLED: 'false',
     PLATFORM_STDIO_ENABLED: String(options.hostStdio ?? true),

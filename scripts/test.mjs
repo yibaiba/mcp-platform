@@ -48,10 +48,17 @@ if (needsConnectorBuild) {
   });
 }
 const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const testEnv = process.env.TEST_DATABASE_URL
+  ? { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL }
+  : process.env;
+if (process.env.TEST_DATABASE_URL) {
+  console.log('Using TEST_DATABASE_URL for backend test processes');
+}
 function runGroup(args) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, ['exec', 'vitest', 'run', ...args], {
       stdio: 'inherit',
+      env: testEnv,
       detached: process.platform !== 'win32',
     });
     const timeout = setTimeout(() => {
