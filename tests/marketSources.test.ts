@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import {
   DEFAULT_MARKET_SOURCES,
+  marketSelection,
   marketSourcesInput,
   parseCursorMcpInput,
 } from '../packages/contracts/src/index.js';
+import {
+  GitHubMarketplaceClient,
+  compileGitHubChoice,
+  parseGitHubMarketplaceUrl,
+} from '../apps/server/src/modules/market/githubMarketplaceClient.js';
 
 describe('Cursor MCP link parser and market source configuration', () => {
   test('parses cursor:// deeplink for stdio server with URL-safe base64 and warnings', () => {
@@ -77,6 +83,143 @@ describe('Cursor MCP link parser and market source configuration', () => {
           },
         ],
       }),
-    ).toThrow(/在线 Registry/);
+    ).toThrow(/在线搜索源/);
+  });
+
+  test('parseGitHubMarketplaceUrl handles github repo, tree branch, and raw URLs', () => {
+    expect(parseGitHubMarketplaceUrl('https://github.com/cursor/plugins')).toEqual({
+      owner: 'cursor',
+      repo: 'plugins',
+      branch: undefined,
+    });
+    expect(parseGitHubMarketplaceUrl('https://github.com/cursor/plugins/tree/dev')).toEqual({
+      owner: 'cursor',
+      repo: 'plugins',
+      branch: 'dev',
+    });
+    expect(
+      parseGitHubMarketplaceUrl(
+        'https://raw.githubusercontent.com/cursor/plugins/main/.cursor-plugin/marketplace.json',
+      ),
+    ).toEqual({
+      owner: 'cursor',
+      repo: 'plugins',
+      branch: 'main',
+      manifestPath: '.cursor-plugin/marketplace.json',
+    });
+  });
+
+  test('GitHubMarketplaceClient searches marketplace.json and compiles remote/stdio mcp.json with ${VAR} interpolation', async () => {
+    const files: Record<string, unknown> = {
+      'https://raw.githubusercontent.com/cursor/plugins/main/.cursor-plugin/marketplace.json': {
+        name: 'cursor-plugins',
+        plugins: [
+          { name: 'teaching', source: 'teaching', description: 'Workflow skill only' },
+          { name: 'github', source: 'third_party/github', description: 'GitHub MCP integration' },
+          {
+            name: 'playwright',
+            source: 'third_party/playwright',
+            description: 'Browser automation MCP',
+          },
+        ],
+      },
+      'https://raw.githubusercontent.com/cursor/plugins/main/third_party/github/.cursor-plugin/plugin.json':
+        {
+          name: 'github',
+          displayName: 'GitHub',
+          version: '1.2.0',
+          description: 'Official GitHub MCP',
+        },
+      'https://raw.githubusercontent.com/cursor/plugins/main/third_party/github/mcp.json': {
+        mcpServers: {
+          github: {
+            type: 'http',
+            url: 'https://api.githubcopilot.com/mcp/',
+            headers: { Authorization: 'Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}' },
+          },
+        },
+      },
+      'https://raw.githubusercontent.com/cursor/plugins/main/third_party/playwright/mcp.json': {
+        mcpServers: {
+          playwright: {
+            command: 'npx',
+            args: ['-y', '@playwright/mcp@latest'],
+          },
+        },
+      },
+    };
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url in files) {
+        return new Response(JSON.stringify(files[url]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const client = new GitHubMarketplaceClient({
+      fetch: mockFetch,
+      repoUrl: 'https://github.com/cursor/plugins',
+    });
+
+    const listed = await client.search({});
+    // third_party MCP plugins prioritized ahead of workflow-only plugins
+    expect(listed.servers.map((s) => s.server.name)).toEqual(['github', 'playwright', 'teaching']);
+
+    const filtered = await client.search({ search: 'play' });
+    expect(filtered.servers.map((s) => s.server.name)).toEqual(['playwright']);
+
+    const ghDetail = await client.detail('github');
+    expect(ghDetail.choices).toHaveLength(1);
+    expect(ghDetail.choices[0]!.distribution).toBe('remote');
+    expect(ghDetail.choices[0]!.fields).toEqual([
+      expect.objectContaining({
+        key: 'var.GITHUB_PERSONAL_ACCESS_TOKEN',
+        isRequired: true,
+        isSecret: true,
+      }),
+    ]);
+
+    const compiledRemote = compileGitHubChoice(
+      ghDetail,
+      marketSelection.parse({
+        sourceId: 'cursor-plugins',
+        serverName: 'github',
+        version: '1.2.0',
+        distribution: 'remote',
+        index: 0,
+        adapter: 'direct',
+        name: 'GitHub from Cursor',
+        values: { 'var.GITHUB_PERSONAL_ACCESS_TOKEN': 'ghp_test_token' },
+      }),
+    );
+    expect(compiledRemote).toMatchObject({
+      transport: 'http',
+      url: 'https://api.githubcopilot.com/mcp/',
+      headers: { Authorization: 'Bearer ghp_test_token' },
+    });
+
+    const pwDetail = await client.detail('playwright');
+    const compiledStdio = compileGitHubChoice(
+      pwDetail,
+      marketSelection.parse({
+        sourceId: 'cursor-plugins',
+        serverName: 'playwright',
+        version: 'main',
+        distribution: 'package',
+        index: 0,
+        adapter: 'direct',
+        name: 'Playwright from Cursor',
+      }),
+    );
+    expect(compiledStdio).toMatchObject({
+      transport: 'stdio',
+      mode: 'managed',
+      command: 'npx',
+      args: ['-y', '@playwright/mcp@latest'],
+    });
   });
 });

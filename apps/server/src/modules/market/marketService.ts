@@ -8,6 +8,7 @@ import {
 } from '@platform/contracts';
 import type { ConnectionService } from '../mcp/connectionService.js';
 import { OFFICIAL_REGISTRY, RegistryClient } from './registryClient.js';
+import { GitHubMarketplaceClient, compileGitHubChoice } from './githubMarketplaceClient.js';
 import type { MarketSourcesService } from './marketSourcesService.js';
 import { compileRegistry, distributionFields, packageSupport } from './compiler.js';
 import { fingerprint } from '../configuration/values.js';
@@ -37,6 +38,7 @@ export function summarizeRegistryServer(server: RegistryServer): MarketServerSum
 
 export class MarketService {
   private readonly clients = new Map<string, RegistryClient>();
+  private readonly githubClients = new Map<string, GitHubMarketplaceClient>();
 
   constructor(
     private readonly deps: {
@@ -49,10 +51,26 @@ export class MarketService {
     },
   ) {}
 
-  private async registryFor(sourceId?: string): Promise<RegistryClient> {
-    if (!this.deps.sources) return this.deps.registry;
-    const source = await this.deps.sources.resolveRegistry(sourceId);
-    if (source.url === OFFICIAL_REGISTRY) return this.deps.registry;
+  private async resolveClient(
+    sourceId?: string,
+  ): Promise<
+    | { kind: 'registry'; client: RegistryClient }
+    | { kind: 'github-marketplace'; client: GitHubMarketplaceClient }
+  > {
+    if (!this.deps.sources) return { kind: 'registry', client: this.deps.registry };
+    const source = await this.deps.sources.resolveSearchSource(sourceId);
+    if (source.kind === 'github-marketplace') {
+      let client = this.githubClients.get(source.url);
+      if (!client) {
+        client = new GitHubMarketplaceClient({
+          fetch: this.deps.fetch ?? fetch,
+          repoUrl: source.url,
+        });
+        this.githubClients.set(source.url, client);
+      }
+      return { kind: 'github-marketplace', client };
+    }
+    if (source.url === OFFICIAL_REGISTRY) return { kind: 'registry', client: this.deps.registry };
     let client = this.clients.get(source.url);
     if (!client) {
       client = new RegistryClient({
@@ -61,7 +79,7 @@ export class MarketService {
       });
       this.clients.set(source.url, client);
     }
-    return client;
+    return { kind: 'registry', client };
   }
 
   async listSources(): Promise<MarketSource[]> {
@@ -82,8 +100,11 @@ export class MarketService {
   }
 
   async search(input: { search?: string; cursor?: string; sourceId?: string }) {
-    const client = await this.registryFor(input.sourceId);
-    const page = await client.search({ search: input.search, cursor: input.cursor });
+    const resolved = await this.resolveClient(input.sourceId);
+    if (resolved.kind === 'github-marketplace') {
+      return resolved.client.search({ search: input.search, cursor: input.cursor });
+    }
+    const page = await resolved.client.search({ search: input.search, cursor: input.cursor });
     return {
       ...page,
       servers: page.servers.map((entry) => ({
@@ -93,12 +114,19 @@ export class MarketService {
     };
   }
   async versions(name: string, sourceId?: string) {
-    const client = await this.registryFor(sourceId);
-    return client.versions(name);
+    const resolved = await this.resolveClient(sourceId);
+    return resolved.client.versions(name);
   }
   async detail(name: string, version: string, sourceId?: string) {
-    const client = await this.registryFor(sourceId);
-    const record = await client.detail(name, version);
+    const resolved = await this.resolveClient(sourceId);
+    if (resolved.kind === 'github-marketplace') {
+      const result = await resolved.client.detail(name);
+      return {
+        server: result.server,
+        choices: result.choices.map(({ spec: _spec, ...choice }) => choice),
+      };
+    }
+    const record = await resolved.client.detail(name, version);
     return {
       ...record,
       choices: [
@@ -123,8 +151,21 @@ export class MarketService {
   }
   private async resolve(ownerId: string, input: unknown) {
     const selected = marketSelection.parse(input);
-    const client = await this.registryFor(selected.sourceId);
-    const record = await client.detail(selected.serverName, selected.version);
+    const resolved = await this.resolveClient(selected.sourceId);
+    if (resolved.kind === 'github-marketplace') {
+      const ghDetail = await resolved.client.detail(selected.serverName);
+      const original = compileGitHubChoice(ghDetail, selected);
+      const config = this.deps.prepare ? await this.deps.prepare(original) : original;
+      const installationSource = await this.deps.source?.(ownerId, original);
+      return {
+        config,
+        original,
+        selected,
+        installationSource,
+        hash: fingerprint({ server: ghDetail.server, config, installationSource }),
+      };
+    }
+    const record = await resolved.client.detail(selected.serverName, selected.version);
     const original = compileRegistry(record.server, selected);
     const config = this.deps.prepare ? await this.deps.prepare(original) : original;
     const installationSource = await this.deps.source?.(ownerId, original);

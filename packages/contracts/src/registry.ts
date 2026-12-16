@@ -103,4 +103,5 @@ export type MarketServerSummary = {
   packageTypes: string[];
   unsupportedCount: number;
   packageOnly: boolean;
+  githubPlugin?: boolean;
 };

@@ -15,7 +15,7 @@ const marketHttpUrl = z
     }
   }, '必须是无内嵌凭证的 HTTP(S) 链接');
 
-export const marketSourceKind = z.enum(['registry', 'directory']);
+export const marketSourceKind = z.enum(['registry', 'github-marketplace', 'directory']);
 export type MarketSourceKind = z.infer<typeof marketSourceKind>;
 
 export const marketSource = z
@@ -50,8 +50,11 @@ export const marketSourcesInput = z
       }
       seen.add(item.id);
     }
-    if (!val.sources.some((item) => item.kind === 'registry')) {
-      ctx.addIssue({ code: 'custom', message: '至少需要保留一个在线 Registry API 源' });
+    if (!val.sources.some((item) => item.kind === 'registry' || item.kind === 'github-marketplace')) {
+      ctx.addIssue({
+        code: 'custom',
+        message: '至少需要保留一个在线搜索源（Registry API 或 GitHub 插件仓库）',
+      });
     }
   });
 
@@ -62,6 +65,14 @@ export const DEFAULT_MARKET_SOURCES: readonly MarketSource[] = [
     kind: 'registry',
     url: 'https://registry.modelcontextprotocol.io/v0.1/',
     description: 'Model Context Protocol 官方在线服务目录（v0.1 API）',
+    builtin: true,
+  },
+  {
+    id: 'cursor-plugins',
+    name: 'Cursor 官方插件市场（GitHub）',
+    kind: 'github-marketplace',
+    url: 'https://github.com/cursor/plugins',
+    description: '直连 github.com/cursor/plugins（340+ 官方与第三方 MCP 插件），支持站内搜索与一键安装。',
     builtin: true,
   },
   {

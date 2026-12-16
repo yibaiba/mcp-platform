@@ -150,10 +150,13 @@ export default function MarketPage() {
   });
   const allSources = sourcesQuery.data ?? [...DEFAULT_MARKET_SOURCES];
   const directorySources = allSources.filter((item) => item.kind === 'directory');
-  const registrySources = allSources.filter((item) => item.kind === 'registry');
+  const registrySources = allSources.filter(
+    (item) => item.kind === 'registry' || item.kind === 'github-marketplace',
+  );
   const activeRegistry =
     registrySources.find((item) => item.id === sourceId) ?? registrySources[0];
   const activeSourceId = activeRegistry?.id ?? 'official';
+  const isGitHubMarketplace = activeRegistry?.kind === 'github-marketplace';
 
   const connectionsQuery = useQuery({
     queryKey: ['connections'],
@@ -222,7 +225,7 @@ export default function MarketPage() {
   const handleSearchSubmit = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = draft.trim();
-    if (trimmed.length > 0 && trimmed.length < 3) {
+    if (!isGitHubMarketplace && trimmed.length > 0 && trimmed.length < 3) {
       toast.error('官方 Registry 搜索关键词至少需要 3 个字符');
       return;
     }
@@ -544,31 +547,12 @@ export default function MarketPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Store size={16} className="text-muted-foreground" aria-hidden="true" />
-            <h2 className="m-0 text-sm font-semibold">
-              {activeRegistry?.name ?? '官方 MCP Registry'}
-            </h2>
-            {registrySources.length > 1 ? (
-              <div className="w-52">
-                <SelectControl
-                  value={activeSourceId}
-                  onValueChange={(nextId) => {
-                    if (nextId) {
-                      setSourceId(nextId);
-                      setCursor(undefined);
-                    }
-                  }}
-                >
-                  {registrySources.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.name}
-                    </SelectItem>
-                  ))}
-                </SelectControl>
-              </div>
-            ) : null}
+            <h2 className="m-0 text-sm font-semibold">在线市场浏览与搜索</h2>
             {listing.data ? (
               <span className="text-xs text-muted-foreground">
-                当前页 {visibleEntries.length} / {entries.length} 项
+                {typeof listing.data.metadata.count === 'number'
+                  ? `共 ${listing.data.metadata.count} 项 · 当前页 ${visibleEntries.length} 项`
+                  : `当前页 ${visibleEntries.length} / ${entries.length} 项`}
               </span>
             ) : null}
           </div>
@@ -589,6 +573,40 @@ export default function MarketPage() {
           ) : null}
         </div>
 
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5" role="group" aria-label="切换在线市场源">
+          {registrySources.map((src) => {
+            const active = src.id === activeSourceId;
+            return (
+              <Button
+                key={src.id}
+                type="button"
+                variant={active ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => {
+                  setSourceId(src.id);
+                  setCursor(undefined);
+                  setFilter('all');
+                }}
+              >
+                {src.name}
+              </Button>
+            );
+          })}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setSelectedServer(undefined);
+              setSelectedPreset(undefined);
+              setUtilityDrawer('sources');
+            }}
+          >
+            <Settings2 size={13} aria-hidden="true" />
+            添加更多仓库/源
+          </Button>
+        </div>
+
         <form onSubmit={handleSearchSubmit} className="mt-3 flex flex-wrap items-center gap-2">
           <div className="relative min-w-60 flex-1">
             <Search
@@ -598,10 +616,14 @@ export default function MarketPage() {
             />
             <Input
               name="search"
-              aria-label="搜索官方 MCP Registry"
+              aria-label="搜索在线 MCP 市场"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder="输入关键词搜索（至少 3 个字符，如 github、playwright、postgres）"
+              placeholder={
+                isGitHubMarketplace
+                  ? '输入任意关键词实时搜索 GitHub 插件仓库（如 gmail、github、playwright、slack）'
+                  : '输入关键词搜索（至少 3 个字符，如 github、playwright、postgres）'
+              }
               className="pr-8 pl-9"
             />
             {draft ? (
@@ -649,33 +671,48 @@ export default function MarketPage() {
           })}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="安装类型筛选">
-            {(
-              [
-                { id: 'all', label: `全部 (${filterCounts.all})` },
-                { id: 'installable', label: `可直接安装 (${filterCounts.installable})` },
-                { id: 'remote', label: `远程直连 (${filterCounts.remote})` },
-                { id: 'package', label: `本地包 (${filterCounts.package})` },
-              ] as const
-            ).map((tab) => (
-              <Button
-                key={tab.id}
-                type="button"
-                variant={filter === tab.id ? 'secondary' : 'ghost'}
-                size="xs"
-                onClick={() => setFilter(tab.id)}
-              >
-                {tab.label}
-              </Button>
-            ))}
+        {!isGitHubMarketplace ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="安装类型筛选">
+              {(
+                [
+                  { id: 'all', label: `全部 (${filterCounts.all})` },
+                  { id: 'installable', label: `可直接安装 (${filterCounts.installable})` },
+                  { id: 'remote', label: `远程直连 (${filterCounts.remote})` },
+                  { id: 'package', label: `本地包 (${filterCounts.package})` },
+                ] as const
+              ).map((tab) => (
+                <Button
+                  key={tab.id}
+                  type="button"
+                  variant={filter === tab.id ? 'secondary' : 'ghost'}
+                  size="xs"
+                  onClick={() => setFilter(tab.id)}
+                >
+                  {tab.label}
+                </Button>
+              ))}
+            </div>
+            {!search ? (
+              <span className="text-xs text-muted-foreground">
+                默认按官方 Registry 字母序展示，建议点击上方热门搜索或精选服务。
+              </span>
+            ) : null}
           </div>
-          {!search ? (
-            <span className="text-xs text-muted-foreground">
-              默认按官方 Registry 字母序展示，建议点击上方热门搜索或精选服务。
-            </span>
-          ) : null}
-        </div>
+        ) : (
+          <div className="mt-3 border-t pt-2.5 text-xs text-muted-foreground">
+            当前直连 GitHub 仓库{' '}
+            <a
+              href={activeRegistry?.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-primary hover:underline"
+            >
+              {activeRegistry?.url}
+            </a>
+            （优先展示第三方 MCP 集成；点「安装配置」实时读取该插件的 mcp.json）。
+          </div>
+        )}
 
         <div className="mt-3">
           <Feedback error={listing.error} />
@@ -746,6 +783,12 @@ export default function MarketPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-1">
+                      {summary.githubPlugin ? (
+                        <Badge variant="secondary" className="gap-1">
+                          <Globe size={11} aria-hidden="true" />
+                          GitHub 插件（点详情拉取 mcp.json）
+                        </Badge>
+                      ) : null}
                       {summary.remoteCount > 0 ? (
                         <Badge variant="secondary" className="gap-1">
                           <Globe size={11} aria-hidden="true" />
@@ -986,11 +1029,12 @@ function Installation({ detail, sourceId }: { detail: Detail; sourceId: string }
   if (!choice) {
     return (
       <p className="text-sm text-muted-foreground">
-        此版本未声明可用的安装包或远程地址；请点击上方官网/仓库查看手动配置说明。
+        此版本/插件未声明 MCP 服务配置（可能仅包含规则或 Skill）；请点击上方官网/仓库查看说明。
       </p>
     );
   }
 
+  const isGitHubSource = choice.label.startsWith('stdio · ');
   const hostAllowed = choice.distribution !== 'package' || hostStdio;
   const effectiveAdapter: MarketSelection['adapter'] = hostAllowed ? adapter : 'device';
   const effectiveDeviceId =
@@ -1183,7 +1227,7 @@ function Installation({ detail, sourceId }: { detail: Detail; sourceId: string }
             )
           ) : null}
 
-          {choice.distribution === 'package' ? (
+          {choice.distribution === 'package' && !isGitHubSource ? (
             <Field
               label="包内可执行程序（可选）"
               hint="通常留空即可；仅当命令入口名与包名不同时填写。"

@@ -8,6 +8,7 @@ import {
 import type { Vault } from '../../shared/crypto.js';
 import { AppError } from '../../shared/errors.js';
 import { adminUser } from '../users/userAccess.js';
+import { parseGitHubMarketplaceUrl } from './githubMarketplaceClient.js';
 
 const ROW_ID = 'market-sources';
 const VAULT_AAD = 'market-sources';
@@ -65,6 +66,11 @@ export class MarketSourcesService {
   async save(actorId: string, input: unknown): Promise<MarketSource[]> {
     await adminUser(this.deps.db, actorId);
     const parsed = marketSourcesInput.parse(input);
+    for (const item of parsed.sources) {
+      if (item.kind === 'github-marketplace') {
+        parseGitHubMarketplaceUrl(item.url);
+      }
+    }
     const sources = parsed.sources.map(normalizeSourceUrl);
     const encrypted = this.deps.vault.seal({ sources }, VAULT_AAD);
     const [existing] = await this.deps.db
@@ -92,17 +98,19 @@ export class MarketSourcesService {
     });
   }
 
-  async resolveRegistry(sourceId?: string): Promise<MarketSource> {
+  async resolveSearchSource(sourceId?: string): Promise<MarketSource> {
     const sources = await this.list();
-    const registries = sources.filter((item) => item.kind === 'registry');
+    const searchable = sources.filter(
+      (item) => item.kind === 'registry' || item.kind === 'github-marketplace',
+    );
     if (!sourceId) {
-      const fallback = registries.find((item) => item.id === 'official') ?? registries[0];
-      if (!fallback) throw new AppError('MARKET_SOURCE_NOT_FOUND', '未配置可用的市场 Registry 源', 404);
+      const fallback = searchable.find((item) => item.id === 'official') ?? searchable[0];
+      if (!fallback) throw new AppError('MARKET_SOURCE_NOT_FOUND', '未配置可用的在线市场源', 404);
       return fallback;
     }
-    const matched = registries.find((item) => item.id === sourceId);
+    const matched = searchable.find((item) => item.id === sourceId);
     if (!matched) {
-      throw new AppError('MARKET_SOURCE_NOT_FOUND', `未找到市场 Registry 源：${sourceId}`, 404);
+      throw new AppError('MARKET_SOURCE_NOT_FOUND', `未找到在线市场源：${sourceId}`, 404);
     }
     return matched;
   }

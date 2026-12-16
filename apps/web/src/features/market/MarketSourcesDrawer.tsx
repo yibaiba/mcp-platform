@@ -30,7 +30,7 @@ export function MarketSourcesDrawer({ sources }: { sources: readonly MarketSourc
   const queryClient = useQueryClient();
   const isAdmin = useMe().data?.role === 'admin';
 
-  const [kind, setKind] = useState<MarketSourceKind>('directory');
+  const [kind, setKind] = useState<MarketSourceKind>('github-marketplace');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [description, setDescription] = useState('');
@@ -38,7 +38,9 @@ export function MarketSourcesDrawer({ sources }: { sources: readonly MarketSourc
   const [error, setError] = useState<Error | null>(null);
 
   const directories = sources.filter((item) => item.kind === 'directory');
-  const registries = sources.filter((item) => item.kind === 'registry');
+  const searchable = sources.filter(
+    (item) => item.kind === 'registry' || item.kind === 'github-marketplace',
+  );
 
   const persist = async (next: MarketSource[], message: string) => {
     setSaving(true);
@@ -163,13 +165,16 @@ export function MarketSourcesDrawer({ sources }: { sources: readonly MarketSourc
       <section className="space-y-2.5 border-t pt-4">
         <h3 className="m-0 flex items-center gap-1.5 text-sm font-semibold">
           <Server size={15} className="text-primary" aria-hidden="true" />
-          在线 Registry API 源（{registries.length}）
+          在线可搜索市场源（{searchable.length}）
         </h3>
         <p className="m-0 text-xs text-muted-foreground">
-          支持任意兼容官方 MCP Registry v0.1 协议（<code>/servers</code>）的公共镜像或企业内网市场源。
+          支持官方/私有 MCP Registry v0.1 API，以及包含{' '}
+          <code>.cursor-plugin/marketplace.json</code> 或{' '}
+          <code>.claude-plugin/marketplace.json</code> 的 GitHub 插件仓库（如{' '}
+          <code>github.com/cursor/plugins</code>）。
         </p>
         <div className="space-y-2">
-          {registries.map((item) => (
+          {searchable.map((item) => (
             <div
               key={item.id}
               className="flex items-start justify-between gap-2 rounded-md border bg-background/60 p-2.5"
@@ -177,6 +182,9 @@ export function MarketSourcesDrawer({ sources }: { sources: readonly MarketSourc
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-semibold">{item.name}</span>
+                  <Badge variant="outline">
+                    {item.kind === 'github-marketplace' ? 'GitHub 插件仓库' : 'Registry API'}
+                  </Badge>
                   {item.builtin ? <Badge variant="secondary">默认</Badge> : null}
                 </div>
                 <p className="m-0 mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
@@ -191,8 +199,12 @@ export function MarketSourcesDrawer({ sources }: { sources: readonly MarketSourc
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  disabled={saving || registries.length <= 1}
-                  title={registries.length <= 1 ? '至少保留一个在线 Registry 源' : `移除 ${item.name}`}
+                  disabled={saving || searchable.length <= 1}
+                  title={
+                    searchable.length <= 1
+                      ? '至少保留一个在线可搜索市场源'
+                      : `移除 ${item.name}`
+                  }
                   aria-label={`移除 ${item.name}`}
                   onClick={() => void handleRemove(item)}
                 >
@@ -206,31 +218,42 @@ export function MarketSourcesDrawer({ sources }: { sources: readonly MarketSourc
 
       {isAdmin ? (
         <section className="space-y-3 border-t pt-4">
-          <h3 className="m-0 text-sm font-semibold">添加新市场链接 / Registry 源</h3>
+          <h3 className="m-0 text-sm font-semibold">添加新市场源 / 外部链接</h3>
           <form onSubmit={(event) => void handleAdd(event)} className="space-y-3">
             <Field label="类型">
               <SelectControl
                 value={kind}
                 onValueChange={(value) => setKind(value as MarketSourceKind)}
               >
-                <SelectItem value="directory">外部市场网页链接（如 Cursor / Glama / Smithery）</SelectItem>
+                <SelectItem value="github-marketplace">
+                  GitHub 插件市场仓库（站内直连拉取，如 cursor/plugins）
+                </SelectItem>
                 <SelectItem value="registry">在线 Registry v0.1 API 源（支持站内搜索）</SelectItem>
+                <SelectItem value="directory">外部市场网页链接（如 cursor.directory / Glama）</SelectItem>
               </SelectControl>
             </Field>
             <Field label="名称">
               <Input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder={kind === 'directory' ? '例如：Cursor MCP 目录 / Glama' : '例如：团队内网 MCP Registry'}
+                placeholder={
+                  kind === 'github-marketplace'
+                    ? '例如：Cursor 官方插件库 / 团队插件仓库'
+                    : kind === 'directory'
+                      ? '例如：Cursor MCP 目录 / Glama'
+                      : '例如：团队内网 MCP Registry'
+                }
                 required
               />
             </Field>
             <Field
               label="链接地址"
               hint={
-                kind === 'directory'
-                  ? '填写完整的 https:// 网页地址。'
-                  : '填写以 /v0.1/ 结尾的 MCP Registry API 根地址（仅管理员可配置）。'
+                kind === 'github-marketplace'
+                  ? '填写 GitHub 仓库地址（如 https://github.com/cursor/plugins）或 raw marketplace.json 地址。'
+                  : kind === 'directory'
+                    ? '填写完整的 https:// 网页地址。'
+                    : '填写以 /v0.1/ 结尾的 MCP Registry API 根地址（仅管理员可配置）。'
               }
             >
               <Input
@@ -238,9 +261,11 @@ export function MarketSourcesDrawer({ sources }: { sources: readonly MarketSourc
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
                 placeholder={
-                  kind === 'directory'
-                    ? 'https://cursor.directory/mcp'
-                    : 'https://registry.example.com/v0.1/'
+                  kind === 'github-marketplace'
+                    ? 'https://github.com/cursor/plugins'
+                    : kind === 'directory'
+                      ? 'https://cursor.directory/mcp'
+                      : 'https://registry.example.com/v0.1/'
                 }
                 required
               />
