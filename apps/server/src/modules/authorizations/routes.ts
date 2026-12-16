@@ -55,6 +55,8 @@ export function authorizationRoutes(
       );
     if (context.config.source === 'library')
       throw new AppError('OAUTH_NOT_APPLICABLE', '内容库连接不使用上游 HTTP OAuth');
+    if (context.config.source === 'sftp')
+      throw new AppError('OAUTH_NOT_APPLICABLE', '内置 SFTP 文件传输连接使用 SSH 密钥认证，不使用上游 HTTP OAuth');
     if (context.config.source === 'openapi')
       throw new AppError(
         'OAUTH_NOT_APPLICABLE',

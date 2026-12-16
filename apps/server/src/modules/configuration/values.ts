@@ -84,6 +84,8 @@ export function validateDeclaration(input: ManifestApply) {
     if (oauth?.clientSecret !== undefined) reference.parse(oauth.clientSecret);
     const ssh = declaration.config.ssh as { privateKey?: unknown } | undefined;
     if (ssh?.privateKey !== undefined) reference.parse(ssh.privateKey);
+    const sftp = declaration.config.sftp as { privateKey?: unknown } | undefined;
+    if (sftp?.privateKey !== undefined) reference.parse(sftp.privateKey);
     const api = declaration.config.openapi as
       | { credentials?: Record<string, Record<string, unknown>> }
       | undefined;

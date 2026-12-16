@@ -72,7 +72,7 @@ export const connectionInput = z
       timeoutMs: CALL_TIMEOUT_MS,
       resetTimeoutOnProgress: false,
     }),
-    source: z.enum(['mcp', 'openapi', 'library']).default('mcp'),
+    source: z.enum(['mcp', 'openapi', 'library', 'sftp']).default('mcp'),
     library: libraryItem.optional(),
     openapi: z
       .object({
@@ -157,6 +157,57 @@ export const connectionInput = z
       })
       .strict()
       .optional(),
+    sftp: z
+      .object({
+        host: z
+          .string()
+          .trim()
+          .min(1, 'SSH 主机不能为空')
+          .max(255, 'SSH 主机过长')
+          .regex(/^[A-Za-z0-9._:\[\]-]+$/, 'SSH 主机格式不合法')
+          .refine((host) => !host.startsWith('-'), 'SSH 主机不能以 - 开头'),
+        port: z.number().int().min(1).max(65535).default(22),
+        username: z
+          .string()
+          .trim()
+          .min(1, 'SSH 用户名不能为空')
+          .max(128, 'SSH 用户名过长')
+          .regex(/^[A-Za-z0-9._-]+$/, 'SSH 用户名格式不合法')
+          .refine((name) => !name.startsWith('-'), 'SSH 用户名不能以 - 开头'),
+        privateKey: z
+          .string()
+          .trim()
+          .min(1, 'SSH 私钥不能为空')
+          .max(32_768, 'SSH 私钥过长')
+          .refine(
+            (key) => key.includes('-----BEGIN ') && key.includes('PRIVATE KEY-----'),
+            'SSH 私钥必须是 PEM / OpenSSH 私钥格式',
+          ),
+        knownHost: z
+          .string()
+          .trim()
+          .max(4096, 'known_hosts 条目过长')
+          .refine((val) => !/[\r\n]/.test(val), 'known_hosts 条目不能包含换行')
+          .optional()
+          .transform((val) => (val ? val : undefined)),
+        trustFirstUse: z.boolean().default(false),
+        rootDir: z
+          .string()
+          .trim()
+          .min(1, '必须指定允许访问的根目录白名单（rootDir）')
+          .max(1024, '根目录路径过长')
+          .refine((dir) => dir.startsWith('/'), '根目录白名单必须是绝对 POSIX 路径（以 / 开头）')
+          .refine((dir) => !dir.includes('\0') && !/[\r\n]/.test(dir), '根目录路径包含非法字符'),
+        readOnly: z.boolean().default(true),
+        maxFileBytes: z
+          .number()
+          .int()
+          .min(1024, '单文件上限不能小于 1 KiB')
+          .max(500 * 1024 * 1024, '单文件上限不能超过 500 MiB')
+          .default(50 * 1024 * 1024),
+      })
+      .strict()
+      .optional(),
     credentialEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
     credentialHeaders: z.array(z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/)).default([]),
     identityMode: z.enum(['shared', 'independent']).default('shared'),
@@ -223,6 +274,7 @@ export const connectionInput = z
         v.oauth ||
         v.openapi ||
         v.ssh ||
+        v.sftp ||
         v.args.length ||
         Object.keys(v.env).length ||
         Object.keys(v.headers).length ||
@@ -236,10 +288,32 @@ export const connectionInput = z
     if (v.library) fail('只有内容库来源可以声明本地内容');
     if (v.source === 'openapi') {
       if (v.adapter !== 'direct' || !v.openapi) fail('OpenAPI 来源必须配置文档并在平台执行');
-      if (v.transport !== 'http' || v.mode !== 'existing' || v.ssh)
+      if (v.transport !== 'http' || v.mode !== 'existing' || v.ssh || v.sftp)
         fail('OpenAPI 来源不使用 MCP 传输、SSH 密钥或托管进程');
       return;
     }
+    if (v.source === 'sftp') {
+      if (v.adapter !== 'direct' || !v.sftp) fail('SFTP 文件传输来源必须配置 SSH/SFTP 参数并在平台执行');
+      if (v.transport !== 'http' || v.mode !== 'existing')
+        fail('内置 SFTP 来源不需要配置外部传输或托管进程');
+      if (
+        v.url ||
+        v.command ||
+        v.deviceId ||
+        v.oauth ||
+        v.openapi ||
+        v.library ||
+        v.ssh ||
+        v.args.length ||
+        Object.keys(v.env).length ||
+        Object.keys(v.headers).length
+      )
+        fail('内置 SFTP 来源不使用外部 URL、启动命令、设备连接器或 HTTP 请求头');
+      if (v.sftp && !v.sftp.knownHost && !v.sftp.trustFirstUse)
+        fail('请提供远端主机公钥指纹（known_hosts），或显式勾选首次连接自动信任（TOFU）');
+      return;
+    }
+    if (v.sftp) fail('只有内置 SFTP 来源可以配置 SFTP 参数');
     if (v.adapter === 'device' && !v.deviceId) fail('设备连接必须选择设备');
     if (v.deviceResourceId) {
       if (v.adapter !== 'device' || v.source !== 'mcp') fail('本地资源引用必须使用设备 MCP 连接');

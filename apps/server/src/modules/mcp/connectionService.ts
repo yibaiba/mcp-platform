@@ -32,8 +32,10 @@ import type { ApiDocument } from '../openapi/types.js';
 import { validateOpenApiDocument } from '../openapi/importService.js';
 import {
   assertHostStdioAllowed,
+  assertSftpAllowed,
   assertSshStdioAllowed,
   isHostStdio,
+  isSftp,
   isSshStdio,
 } from './hostStdio.js';
 export type ConnectionEvent = {
@@ -222,10 +224,15 @@ export class ConnectionService {
   async assertSshStdio(ownerId: string) {
     await assertSshStdioAllowed(this.deps.db, ownerId);
   }
+  /** Built-in outbound SFTP file transfer MCP is admin-only. */
+  async assertSftp(ownerId: string) {
+    await assertSftpAllowed(this.deps.db, ownerId);
+  }
   async validate(ownerId: string, input: unknown) {
     let config = connectionInput.parse(input);
     if (isHostStdio(config)) await this.assertHostStdio(ownerId);
     if (isSshStdio(config)) await this.assertSshStdio(ownerId);
+    if (isSftp(config)) await this.assertSftp(ownerId);
     if (config.deviceResourceId)
       await this.deps.devices.assertLocalReference(ownerId, {
         deviceId: config.deviceId!,
@@ -358,6 +365,18 @@ export class ConnectionService {
         throw error;
       }
     }
+    if (isSftp(context.config)) {
+      const owner = context.resourceOwnerId ?? context.ownerId;
+      try {
+        await this.assertSftp(owner);
+      } catch (error) {
+        this.deps.logger.report(
+          error instanceof AppError ? `${error.code}_BLOCKED` : 'SFTP_BLOCKED',
+          owner,
+        );
+        throw error;
+      }
+    }
     await this.deps.shares.assertContext(context);
     await this.bindings.assertCredentials(context);
     const adapter = await this.deps.factory(context);
@@ -420,6 +439,19 @@ export class ConnectionService {
             hasPrivateKey: Boolean(value.ssh.privateKey),
             knownHost: value.ssh.knownHost,
             trustFirstUse: value.ssh.trustFirstUse,
+          }
+        : undefined,
+      sftp: value.sftp
+        ? {
+            host: value.sftp.host,
+            port: value.sftp.port,
+            username: value.sftp.username,
+            hasPrivateKey: Boolean(value.sftp.privateKey),
+            knownHost: value.sftp.knownHost,
+            trustFirstUse: value.sftp.trustFirstUse,
+            rootDir: value.sftp.rootDir,
+            readOnly: value.sftp.readOnly,
+            maxFileBytes: value.sftp.maxFileBytes,
           }
         : undefined,
     };
@@ -593,6 +625,7 @@ export class ConnectionService {
         error instanceof AppError &&
         (error.code.startsWith('HOST_STDIO_') ||
           error.code.startsWith('SSH_STDIO_') ||
+          error.code.startsWith('SFTP_ADMIN_') ||
           error.code === 'STDIO_SANDBOX_UNAVAILABLE')
       )
         throw error;
@@ -761,6 +794,14 @@ export class ConnectionService {
         nextSsh.privateKey = old.ssh.privateKey;
       }
       patch.ssh = nextSsh;
+    }
+    if (patch.sftp && typeof patch.sftp === 'object' && !Array.isArray(patch.sftp)) {
+      const nextSftp = { ...(patch.sftp as Record<string, unknown>) };
+      const key = typeof nextSftp.privateKey === 'string' ? nextSftp.privateKey.trim() : '';
+      if ((!key || key === '[configured]') && old.sftp?.privateKey) {
+        nextSftp.privateKey = old.sftp.privateKey;
+      }
+      patch.sftp = nextSftp;
     }
     const config = await this.validate(ownerId, replace ? patch : { ...old, ...patch });
     await this.close(ownerId, id);

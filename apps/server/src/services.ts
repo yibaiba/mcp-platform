@@ -32,6 +32,7 @@ import { requestCatalog } from './modules/permissions/requestCatalog.js';
 import { HandoffService } from './modules/handoffs/handoffService.js';
 import { AccessService } from './modules/permissions/accessService.js';
 import { createOpenApiAdapter } from './modules/openapi/adapter.js';
+import { createSftpAdapter } from './modules/sftp/adapter.js';
 import { ApiCredentialStore } from './modules/openapi/credentialStore.js';
 import { ApiOAuthService } from './modules/openapi/oauthService.js';
 import { currentExecution } from './modules/mcp/executionContext.js';
@@ -170,6 +171,17 @@ export function createServices(db: Database, config: Config) {
           fetch,
           artifacts,
           oauth: apiOAuth,
+          authorizeArtifact: async (id) => {
+            await access.assert(
+              { ownerId: context.ownerId, profileId: currentExecution()?.profileId },
+              'artifactIds',
+              id,
+            );
+          },
+        });
+      if (context.config.source === 'sftp')
+        return createSftpAdapter(context, {
+          artifacts,
           authorizeArtifact: async (id) => {
             await access.assert(
               { ownerId: context.ownerId, profileId: currentExecution()?.profileId },

@@ -122,7 +122,8 @@ export function IncomingShares({ devices }: { devices: Device[] }) {
               {share.credentialMode === 'independent' &&
                 share.transport !== 'stdio' &&
                 share.transport !== 'ssh-stdio' &&
-                share.source !== 'openapi' && (
+                share.source !== 'openapi' &&
+                share.source !== 'sftp' && (
                   <Action
                     action={async () =>
                       setResult(
@@ -140,7 +141,8 @@ export function IncomingShares({ devices }: { devices: Device[] }) {
           {share.credentialMode === 'independent' &&
             share.status !== 'pending' &&
             share.transport !== 'stdio' &&
-            share.transport !== 'ssh-stdio' && (
+            share.transport !== 'ssh-stdio' &&
+            share.source !== 'sftp' && (
               <AuthorizationBindings
                 connectionId={share.connectionId}
                 source={share.source ?? 'mcp'}

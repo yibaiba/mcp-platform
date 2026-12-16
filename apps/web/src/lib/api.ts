@@ -132,6 +132,17 @@ export type Connection = {
     knownHost?: string;
     trustFirstUse: boolean;
   };
+  sftp?: {
+    host: string;
+    port: number;
+    username: string;
+    hasPrivateKey: boolean;
+    knownHost?: string;
+    trustFirstUse: boolean;
+    rootDir: string;
+    readOnly: boolean;
+    maxFileBytes: number;
+  };
   protocolVersion?: string | null;
   capabilities?: Record<string, unknown>;
 };

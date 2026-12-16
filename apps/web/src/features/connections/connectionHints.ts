@@ -1,6 +1,9 @@
 import type { Connection, Device } from '../../lib/api.js';
 
-type Target = Pick<Connection, 'adapter' | 'transport' | 'mode' | 'deviceId' | 'ssh'> & {
+type Target = Pick<
+  Connection,
+  'adapter' | 'transport' | 'mode' | 'deviceId' | 'ssh' | 'sftp' | 'source'
+> & {
   deviceOffline?: boolean;
   status?: string;
 };
@@ -10,6 +13,11 @@ export function connectionLocation(
   connection: Target & { url?: string },
   devices: ReadonlyMap<string, Device>,
 ) {
+  if (connection.source === 'sftp') {
+    return connection.sftp
+      ? `SFTP · ${connection.sftp.username}@${connection.sftp.host}:${connection.sftp.port}${connection.sftp.rootDir} · ${connection.sftp.readOnly ? '只读' : '读写'}`
+      : 'SFTP 文件传输';
+  }
   if (connection.transport === 'ssh-stdio') {
     return connection.ssh
       ? `ssh-stdio · ${connection.ssh.username}@${connection.ssh.host}:${connection.ssh.port}`
@@ -65,6 +73,19 @@ export function connectionNextStep(connection: Target, error?: string | null, co
         : '平台访问不到这个地址：检查地址和端口是否正确、服务是否已启动。';
   if (/timeout|timed out|超时/i.test(text))
     return '上游没有在规定时间内响应：确认服务正常运行，必要时在高级设置里调大超时。';
+  if (connection.source === 'sftp') {
+    if (/SSH_HOST_KEY_MISMATCH|主机指纹校验失败/i.test(text))
+      return '远端 SSH 主机指纹校验失败：请核对 known_hosts 公钥是否与目标主机一致，确认无中间人篡改后再更新。';
+    if (/SFTP_ROOT_UNAVAILABLE|根目录白名单/i.test(text))
+      return '远端根目录白名单不可访问或不存在：确认该目录在目标主机上存在且当前 SSH 账号拥有访问权限。';
+    if (
+      /All configured authentication methods failed|Permission denied|publickey|Cannot parse privateKey/i.test(
+        text,
+      )
+    )
+      return 'SSH 密钥认证被拒绝或私钥格式无效：确认私钥与目标机 authorized_keys 匹配、账号允许 SFTP 登录。';
+    return '检查 SSH 主机端口、私钥、known_hosts 指纹和根目录白名单路径，确认平台服务器可连通目标主机。';
+  }
   if (connection.transport === 'ssh-stdio') {
     if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(text))
       return '远端 SSH 主机指纹校验失败：请核对 known_hosts 公钥是否与目标主机一致，确认无中间人篡改后再更新。';

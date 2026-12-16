@@ -425,7 +425,7 @@ export class ProfileService {
       .where(and(await this.shares.resourceFilter(ownerId, 'toolIds'), inArray(tools.id, ids)));
     for (const id of new Set(rows.map((row) => row.connectionId))) {
       const context = await this.connections?.context(ownerId, id);
-      if (context?.config.source === 'openapi') return true;
+      if (context?.config.source === 'openapi' || context?.config.source === 'sftp') return true;
     }
     return false;
   }

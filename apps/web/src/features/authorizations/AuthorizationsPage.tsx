@@ -40,6 +40,7 @@ export default function AuthorizationsPage() {
       (c) =>
         c.source !== 'library' &&
         c.source !== 'openapi' &&
+        c.source !== 'sftp' &&
         c.transport !== 'stdio' &&
         c.transport !== 'ssh-stdio' &&
         Boolean(c.url),

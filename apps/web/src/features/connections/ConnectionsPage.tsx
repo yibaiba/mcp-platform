@@ -27,10 +27,12 @@ import {
 } from '../../components/ui/sheet.js';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../../components/ui/tabs.js';
 import { api, type Connection, type Device } from '../../lib/api.js';
+import { useMe } from '../../lib/me.js';
 import { Input } from '../../components/ui/input.js';
 import { Empty, Feedback, ListSkeleton, statusText } from '../../components/shared/Controls.js';
 import { toast } from '../../components/shared/Toast.js';
 import { ConnectionForm } from './ConnectionForm.js';
+import { SftpForm } from './SftpForm.js';
 import type { ConnectOutcome } from './connectNow.js';
 
 const connectNotice = (outcome: ConnectOutcome): ConnectionNotice =>
@@ -54,7 +56,7 @@ import { ConnectionShares } from './ConnectionShares.js';
 import { IncomingShares } from './IncomingShares.js';
 import { ToolDefinitionReview } from '../tools/ToolDefinitionReview.js';
 
-type AddTab = 'catalog' | 'custom' | 'import';
+type AddTab = 'catalog' | 'custom' | 'sftp' | 'import';
 
 /** One line when someone shared connections with you; the details open in a drawer. */
 function SharedWithMe({ devices }: { devices: Device[] }) {
@@ -90,6 +92,7 @@ function SharedWithMe({ devices }: { devices: Device[] }) {
 }
 
 export default function ConnectionsPage() {
+  const isAdmin = useMe().data?.role === 'admin';
   const hash = useLocation({ select: (location) => location.hash });
   const navigate = useNavigate({ from: '/connections' });
   const [search, setSearch] = useState('');
@@ -311,6 +314,7 @@ export default function ConnectionsPage() {
               <TabsList aria-label="添加方式">
                 <TabsTab value="catalog">内置</TabsTab>
                 <TabsTab value="custom">自定义</TabsTab>
+                {isAdmin ? <TabsTab value="sftp">SSH 文件传输（SFTP）</TabsTab> : null}
                 <TabsTab value="import">导入</TabsTab>
               </TabsList>
               <TabsPanel value="catalog">
@@ -334,6 +338,18 @@ export default function ConnectionsPage() {
                   }}
                 />
               </TabsPanel>
+              {isAdmin ? (
+                <TabsPanel value="sftp">
+                  <SftpForm
+                    onConnected={(outcome) => {
+                      setShow(false);
+                      const next = connectNotice(outcome);
+                      setNotice(next);
+                      if (!outcome.error) toast.success(next.message);
+                    }}
+                  />
+                </TabsPanel>
+              ) : null}
               <TabsPanel value="import" keepMounted>
                 <ImportConnections
                   devices={devices.data ?? []}

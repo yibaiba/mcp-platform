@@ -75,6 +75,7 @@ export function ConnectionItem({
     connection.transport !== 'ssh-stdio' &&
     !publicService &&
     connection.source !== 'library' &&
+    connection.source !== 'sftp' &&
     (connection.source === 'openapi' || Boolean(connection.url));
   const root = `/connections/${connection.id}`;
   async function run(operation: Operation) {

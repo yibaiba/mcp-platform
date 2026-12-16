@@ -210,6 +210,14 @@ export class ConfigExportService {
             },
           }
         : {}),
+      ...(config.sftp
+        ? {
+            sftp: {
+              ...config.sftp,
+              privateKey: secret('sftp.privateKey'),
+            },
+          }
+        : {}),
       ...(config.openapi
         ? {
             openapi: {

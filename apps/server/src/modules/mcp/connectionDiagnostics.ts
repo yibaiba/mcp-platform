@@ -6,18 +6,21 @@ export function redactConnectionText(message: string, config: ConnectionInput) {
     /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
     '[redacted]',
   );
-  const sshKeyLines = config.ssh?.privateKey
-    ? config.ssh.privateKey
+  const sshKeyLines = [config.ssh?.privateKey, config.sftp?.privateKey]
+    .filter((value): value is string => Boolean(value))
+    .flatMap((key) =>
+      key
         .split(/\r?\n/)
         .map((line) => line.trim())
-        .filter((line) => line.length >= 12)
-    : [];
+        .filter((line) => line.length >= 12),
+    );
   const secrets = [
     ...(config.sensitiveArguments ?? []).map((index) => config.args[index]),
     ...Object.values(config.headers),
     ...Object.values(config.env),
     config.oauth?.clientSecret,
     config.ssh?.privateKey,
+    config.sftp?.privateKey,
     ...sshKeyLines,
     ...Object.values(config.openapi?.credentials ?? {}).flatMap((credential) => [
       credential.value,
