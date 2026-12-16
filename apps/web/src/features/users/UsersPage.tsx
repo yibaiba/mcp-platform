@@ -34,11 +34,11 @@ import {
   Field,
   Forbidden,
   Form,
-  InlineStatus,
   ListSkeleton,
   QueryError,
   value,
 } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { roleLabel } from '../../lib/me.js';
@@ -99,7 +99,6 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<User | 'new'>();
   const [pending, setPending] = useState<Pending>();
   const [actionError, setActionError] = useState<Error | null>(null);
-  const [done, setDone] = useState('');
   if (isForbidden(users.error)) return <Forbidden title="用户管理" />;
   const run = (target: Pending) => {
     setPending(undefined);
@@ -114,8 +113,12 @@ export default function UsersPage() {
         : api(`/admin/users/${id}/sessions`, { method: 'DELETE' });
     void request
       .then(() =>
-        setDone(
-          target.kind === 'sessions' ? '已退出全部会话' : target.user.enabled ? '已停用' : '已启用',
+        toast.success(
+          target.kind === 'sessions'
+            ? `已退出「${target.user.name}」的全部会话`
+            : target.user.enabled
+              ? `已停用「${target.user.name}」`
+              : `已启用「${target.user.name}」`,
         ),
       )
       .catch((error: unknown) =>
@@ -136,11 +139,6 @@ export default function UsersPage() {
       />
       <QueryError error={users.error} onRetry={() => users.refetch()} />
       <Feedback error={actionError} />
-      {done ? (
-        <p>
-          <InlineStatus onDone={() => setDone('')}>{done}</InlineStatus>
-        </p>
-      ) : null}
       <Card className="panel">
         {users.isPending ? <ListSkeleton /> : null}
         {users.data?.length ? (
@@ -230,7 +228,7 @@ export default function UsersPage() {
               key={editing === 'new' ? 'new' : editing.id}
               user={editing === 'new' ? undefined : editing}
               onSaved={() => {
-                setDone(editing === 'new' ? '已创建' : '已保存');
+                toast.success(editing === 'new' ? '用户已创建' : '用户已保存');
                 setEditing(undefined);
               }}
             />

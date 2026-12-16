@@ -12,8 +12,10 @@ import {
   Feedback,
   Field,
   Form,
+  ListSkeleton,
   value,
 } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 type Manifest = {
   name: string;
   revision: number;
@@ -40,7 +42,8 @@ export default function ConfigurationPage() {
   const manifests = useQuery({
     queryKey: ['manifests'],
     queryFn: () => api<Manifest[]>('/config/manifests'),
-    refetchInterval: 3000,
+    refetchInterval: (query) =>
+      query.state.data?.some((manifest) => manifest.status === 'pending') ? 3000 : false,
   });
   const secrets = useQuery({
     queryKey: ['config-secrets'],
@@ -70,6 +73,7 @@ export default function ConfigurationPage() {
           </Field>
           <div className="row-actions">
             <Action
+              invalidate={false}
               action={async () =>
                 setPreview(
                   await api('/config/manifests/preview', {
@@ -100,11 +104,18 @@ export default function ConfigurationPage() {
                   ),
                 );
                 setPreview(undefined);
+                toast.success(`声明「${result.name}」已应用（版本 ${result.revision}）`);
               }}
             >
               保存并应用
             </Action>
-            <Action action={async () => setExported(await api('/config/export'))}>
+            <Action
+              invalidate={false}
+              action={async () => {
+                setExported(await api('/config/export'));
+                toast.success('已导出当前配置');
+              }}
+            >
               导出当前配置
             </Action>
           </div>
@@ -121,10 +132,12 @@ export default function ConfigurationPage() {
           <p>秘密按当前账号加密保存，不读取宿主机环境变量或文件，也不会随模板导出。</p>
           <Form
             submit={async (data) => {
+              const name = value(data, 'name');
               await api('/config/secrets', {
                 method: 'PUT',
-                body: json({ name: value(data, 'name'), value: value(data, 'value') }),
+                body: json({ name, value: value(data, 'value') }),
               });
+              toast.success(`秘密「${name}」已加密保存`);
             }}
           >
             <Field label="secretRef 名称">
@@ -134,11 +147,18 @@ export default function ConfigurationPage() {
               <Input name="value" type="password" required autoComplete="new-password" />
             </Field>
           </Form>
-          {secrets.data?.map((secret) => (
-            <p key={secret.name}>
-              <code>{secret.name}</code> · 版本 {secret.revision}
-            </p>
-          ))}
+          <div className="mt-4 space-y-1.5">
+            {secrets.isPending ? <ListSkeleton rows={2} /> : null}
+            {secrets.data?.length ? (
+              secrets.data.map((secret) => (
+                <p key={secret.name} className="text-sm">
+                  <code>{secret.name}</code> · 版本 {secret.revision}
+                </p>
+              ))
+            ) : secrets.isSuccess ? (
+              <p className="text-sm text-muted-foreground">还没有配置秘密。</p>
+            ) : null}
+          </div>
         </Card>
       </div>
       <Card className="panel padded">
@@ -153,6 +173,7 @@ export default function ConfigurationPage() {
               </h3>
               <small>版本 {manifest.revision}</small>
               <Action
+                invalidate={false}
                 action={async () => {
                   setText(
                     JSON.stringify(
@@ -167,6 +188,7 @@ export default function ConfigurationPage() {
                     ),
                   );
                   setPreview(undefined);
+                  toast.success(`已载入声明「${manifest.name}」`);
                 }}
               >
                 载入声明

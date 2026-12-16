@@ -5,7 +5,17 @@ import { api } from '../../lib/api.js';
 import { authClient } from '../../lib/auth-client.js';
 import { Input } from '../../components/ui/input.js';
 import { Card } from '../../components/ui/card.js';
-import { Action, date, Field, Feedback, Form, value } from '../../components/shared/Controls.js';
+import {
+  Action,
+  date,
+  Empty,
+  Field,
+  Feedback,
+  Form,
+  ListSkeleton,
+  value,
+} from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 import type { LoginOptions } from '../../components/shared/AuthScreen.js';
 import { Badge } from '../../components/ui/badge.js';
 import { roleLabel, useMe } from '../../lib/me.js';
@@ -68,6 +78,7 @@ export default function AccountPage() {
               revokeOtherSessions: true,
             });
             if (result.error) throw new Error(result.error.message ?? '密码修改失败');
+            toast.success('密码已更新，其他登录会话已退出');
           }}
         >
           <Field label="当前密码">
@@ -93,50 +104,73 @@ export default function AccountPage() {
       <Card className="panel padded">
         <h2>登录身份</h2>
         <p>绑定需要先登录当前账号，再完成供应商授权；相同邮箱不会自动合并账号。</p>
-        {options.data?.providers.map((provider) => (
-          <Action
-            key={provider.id}
-            action={async () => {
-              const result =
-                provider.kind === 'oauth2'
-                  ? await authClient.oauth2.link({
-                      providerId: provider.id,
-                      callbackURL: '/account',
-                    })
-                  : await authClient.linkSocial({ provider: provider.id, callbackURL: '/account' });
-              if (result.error) throw new Error(result.error.message ?? '身份绑定失败');
-            }}
-          >
-            绑定 {provider.name}
-          </Action>
-        ))}
-      </Card>
-      <Card className="panel padded">
-        <h2>活跃登录会话</h2>
-        {sessions.data?.map((session) => (
-          <div key={session.id} className="panel padded">
-            <p>
-              {session.userAgent ?? '未报告客户端'} · {session.ipAddress ?? '未报告 IP'}
-            </p>
-            <small>
-              {date(session.createdAt)} — {date(session.expiresAt)}
-            </small>
-            <Action
-              danger
-              confirmation={{
-                title: '撤销这个登录会话？',
-                description: '使用该会话的浏览器需要重新登录。',
-                confirmLabel: '撤销',
-              }}
-              action={async () => {
-                await api(`/me/sessions/${encodeURIComponent(session.id)}`, { method: 'DELETE' });
-                window.location.reload();
-              }}
-            >
-              撤销会话
-            </Action>
+        {options.isPending ? <ListSkeleton rows={1} /> : null}
+        {options.data?.providers.length ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {options.data.providers.map((provider) => (
+              <Action
+                key={provider.id}
+                invalidate={false}
+                action={async () => {
+                  const result =
+                    provider.kind === 'oauth2'
+                      ? await authClient.oauth2.link({
+                          providerId: provider.id,
+                          callbackURL: '/account',
+                        })
+                      : await authClient.linkSocial({
+                          provider: provider.id,
+                          callbackURL: '/account',
+                        });
+                  if (result.error) throw new Error(result.error.message ?? '身份绑定失败');
+                }}
+              >
+                绑定 {provider.name}
+              </Action>
+            ))}
           </div>
-        ))}
+        ) : options.isSuccess ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            当前部署未配置外部 OAuth / SSO 登录源。
+          </p>
+        ) : null}
+      </Card>
+      <Card className="panel">
+        <div className="panel-heading">
+          <h2>活跃登录会话</h2>
+        </div>
+        {sessions.isPending ? <ListSkeleton rows={2} /> : null}
+        {sessions.data?.length ? (
+          sessions.data.map((session) => (
+            <div key={session.id} className="row">
+              <div className="min-w-0 grow space-y-1">
+                <p className="truncate text-sm text-foreground">
+                  {session.userAgent ?? '未报告客户端'} · {session.ipAddress ?? '未报告 IP'}
+                </p>
+                <small className="text-muted-foreground">
+                  {date(session.createdAt)} — {date(session.expiresAt)}
+                </small>
+              </div>
+              <Action
+                danger
+                confirmation={{
+                  title: '撤销这个登录会话？',
+                  description: '使用该会话的浏览器需要重新登录。',
+                  confirmLabel: '撤销',
+                }}
+                action={async () => {
+                  await api(`/me/sessions/${encodeURIComponent(session.id)}`, { method: 'DELETE' });
+                  toast.success('已撤销登录会话');
+                  window.location.reload();
+                }}
+              >
+                撤销会话
+              </Action>
+            </div>
+          ))
+        ) : sessions.isSuccess ? (
+          <Empty title="暂无活跃登录会话" />
+        ) : null}
       </Card>
     </>
   );

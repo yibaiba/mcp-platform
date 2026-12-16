@@ -16,6 +16,8 @@ import {
 
 import { useQuery } from '@tanstack/react-query';
 import { api, json, type Artifact, type Device } from '../../lib/api.js';
+import { sha256Hex } from '../../lib/sha256.js';
+import { toast } from '../../components/shared/Toast.js';
 import {
   Code,
   date,
@@ -111,10 +113,7 @@ export default function ArtifactsPage() {
               submit={async (data) => {
                 const file = data.get('file');
                 if (!(file instanceof File)) throw new Error('请选择文件');
-                const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-                const sha256 = Array.from(new Uint8Array(hash), (b) =>
-                  b.toString(16).padStart(2, '0'),
-                ).join('');
+                const sha256 = await sha256Hex(await file.arrayBuffer());
                 setResult(
                   await api('/artifacts', {
                     method: 'POST',
@@ -125,6 +124,7 @@ export default function ArtifactsPage() {
                     },
                   }),
                 );
+                toast.success(`文件「${file.name}」已上传`);
               }}
             >
               <Field label="文件">
@@ -135,7 +135,7 @@ export default function ArtifactsPage() {
           {drawer === 'transfer' ? (
             <Form
               label="开始传输"
-              submit={async (data) =>
+              submit={async (data) => {
                 setResult(
                   await api('/artifacts/transfers', {
                     method: 'POST',
@@ -147,8 +147,9 @@ export default function ArtifactsPage() {
                       path: value(data, 'path'),
                     }),
                   }),
-                )
-              }
+                );
+                toast.success('文件传输任务已提交');
+              }}
             >
               <Field label="传输方向">
                 <SelectControl value={direction} onValueChange={setDirection}>
