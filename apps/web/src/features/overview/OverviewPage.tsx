@@ -33,6 +33,7 @@ import {
 } from '../../components/shared/Controls.js';
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { SetupChecklist } from '../onboarding/SetupChecklist.js';
+import { TopologyDashboard } from './TopologyDashboard.js';
 import { brokenConnections, connectionsEmptyGuide } from '../onboarding/setupProgress.js';
 import { ToolDefinitionReview } from '../tools/ToolDefinitionReview.js';
 function StatTile({
@@ -246,6 +247,7 @@ export default function OverviewPage() {
         </div>
       ) : null}
       <SetupChecklist />
+      <TopologyDashboard />
       <div className="stat-tiles" aria-label="统计">
         <StatTile
           hero
@@ -326,7 +328,7 @@ export default function OverviewPage() {
             </Link>
           ))}
           {shared.slice(0, Math.max(0, 5 - (userConnections?.length ?? 0))).map((share) => (
-            <Link to="/connections" className="row row-link" key={`share-${share.id}`}>
+            <Link to="/connections" hash="shares" className="row row-link" key={`share-${share.id}`}>
               <strong className="grow truncate">{share.name}</strong>
               {share.status === 'pending' ? (
                 <span className="row-meta" role="status">

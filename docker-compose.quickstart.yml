@@ -1,0 +1,105 @@
+# 30-Second Zero-Config Quickstart (builds directly from local source; no `.env` required).
+#
+#   docker compose -f docker-compose.quickstart.yml up -d --build
+#
+# Then open http://localhost:4300 — the first account registered becomes Admin.
+# Missing PostgreSQL password and application encryption keys are automatically
+# generated on first boot with 0600 permissions inside persistent Docker volumes.
+# For production deployments using prebuilt GHCR images, use `docker-compose.yml`.
+name: mcp-platform-quickstart
+x-platform-local: &platform-local
+  image: mcp-platform:local
+  build:
+    context: .
+    target: app
+
+services:
+  init:
+    <<: *platform-local
+    user: root
+    command: [node, scripts/compose-init.mjs]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - secrets:/run/platform-secrets
+    restart: 'no'
+
+  db:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_DB: platform
+      POSTGRES_PASSWORD_FILE: /run/platform-secrets/POSTGRES_PASSWORD
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - secrets:/run/platform-secrets:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U platform -d platform]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  migrate:
+    <<: *platform-local
+    command: [pnpm, db:migrate]
+    environment:
+      DATABASE_URL: postgresql://platform:${POSTGRES_PASSWORD:-}@db:5432/platform
+      DATABASE_PASSWORD_FILE: /run/platform-secrets/POSTGRES_PASSWORD
+    volumes:
+      - secrets:/run/platform-secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
+  server:
+    <<: *platform-local
+    environment:
+      DATABASE_URL: postgresql://platform:${POSTGRES_PASSWORD:-}@db:5432/platform
+      DATABASE_PASSWORD_FILE: /run/platform-secrets/POSTGRES_PASSWORD
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:4300}
+      WEB_ORIGIN: ${WEB_ORIGIN:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      DEVICE_AUTH_ENCRYPTION_KEY: ${DEVICE_AUTH_ENCRYPTION_KEY:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      AUTO_GENERATE_SECRETS: 'true'
+      AUTO_MIGRATE: 'true'
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-none}
+      PORT: 4300
+      DATA_DIR: /app/.data
+      PLATFORM_STDIO_ENABLED: ${PLATFORM_STDIO_ENABLED:-false}
+      STDIO_SANDBOX: ${STDIO_SANDBOX:-off}
+    ports:
+      - '${PORT:-4300}:4300'
+    volumes:
+      - files:/app/.data
+      - secrets:/run/platform-secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:4300/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    init: true
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  files:
+  secrets:

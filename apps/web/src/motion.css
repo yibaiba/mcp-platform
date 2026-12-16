@@ -61,6 +61,18 @@ body {
     opacity: 1;
   }
 }
+@keyframes topology-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.topology-flow-line {
+  stroke-dasharray: 5 7;
+  animation: topology-flow 1.4s linear infinite;
+}
 .page-transition {
   animation: rise-in var(--duration-slow) var(--ease-out) both;
 }

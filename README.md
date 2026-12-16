@@ -18,40 +18,52 @@ When you connect dozens of MCP servers across Cursor, Claude Code, Codex, VS Cod
 
 MCP Platform combines a **single-container self-hosted control plane** with a **pure Go native desktop connector (`CGO_ENABLED=0`, zero Electron / zero WebView)**:
 
-- **Context Token Compression**: Switch any Agent Profile from `direct` to `search` discovery (zero-config local `lexical` BM25/token matching, or pgvector `exact` / `hnsw` embeddings) + `o200k_base` Token Footprint estimation + structured long-result excerpting (`resultPresentation`) that stores full originals safely as authorized artifacts.
-- **Cross-Device Local Execution**: Pair macOS, Windows, and Linux machines over outbound HMAC-SHA256 authenticated WSS (no inbound firewall ports needed). Run local stdio MCP servers, MCPB bundles, and versioned Skills on your own device while keeping `PLATFORM_STDIO_ENABLED` off by default on the server (with optional Linux `bubblewrap` sandboxing).
+- **Live Topology & Token Savings Dashboard**: Real-time interactive Agent → Gateway → Upstream/Device topology map on the Overview page with animated traffic flows, click-to-highlight permission boundaries, exact `o200k_base` Token Savings & 24h cost-savings telemetry, and P95 latency / Rug-Pull guard status.
+- **Context Token Compression (Search + Code Mode)**: Switch any Agent Profile from `direct` to `search` discovery (zero-config local `lexical` BM25/token matching, or pgvector `exact` / `hnsw` embeddings) or **`code` mode** (isolated `vm` JS sandbox chaining multiple MCP tools in a single call to cut context tokens by up to 90%+), plus structured long-result excerpting (`resultPresentation`) that stores full originals safely as authorized artifacts.
+- **Cross-Device Local Execution & Built-in SFTP**: Pair macOS, Windows, and Linux machines over outbound HMAC-SHA256 authenticated WSS (no inbound firewall ports needed), or connect remote Linux hosts directly via **SSH Stdio** and the **built-in SFTP MCP server** (zero external MCP install needed). Run local stdio MCP servers, MCPB bundles, and versioned **Skills over MCP** while keeping `PLATFORM_STDIO_ENABLED` off by default on the server (with optional Linux `bubblewrap` sandboxing).
 - **Native Go Desktop Connector**: Works offline out of the box to scan and manage local MCP servers, Skills, and config sources across editors; pair with your server anytime for remote routing and team sync. Native `.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm` installers for 6 targets (`darwin`/`linux`/`windows` × `amd64`/`arm64`).
+- **Unified Multi-Source Marketplace**: Browse curated presets, the official **MCP Registry**, and live **GitHub Plugin Marketplaces** (including `cursor/plugins` out of the box, plus any custom GitHub repo or Registry URL) with one-click install and `cursor://` deeplink import.
 - **Security & Governance Built In**:
   - Per-tool, Prompt, Resource, Skill-version, and Artifact authorization; team connection sharing with shared or per-member independent credentials.
   - Tool safety classification (`readOnly` / `additive` / `destructive` / `undeclared`) + **Anti-Rug-Pull tool definition pinning** with field-level diff review.
   - User-approved temporary permissions (approval strictly decoupled from execution; never silently replays failed or disconnected tool calls).
-- **Full MCP Protocol Stack**: Dual-stack MCP (`2026-07-28` + legacy), Form/URL Elicitation, sandboxed **MCP Apps (`AppBridge`)**, official **MCP Registry** marketplace with preview digest verification, **OpenAPI 3.0/3.1 import**, **MCP → OpenAPI 3.1 / REST** export with idempotency, and **14 client config presets**.
+- **Full MCP Protocol Stack**: Dual-stack MCP (`2026-07-28` + legacy), Form/URL Elicitation, sandboxed **MCP Apps (`AppBridge`)**, **OpenAPI 3.0/3.1 import**, **MCP → OpenAPI 3.1 / REST** export with idempotency, and **14 client config presets**.
 
 ---
 
 ## Comparison
 
-| Capability | Raw `mcp.json` | MetaMCP | Docker MCP Gateway | MCP Manager | **MCP Platform** |
+| Capability | Raw `mcp.json` | MCPHub | MCPX (Lunar / kwonye) | MetaMCP | **MCP Platform** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Self-hosted single `docker compose` | — | Yes | Local Docker | Commercial | **Yes (PG + auto-migrate)** |
-| Cross-device local stdio via WSS tunnel | No | No | Local only | Server-focused | **Yes (Go CLI + Native Desktop)** |
-| Zero-Electron native desktop manager | No | No | Docker Desktop | No | **Yes (`CGO_ENABLED=0` Go)** |
-| Zero-config lexical + pgvector tool search & token footprint | No | No | No | Basic filtering | **Yes (`lexical` / `exact` / `hnsw`)** |
-| Anti-Rug-Pull definition pinning & diff review | No | No | No | Yes | **Yes** |
-| MCP Apps (`AppBridge`), Elicitation & MCP ↔ OpenAPI | Partial | No | No | Partial | **Yes** |
-| Team sharing (shared & independent credentials) | No | Basic | No | Yes | **Yes** |
-| 14 AI client config presets + OAuth PKCE | Manual | Partial | Partial | Yes | **Yes** |
+| Self-hosted 30s zero-config `docker compose` | — | Yes | Yes | Yes | **Yes (PG + auto-secrets + auto-migrate)** |
+| Live interactive Topology & real `o200k_base` Token Savings UI | No | No | Topology only | No | **Yes (Topology + Token/USD benchmark)** |
+| Smart Discovery (`lexical` / `pgvector`) + **Code Mode** JS sandbox | No | Vector only | No | No | **Yes (`direct` / `search` / `code`)** |
+| Cross-device local stdio via WSS tunnel + SSH Stdio + built-in SFTP | No | No | No | No | **Yes (Go CLI + Native Desktop + SFTP)** |
+| Zero-Electron native desktop manager | No | No | No | No | **Yes (`CGO_ENABLED=0` Go)** |
+| Versioned Skills over MCP + Artifact Vault | No | No | No | No | **Yes** |
+| Anti-Rug-Pull tool definition pinning & field-level diff review | No | No | Partial ACL | No | **Yes** |
+| Multi-source Market (Official Registry + `cursor/plugins` + custom GitHub) | No | Curated | No | No | **Yes** |
+| MCP Apps (`AppBridge`), Elicitation & MCP ↔ OpenAPI 3.1 | Partial | Partial | No | No | **Yes** |
+| Team sharing (shared & independent credentials) + 14 client presets | Manual | Basic | Enterprise | Basic | **Yes (Open-source)** |
 
 ---
 
 ## Quick Start
 
-### 1. Run the Platform Server (Docker Compose — 30 seconds)
+### 1. Run the Platform Server (Docker Compose — 30 seconds, Zero Config)
 
-No manual database password or encryption keys required: on first boot, missing secrets are generated with `0600` permissions in the persistent data volume and database migrations run automatically.
+No `.env`, database password, or encryption keys required: on first boot, missing secrets are generated with `0600` permissions in persistent volumes and PostgreSQL migrations run automatically.
+
+**Option A — Prebuilt image (fastest):**
 
 ```sh
 docker compose -f docker-compose.yml up -d
+```
+
+**Option B — Local source zero-config quickstart (builds locally, open registration for instant evaluation):**
+
+```sh
+docker compose -f docker-compose.quickstart.yml up -d --build
 ```
 
 Open `http://localhost:4300` — the first registered account automatically becomes the admin (no default shared password is ever created).

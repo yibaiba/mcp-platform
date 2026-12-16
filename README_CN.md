@@ -18,40 +18,52 @@
 
 MCP Platform 将**单容器自托管控制面**与**纯 Go 原生桌面连接器（`CGO_ENABLED=0`，无 Electron / 无 WebView）**合二为一：
 
-- **上下文省 Token 引擎**：任意 Agent Profile 支持从“直接目录”切换到“智能发现”——既支持**免 Embedding 零配置本地词法检索（`lexical`）**，也支持基于 pgvector 的 `exact` / `hnsw` 语义检索；内置本地 `o200k_base` Token 占用估算与结构化长结果节选（完整原文加密/受控保存为产物）。
-- **跨设备本地执行**：macOS / Windows / Linux 设备通过主动外连的 HMAC-SHA256 认证 WSS 隧道接入平台（无需暴露内网入站端口）。本地 stdio MCP、MCPB 扩展包和版本化 Skills 运行在成员自己的电脑上；平台服务端默认关闭宿主机 stdio（`PLATFORM_STDIO_ENABLED=false`），开启后仅管理员可用并支持 Linux `bubblewrap` 沙箱隔离。
+- **实时全景拓扑与 Token 省钱大盘**：概览页内置交互式「Agent → Gateway → 上游 MCP / 跨设备」实时拓扑画布，支持动态脉冲流量连线、点击节点高亮权限边界与真实 `o200k_base` 省 Token / 省钱基准对比，同时展示 24h P95 延迟与防 Rug-Pull 锁定状态。
+- **上下文省 Token 引擎（智能发现 + Code Mode）**：任意 Agent Profile 支持在 `direct`、`search`（免 Embedding 零配置本地 `lexical` 词法检索，或 pgvector `exact` / `hnsw` 语义检索）与 **`code` 代码编排模式**（隔离 `vm` 沙箱单次编排多个 MCP 工具，把 100+ 工具上下文压缩最高 90%+）间自由切换；内置结构化长结果节选（完整原文受控保存为产物）。
+- **跨设备本地执行与内置 SFTP**：macOS / Windows / Linux 设备通过主动外连的 HMAC-SHA256 认证 WSS 隧道接入平台（无需暴露内网入站端口），也支持直连远端 Linux 的 **SSH Stdio** 与平台**内置 SFTP 文件传输 MCP**（零外部安装）。本地 stdio MCP、MCPB 扩展包与版本化 **Skills over MCP** 均可安全跨机运行；服务端默认关闭宿主机 stdio（`PLATFORM_STDIO_ENABLED=false`），开启后仅管理员可用并支持 Linux `bubblewrap` 沙箱隔离。
 - **零 Electron 原生桌面端**：无需部署服务端即可离线扫描、开关与管理本机各编辑器的 MCP 和 Skills；需要跨电脑调用或团队共享时，粘贴配对码即可接入。提供 6 架构原生安装包（`.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm`）。
+- **多源统一服务市场**：内置精选预设、官方 **MCP Registry** 与实时 **GitHub 插件市场**（默认接入 `cursor/plugins`，支持添加任意自定义 GitHub 仓库或 Registry 源），支持一键安装与 `cursor://` 深度链接导入。
 - **细粒度权限与防篡改治理**：
   - 按工具、Prompt、Resource、Skill 版本和文件产物精细授权；支持团队共享连接（可选共享凭据或每人独立凭据）。
   - 工具安全注解分级（`readOnly` / `additive` / `destructive` / `undeclared`）+ **防 Rug-Pull 工具定义锁定**（检测上游描述/Schema 静默变更，提供字段级 Diff 复核，开启锁定后未确认前阻断调用）。
   - 用户审批的临时权限（审批与业务执行严格解耦；工具失败、断线与重启绝不隐式重放）。
-- **完整 MCP 协议与扩展栈**：MCP 2026-07-28 与旧会话双栈、Form/URL Elicitation、沙箱隔离的 **MCP Apps (`AppBridge`)**、对接官方 **MCP Registry** 服务市场、**OpenAPI 3.0/3.1 导入**、**MCP → OpenAPI 3.1 / REST** 反向发布（含幂等键与加密结果存储），以及 **14 种主流客户端配置一键导出**。
+- **完整 MCP 协议与扩展栈**：MCP 2026-07-28 与旧会话双栈、Form/URL Elicitation、沙箱隔离的 **MCP Apps (`AppBridge`)**、**OpenAPI 3.0/3.1 导入**、**MCP → OpenAPI 3.1 / REST** 反向发布（含幂等键与加密结果存储），以及 **14 种主流客户端配置一键导出**。
 
 ---
 
 ## 与同类方案对比
 
-| 能力 | 手写 `mcp.json` | MetaMCP | Docker MCP Gateway | MCP Manager | **MCP Platform** |
+| 能力 | 手写 `mcp.json` | MCPHub | MCPX (Lunar / kwonye) | MetaMCP | **MCP Platform** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 单机 `docker compose` 一键自托管 | — | 支持 | 仅本机 Docker | 商业闭源 | **支持（内置 PG + 自动迁移）** |
-| 跨电脑本地 stdio（WSS 反向隧道） | 不支持 | 不支持 | 仅本机 | 偏服务端 | **支持（Go CLI + 原生桌面端）** |
-| 零 Electron 原生跨平台桌面端 | 无 | 无 | 依赖 Docker Desktop | 无 | **有（纯 Go `CGO_ENABLED=0`）** |
-| 免 Embedding / pgvector 按需发现与省 Token 估算 | 无 | 无 | 无 | 基础筛选 | **支持（`lexical` / `exact` / `hnsw`）** |
-| 防 Rug-Pull 工具定义锁定与 Diff 复核 | 无 | 无 | 无 | 支持 | **支持** |
-| MCP Apps、Elicitation 与 MCP ↔ OpenAPI | 部分 | 无 | 无 | 部分 | **全支持** |
-| 团队共享（共享凭据 / 独立凭据） | 无 | 基础 | 无 | 支持 | **支持** |
-| 14 种 AI 客户端配置导出 + OAuth PKCE | 手动 | 部分 | 部分 | 支持 | **支持** |
+| 30 秒零配置 `docker compose` 自托管 | — | 支持 | 支持 | 支持 | **支持（PG + 自动密钥 + 自动迁移）** |
+| 实时全景拓扑 + 真实 `o200k_base` 省 Token 大盘 | 无 | 无 | 仅拓扑 | 无 | **全支持（拓扑 + Token/费用基准）** |
+| 智能发现（`lexical` / `pgvector`）+ **Code Mode** 沙箱 | 无 | 仅向量 | 无 | 无 | **全支持（`direct` / `search` / `code`）** |
+| 跨电脑本地 stdio（WSS 隧道）+ SSH Stdio + 内置 SFTP | 不支持 | 不支持 | 不支持 | 不支持 | **全支持（Go CLI + 桌面端 + SFTP）** |
+| 零 Electron 原生跨平台桌面端 | 无 | 无 | 无 | 无 | **有（纯 Go `CGO_ENABLED=0`）** |
+| 版本化 Skills over MCP + 文件产物库 | 无 | 无 | 无 | 无 | **支持** |
+| 防 Rug-Pull 工具定义锁定与字段级 Diff 复核 | 无 | 无 | 部分 ACL | 无 | **支持** |
+| 多源服务市场（官方 Registry + `cursor/plugins` + 自定义源） | 无 | 精选 | 无 | 无 | **支持** |
+| MCP Apps (`AppBridge`)、Elicitation 与 MCP ↔ OpenAPI 3.1 | 部分 | 部分 | 无 | 无 | **全支持** |
+| 团队共享（共享/独立凭据）+ 14 种客户端配置导出 | 手动 | 基础 | 商业版 | 基础 | **全支持（开源自托管）** |
 
 ---
 
 ## 快速开始
 
-### 1. Docker Compose 一条命令部署（约 30 秒）
+### 1. Docker Compose 一条命令部署（约 30 秒，零配置）
 
-无需手填数据库密码或应用密钥：首次启动自动生成并持久化到数据卷（权限 `0600`），同时自动执行数据库迁移。
+无需准备 `.env`、数据库密码或应用密钥：首次启动自动生成并持久化到数据卷（权限 `0600`），同时自动执行数据库迁移。
+
+**方式 A — 直接拉取预构建镜像（最快）：**
 
 ```sh
 docker compose -f docker-compose.yml up -d
+```
+
+**方式 B — 源码本地零配置体验（本地构建，默认开启注册与局域网直连安全设置）：**
+
+```sh
+docker compose -f docker-compose.quickstart.yml up -d --build
 ```
 
 打开 `http://localhost:4300`，空库首次注册的账号自动成为管理员（不预设共享默认密码）。

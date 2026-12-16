@@ -52,6 +52,8 @@ import { UserService } from './modules/users/userService.js';
 import { userRoutes } from './modules/users/routes.js';
 import { disableUserRuntime } from './modules/users/userRuntime.js';
 import { activityRoutes } from './modules/activity/routes.js';
+import { OverviewTelemetryService } from './modules/activity/telemetryService.js';
+import { overviewTelemetryRoutes } from './modules/activity/telemetryRoutes.js';
 import { logRoutes } from './modules/activity/logRoutes.js';
 import { metricsRoutes } from './modules/activity/metrics.js';
 import { requestLogging } from './modules/activity/requestLogging.js';
@@ -300,6 +302,18 @@ export function createApp(deps: {
   app.route('/api/v1/devices', localRoutes(s.local));
   app.route('/api/v1/devices', deviceRoutes(s.devices));
   app.route('/api/v1/activity/calls', activityRoutes(s.activity));
+  app.route(
+    '/api/v1/overview',
+    overviewTelemetryRoutes(
+      new OverviewTelemetryService({
+        db,
+        connections: s.connections,
+        profiles: s.profiles,
+        devices: s.devices,
+        shares: s.shares,
+      }),
+    ),
+  );
   app.route('/api/v1/admin/logs', logRoutes({ db, logs: s.logs, logger: s.logger }));
   app.route(
     '/api/v1/connections',
