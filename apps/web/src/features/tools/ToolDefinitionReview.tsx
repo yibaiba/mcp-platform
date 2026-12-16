@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { ShieldAlert } from 'lucide-react';
 import { api, type PendingToolReview } from '../../lib/api.js';
 import { Button } from '../../components/ui/button.js';
@@ -113,21 +114,47 @@ export function ToolDefinitionReview() {
                   </p>
                 )}
 
-                <Action
-                  invalidate={[
-                    ['pending-tool-reviews'],
-                    ['tools'],
-                    ['connections'],
-                    ['context-footprint'],
-                  ]}
-                  action={async () => {
-                    await api(`/tools/${item.id}/approve-definition`, { method: 'POST' });
-                    toast.success(`已确认「${item.name}」的新定义并放行`);
-                    if (items.length <= 1) setOpen(false);
-                  }}
-                >
-                  确认新定义并放行
-                </Action>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Action
+                    invalidate={[
+                      ['pending-tool-reviews'],
+                      ['tools'],
+                      ['connections'],
+                      ['context-footprint'],
+                    ]}
+                    action={async () => {
+                      await api(`/tools/${item.id}/approve-definition`, { method: 'POST' });
+                      toast.success(`已确认「${item.name}」的新定义并放行`);
+                      if (items.length <= 1) setOpen(false);
+                    }}
+                  >
+                    确认新定义并放行
+                  </Action>
+                  <Action
+                    danger
+                    confirmation={{
+                      title: `立即停止连接「${item.connectionName}」？`,
+                      description:
+                        '怀疑上游存在恶意篡改时可立即停止该连接，中断其会话并阻止所有后续调用。',
+                      confirmLabel: '停止连接',
+                    }}
+                    invalidate={[['connections'], ['tools'], ['pending-tool-reviews']]}
+                    action={async () => {
+                      await api(`/connections/${item.connectionId}/stop`, { method: 'POST' });
+                      toast.success(`已停止连接「${item.connectionName}」`);
+                    }}
+                  >
+                    停止此连接
+                  </Action>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setOpen(false)}
+                    render={<Link to="/connections" hash={`connection-${item.connectionId}`} />}
+                  >
+                    前往连接处理
+                  </Button>
+                </div>
               </section>
             ))}
           </div>

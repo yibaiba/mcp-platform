@@ -645,6 +645,25 @@ details .field {
   gap: 24px;
   align-items: start;
 }
+@media (min-width: 901px) {
+  .tool-layout > .panel:first-child {
+    position: sticky;
+    top: calc(var(--topbar-height) + 16px);
+    max-height: calc(100dvh - var(--topbar-height) - 36px);
+    overflow-y: auto;
+  }
+}
+.sheet-content > .form > .form-footer,
+.sheet-content > div > .form > .form-footer,
+.sheet-content [role='tabpanel'] > .form > .form-footer {
+  position: sticky;
+  bottom: -24px;
+  z-index: 10;
+  margin-top: 12px;
+  padding: 12px 0 16px;
+  background: var(--popover);
+  border-top: 1px solid var(--border);
+}
 .tool-option {
   display: block;
   height: auto;

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { InteractionPanel } from '../interactions/InteractionPanel.js';
 import { Disclosure } from '../../components/shared/Disclosure.js';
@@ -11,6 +11,12 @@ import { AlertTriangle, Check, Copy, History } from 'lucide-react';
 import { api, json, type Tool } from '../../lib/api.js';
 import { copyToClipboard } from '../../lib/clipboard.js';
 import { toast } from '../../components/shared/Toast.js';
+import {
+  buildArgumentsFromForm,
+  extractSchemaFields,
+  seedFormValues,
+  ToolArgumentsForm,
+} from './ToolArgumentsForm.js';
 const AppHost = lazy(() =>
   import('../apps/AppHost.js').then((module) => ({ default: module.AppHost })),
 );
@@ -26,11 +32,48 @@ export function ToolRunner({
   identity: string;
 }) {
   const root = profileId ? `/profiles/${profileId}/agent` : '';
+  const schemaFields = useMemo(
+    () => extractSchemaFields(selected.definition.inputSchema),
+    [selected.definition.inputSchema],
+  );
+  const [inputMode, setInputMode] = useState<'form' | 'json'>('form');
+  const [formValues, setFormValues] = useState<Record<string, string | boolean>>(() =>
+    seedFormValues(schemaFields),
+  );
+  const [rawArgs, setRawArgs] = useState('{}');
   const [result, setResult] = useState<unknown>();
   const [running, setRunning] = useState(false);
   const [copied, setCopied] = useState(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  const switchMode = (next: 'form' | 'json') => {
+    if (next === inputMode) return;
+    if (next === 'json') {
+      try {
+        const built = buildArgumentsFromForm(schemaFields, formValues);
+        setRawArgs(JSON.stringify(built, null, 2));
+      } catch {
+        // Keep partial values by serializing only populated fields cleanly.
+        const partial: Record<string, unknown> = {};
+        for (const field of schemaFields) {
+          const v = formValues[field.name];
+          if (field.type === 'boolean' && v === true) partial[field.name] = true;
+          else if (typeof v === 'string' && v.trim() !== '') partial[field.name] = v;
+        }
+        setRawArgs(JSON.stringify(partial, null, 2));
+      }
+    } else {
+      try {
+        const parsed = JSON.parse(rawArgs);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          setFormValues(seedFormValues(schemaFields, parsed as Record<string, unknown>));
+        }
+      } catch {
+        // Keep previous form values if raw JSON is incomplete.
+      }
+    }
+    setInputMode(next);
+  };
   const appSession = (result as { _meta?: Record<string, unknown> } | undefined)?._meta?.[
     'platform/appSession'
   ];
@@ -90,10 +133,34 @@ export function ToolRunner({
         <h3>完整定义</h3>
         <Code value={selected.definition} />
       </Disclosure>
+      <div className="segmented" role="group" aria-label="参数填写方式">
+        <Button
+          type="button"
+          size="sm"
+          variant={inputMode === 'form' ? 'secondary' : 'ghost'}
+          aria-pressed={inputMode === 'form'}
+          onClick={() => switchMode('form')}
+        >
+          表单
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={inputMode === 'json' ? 'secondary' : 'ghost'}
+          aria-pressed={inputMode === 'json'}
+          onClick={() => switchMode('json')}
+        >
+          JSON
+        </Button>
+      </div>
       <Form
-        key={selected.id}
+        key={`${selected.id}:${selected.definitionChangedAt ?? ''}`}
         label="执行工具"
         submit={async (data) => {
+          const parsedArgs =
+            inputMode === 'form'
+              ? buildArgumentsFromForm(schemaFields, formValues)
+              : JSON.parse(rawArgs);
           controller.current = new AbortController();
           setRunning(true);
           try {
@@ -101,7 +168,7 @@ export function ToolRunner({
               await api(`${root}/tools/${selected.id}/call`, {
                 method: 'POST',
                 body: json({
-                  arguments: JSON.parse(value(data, 'args')),
+                  arguments: parsedArgs,
                   interactionDeadline: value(data, 'deadline')
                     ? new Date(value(data, 'deadline')).toISOString()
                     : undefined,
@@ -115,9 +182,28 @@ export function ToolRunner({
           }
         }}
       >
-        <Field label="参数（JSON 对象）">
-          <Textarea name="args" defaultValue="{}" rows={8} required />
-        </Field>
+        {inputMode === 'form' ? (
+          <ToolArgumentsForm
+            fields={schemaFields}
+            values={formValues}
+            onChange={(name, next) =>
+              setFormValues((prev) => ({
+                ...prev,
+                [name]: next,
+              }))
+            }
+          />
+        ) : (
+          <Field label="参数（JSON 对象）">
+            <Textarea
+              name="args"
+              value={rawArgs}
+              onChange={(event) => setRawArgs(event.target.value)}
+              rows={8}
+              required
+            />
+          </Field>
+        )}
         <Disclosure keepMounted title="高级">
           <Field label="交互等待截止时间" hint="留空不限制等待用户补充信息的时间。">
             <Input name="deadline" type="datetime-local" />

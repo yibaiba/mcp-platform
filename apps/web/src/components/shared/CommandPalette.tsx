@@ -1,5 +1,7 @@
 import { useNavigate } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
 import {
+  Bot,
   CircleHelp,
   CornerDownLeft,
   Globe,
@@ -7,14 +9,17 @@ import {
   LogOut,
   Monitor,
   Moon,
+  Network,
   Search,
   Sun,
   UserRound,
   Users,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog.js';
+import { api, type Connection, type Profile, type Tool } from '../../lib/api.js';
 import { authClient } from '../../lib/auth-client.js';
 import { setThemePreference } from '../../lib/theme.js';
 import { sections } from './navigation.js';
@@ -54,8 +59,24 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
+  const connections = useQuery({
+    queryKey: ['connections'],
+    queryFn: () => api<Connection[]>('/connections'),
+    enabled: open,
+    select: (rows) => rows.filter((row) => row.source !== 'library'),
+  });
+  const profiles = useQuery({
+    queryKey: ['profiles'],
+    queryFn: () => api<Profile[]>('/profiles'),
+    enabled: open,
+  });
+  const tools = useQuery({
+    queryKey: ['tools'],
+    queryFn: () => api<Tool[]>('/tools'),
+    enabled: open,
+  });
 
-  const commands = useMemo<Command[]>(() => {
+  const staticCommands = useMemo<Command[]>(() => {
     const go = (to: string, search?: Record<string, string>) => () =>
       void navigate({ to, search: search ?? {} });
     const pages: Command[] = sections.flatMap((section) => {
@@ -146,13 +167,57 @@ export function CommandPalette({
     ];
   }, [admin, piEnabled, navigate, onGuide]);
 
+  const entityCommands = useMemo<Command[]>(() => {
+    const connectionNames = new Map(connections.data?.map((c) => [c.id, c.name]));
+    const connectionItems: Command[] = (connections.data ?? []).map((connection) => ({
+      id: `conn:${connection.id}`,
+      group: '连接',
+      label: connection.name,
+      hint: connection.status === 'connected' ? '已连接' : connection.status,
+      icon: Network,
+      keywords: `${connection.url ?? ''} ${connection.command ?? ''} ${connection.status}`,
+      run: () => void navigate({ to: '/connections', hash: `connection-${connection.id}` }),
+    }));
+    const profileItems: Command[] = (profiles.data ?? []).map((profile) => ({
+      id: `profile:${profile.id}`,
+      group: 'Agent',
+      label: profile.name,
+      hint: `${profile.toolIds.length} 工具`,
+      icon: Bot,
+      keywords: profile.instructions ?? '',
+      run: () => void navigate({ to: '/profiles', search: { workspace: profile.id } }),
+    }));
+    const toolItems: Command[] = (tools.data ?? []).map((tool) => {
+      const connName = connectionNames.get(tool.connectionId) ?? '';
+      return {
+        id: `tool:${tool.id}`,
+        group: '工具',
+        label: tool.name,
+        hint: connName || undefined,
+        icon: Wrench,
+        keywords: `${tool.exposedName ?? ''} ${tool.definition.description ?? ''} ${connName}`,
+        run: () => void navigate({ to: '/tools', search: { toolId: tool.id } }),
+      };
+    });
+    return [...connectionItems, ...profileItems, ...toolItems];
+  }, [connections.data, profiles.data, tools.data, navigate]);
+
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return commands;
-    return commands.filter((command) =>
-      `${command.label} ${command.keywords ?? ''} ${command.group}`.toLowerCase().includes(needle),
-    );
-  }, [commands, query]);
+    if (!needle) {
+      const quickEntities = [
+        ...entityCommands.filter((c) => c.group === '连接').slice(0, 4),
+        ...entityCommands.filter((c) => c.group === 'Agent').slice(0, 4),
+        ...entityCommands.filter((c) => c.group === '工具').slice(0, 6),
+      ];
+      return [...staticCommands, ...quickEntities];
+    }
+    const matches = (command: Command) =>
+      `${command.label} ${command.hint ?? ''} ${command.keywords ?? ''} ${command.group}`
+        .toLowerCase()
+        .includes(needle);
+    return [...entityCommands.filter(matches).slice(0, 24), ...staticCommands.filter(matches)];
+  }, [staticCommands, entityCommands, query]);
 
   useEffect(() => setActive(0), [query, open]);
   useEffect(() => {
@@ -203,7 +268,7 @@ export function CommandPalette({
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={results.length ? optionId(active) : undefined}
-            placeholder="跳转到页面，或切换主题…"
+            placeholder="搜索页面、连接、Agent 或工具，或切换主题…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
@@ -230,7 +295,12 @@ export function CommandPalette({
                       onClick={() => run(command)}
                     >
                       <command.icon size={16} aria-hidden="true" />
-                      <span>{command.label}</span>
+                      <span className="grow truncate">{command.label}</span>
+                      {command.hint ? (
+                        <small className="shrink-0 text-xs text-muted-foreground">
+                          {command.hint}
+                        </small>
+                      ) : null}
                       {index === active ? (
                         <CornerDownLeft size={14} className="command-enter" aria-hidden="true" />
                       ) : null}

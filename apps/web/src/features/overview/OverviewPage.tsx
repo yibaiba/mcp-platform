@@ -73,11 +73,17 @@ const nodeColor: Record<NodeState, string> = {
   idle: 'var(--subtle-foreground)',
 };
 /** Decorative hub-and-spoke map: the platform in the middle, one node per connection. */
-function ConnectionMap({ states }: { states: NodeState[] }) {
+function ConnectionMap({ nodes: items }: { nodes: { name: string; state: NodeState }[] }) {
   const id = useId();
-  const nodes = states.slice(0, 8);
+  const nodes = items.slice(0, 8);
   const cx = 160;
-  const cy = 60;
+  const cy = 58;
+  const position = (index: number) => {
+    if (nodes.length === 1) return { x: cx + 96, y: cy };
+    if (nodes.length === 2) return { x: index === 0 ? cx - 96 : cx + 96, y: cy };
+    const angle = -Math.PI / 2 + (2 * Math.PI * index) / nodes.length + Math.PI / nodes.length;
+    return { x: cx + Math.cos(angle) * 124, y: cy + Math.sin(angle) * 40 };
+  };
   return (
     <svg viewBox="0 0 320 120" fill="none">
       <defs>
@@ -95,10 +101,10 @@ function ConnectionMap({ states }: { states: NodeState[] }) {
           <circle key={x} cx={x} cy={cy} r="1" fill="var(--border)" />
         ))}
       </g>
-      {nodes.map((state, index) => {
-        const angle = -Math.PI / 2 + (2 * Math.PI * index) / nodes.length + Math.PI / nodes.length;
-        const x = cx + Math.cos(angle) * 128;
-        const y = cy + Math.sin(angle) * 44;
+      {nodes.map((node, index) => {
+        const { x, y } = position(index);
+        const label = node.name.length > 9 ? `${node.name.slice(0, 8)}…` : node.name;
+        const labelY = y >= cy ? y + 20 : y - 13;
         return (
           <g key={index}>
             <path
@@ -107,7 +113,16 @@ function ConnectionMap({ states }: { states: NodeState[] }) {
               strokeWidth="1.25"
             />
             <circle cx={x} cy={y} r="9" fill="var(--card)" stroke="var(--border)" />
-            <circle cx={x} cy={y} r="3.5" fill={nodeColor[state]} />
+            <circle cx={x} cy={y} r="3.5" fill={nodeColor[node.state]} />
+            <text
+              x={x}
+              y={labelY}
+              textAnchor="middle"
+              fontSize="9"
+              fill="var(--muted-foreground)"
+            >
+              {label}
+            </text>
           </g>
         );
       })}
@@ -250,13 +265,15 @@ export default function OverviewPage() {
         >
           {userConnections?.length ? (
             <ConnectionMap
-              states={userConnections.map((c) =>
-                c.deviceOffline || c.status === 'error'
-                  ? 'error'
-                  : c.status === 'connected'
-                    ? 'ok'
-                    : 'idle',
-              )}
+              nodes={userConnections.map((c) => ({
+                name: c.name,
+                state:
+                  c.deviceOffline || c.status === 'error'
+                    ? 'error'
+                    : c.status === 'connected'
+                      ? 'ok'
+                      : 'idle',
+              }))}
             />
           ) : null}
         </StatTile>
