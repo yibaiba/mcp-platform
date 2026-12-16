@@ -163,6 +163,8 @@ export function createApp(deps: {
         new DiskConnectorFiles({
           downloads: join(platformRoot, 'connector/bin'),
           installers: join(platformRoot, 'connector/install'),
+          desktop: join(platformRoot, 'connector/bin/desktop'),
+          desktopInstallers: join(platformRoot, 'connector/bin/installers'),
         }),
     ),
   );

@@ -350,7 +350,7 @@ export const skillPackage = z
   })
   .strict();
 export type SkillPackage = z.infer<typeof skillPackage>;
-export { connectorTargets } from './connectorDistribution.js';
+export { connectorTargets, desktopConnectorTargets } from './connectorDistribution.js';
 export { catalogOptions, type CatalogOptions } from './catalogOptions.js';
 
 export * from './manifest.js';

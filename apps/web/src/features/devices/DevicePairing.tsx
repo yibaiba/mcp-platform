@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CheckCircle2, Copy, ExternalLink, Laptop, Terminal } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, Laptop, Terminal } from 'lucide-react';
 import { Input } from '../../components/ui/input.js';
 import { Button } from '../../components/ui/button.js';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../../components/ui/tabs.js';
@@ -15,6 +15,28 @@ import { useMe } from '../../lib/me.js';
 import { DeviceInstaller } from './DeviceInstaller.js';
 
 const DESKTOP_RELEASES_URL = 'https://github.com/yibaiba/mcp-platform/releases/latest';
+
+type DesktopAsset = {
+  filename: string;
+  label: string;
+  os: 'darwin' | 'windows' | 'linux';
+  arch: 'arm64' | 'amd64' | 'universal';
+  kind: 'binary' | 'installer';
+  size: number;
+  url: string;
+};
+
+function detectBrowserOs(): 'darwin' | 'windows' | 'linux' {
+  if (typeof navigator === 'undefined') return 'darwin';
+  const ua = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
+  if (ua.includes('win')) return 'windows';
+  if (ua.includes('mac') || ua.includes('darwin')) return 'darwin';
+  return 'linux';
+}
+
+function formatSizeMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 type PairingTicket = {
   code: string;
@@ -39,6 +61,18 @@ export function DevicePairing({
   const [mode, setMode] = useState<'desktop' | 'cli'>('desktop');
   const [copiedField, setCopiedField] = useState<'origin' | 'code'>();
   const [copyError, setCopyError] = useState<Error>();
+
+  const desktopAssets = useQuery({
+    queryKey: ['connector-desktop-available'],
+    queryFn: () => api<{ items: DesktopAsset[]; checksums: boolean }>('/connector/desktop/available'),
+    staleTime: 60_000,
+  });
+  const browserOs = detectBrowserOs();
+  const desktopItems = desktopAssets.data?.items ?? [];
+  const recommendedDesktop =
+    desktopItems.find((item) => item.os === browserOs && item.kind === 'binary') ??
+    desktopItems.find((item) => item.os === browserOs && item.kind === 'installer') ??
+    desktopItems[0];
 
   const polled = useQuery({
     queryKey: ['devices'],
@@ -185,17 +219,54 @@ export function DevicePairing({
                 MCP/Skills，配对后常驻系统托盘自动重连。
               </p>
               <div className="flex flex-wrap items-center gap-2">
+                {recommendedDesktop ? (
+                  <Button
+                    size="sm"
+                    render={
+                      <a href={recommendedDesktop.url} download={recommendedDesktop.filename}>
+                        <Download size={14} aria-hidden="true" />
+                        从当前平台下载（{recommendedDesktop.label} ·{' '}
+                        {formatSizeMb(recommendedDesktop.size)}）
+                      </a>
+                    }
+                  />
+                ) : null}
                 <Button
                   variant="outline"
                   size="sm"
                   render={
                     <a href={DESKTOP_RELEASES_URL} target="_blank" rel="noreferrer">
                       <ExternalLink size={14} aria-hidden="true" />
-                      下载桌面端安装包（macOS / Windows / Linux）
+                      GitHub Releases
                     </a>
                   }
                 />
               </div>
+              {desktopItems.length ? (
+                <Disclosure title={`本机自托管下载（共 ${desktopItems.length} 个平台文件）`}>
+                  <div className="grid gap-1.5 text-sm">
+                    {desktopItems.map((item) => (
+                      <div key={item.filename} className="flex flex-wrap items-center gap-2">
+                        <a href={item.url} download={item.filename} className="text-primary hover:underline">
+                          {item.label}
+                        </a>
+                        <small className="text-muted-foreground">
+                          <code>{item.filename}</code> · {formatSizeMb(item.size)}
+                        </small>
+                      </div>
+                    ))}
+                    {desktopAssets.data?.checksums ? (
+                      <a
+                        href="/api/v1/connector/desktop/SHA256SUMS"
+                        download="SHA256SUMS"
+                        className="text-xs text-muted-foreground hover:underline"
+                      >
+                        SHA-256 校验文件（SHA256SUMS）
+                      </a>
+                    ) : null}
+                  </div>
+                </Disclosure>
+              ) : null}
               <OriginNotice platformOrigin={platformOrigin} />
               <div className="space-y-1">
                 <div className="text-xs font-medium text-muted-foreground">
