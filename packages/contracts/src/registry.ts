@@ -1,4 +1,20 @@
 import { z } from 'zod';
+
+const emptyToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const safeHttpUrl = z.preprocess((value) => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
+}, z.string().optional());
+
 const variable = z.object({
   description: z.string().optional(),
   default: z.string().optional(),
@@ -11,14 +27,17 @@ export const registryInputField = variable.extend({
   name: z.string().optional(),
   value: z.string().optional(),
   valueHint: z.string().optional(),
-  type: z.enum(['positional', 'named']).optional(),
+  type: z.preprocess(
+    (value) => (value === 'positional' || value === 'named' ? value : undefined),
+    z.enum(['positional', 'named']).optional(),
+  ),
   isRepeated: z.boolean().optional(),
   variables: z.record(z.string(), variable).optional(),
 });
 const transport = z.object({ type: z.string(), url: z.string().optional() });
 export const registryPackage = z.object({
   registryType: z.string(),
-  registryBaseUrl: z.url().optional(),
+  registryBaseUrl: z.preprocess(emptyToUndefined, z.url().optional()),
   identifier: z.string(),
   version: z.string().optional(),
   runtimeHint: z.string().optional(),
@@ -34,10 +53,10 @@ export const registryRemote = transport.extend({
 export const registryServer = z.object({
   name: z.string().min(1),
   version: z.string().min(1),
-  description: z.string(),
+  description: z.string().default(''),
   title: z.string().optional(),
-  websiteUrl: z.url({ protocol: /^https?$/ }).optional(),
-  repository: z.object({ url: z.url().optional(), source: z.string().optional() }).optional(),
+  websiteUrl: safeHttpUrl,
+  repository: z.object({ url: safeHttpUrl, source: z.string().optional() }).optional(),
   packages: z.array(registryPackage).default([]),
   remotes: z.array(registryRemote).default([]),
 });
@@ -48,7 +67,11 @@ export const registryRecord = z.object({
 export const registryPage = z.object({
   servers: z.array(registryRecord),
   metadata: z
-    .object({ nextCursor: z.string().optional(), count: z.number().optional() })
+    .object({
+      nextCursor: z.string().optional(),
+      count: z.number().optional(),
+      skipped: z.number().optional(),
+    })
     .default({}),
 });
 export const marketSelection = z
@@ -73,3 +96,10 @@ export type RegistryPackage = z.infer<typeof registryPackage>;
 export type RegistryRemote = z.infer<typeof registryRemote>;
 export type RegistryInputField = z.infer<typeof registryInputField>;
 export type MarketSelection = z.infer<typeof marketSelection>;
+export type MarketServerSummary = {
+  installable: boolean;
+  remoteCount: number;
+  packageTypes: string[];
+  unsupportedCount: number;
+  packageOnly: boolean;
+};

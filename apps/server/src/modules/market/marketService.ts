@@ -1,9 +1,37 @@
-import { marketSelection, type ConnectionInput } from '@platform/contracts';
+import {
+  marketSelection,
+  type ConnectionInput,
+  type MarketServerSummary,
+  type RegistryServer,
+} from '@platform/contracts';
 import type { ConnectionService } from '../mcp/connectionService.js';
 import type { RegistryClient } from './registryClient.js';
 import { compileRegistry, distributionFields, packageSupport } from './compiler.js';
 import { fingerprint } from '../configuration/values.js';
 import { AppError } from '../../shared/errors.js';
+
+export function summarizeRegistryServer(server: RegistryServer): MarketServerSummary {
+  let remoteCount = 0;
+  let unsupportedCount = 0;
+  const packageTypes = new Set<string>();
+  for (const remote of server.remotes) {
+    if (['streamable-http', 'sse'].includes(remote.type) && remote.url) remoteCount += 1;
+    else unsupportedCount += 1;
+  }
+  for (const pkg of server.packages) {
+    if (!packageSupport(pkg)) packageTypes.add(pkg.registryType);
+    else unsupportedCount += 1;
+  }
+  const supportedPackages = packageTypes.size;
+  return {
+    installable: remoteCount > 0 || supportedPackages > 0,
+    remoteCount,
+    packageTypes: [...packageTypes],
+    unsupportedCount,
+    packageOnly: remoteCount === 0 && supportedPackages > 0,
+  };
+}
+
 export class MarketService {
   constructor(
     private readonly deps: {
@@ -13,8 +41,15 @@ export class MarketService {
       source?: (ownerId: string, config: ConnectionInput) => Promise<unknown>;
     },
   ) {}
-  search(input: { search?: string; cursor?: string }) {
-    return this.deps.registry.search(input);
+  async search(input: { search?: string; cursor?: string }) {
+    const page = await this.deps.registry.search(input);
+    return {
+      ...page,
+      servers: page.servers.map((entry) => ({
+        ...entry,
+        summary: summarizeRegistryServer(entry.server),
+      })),
+    };
   }
   versions(name: string) {
     return this.deps.registry.versions(name);

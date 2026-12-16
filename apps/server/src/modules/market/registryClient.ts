@@ -1,10 +1,52 @@
 import { z } from 'zod';
-import { registryPage, registryRecord } from '@platform/contracts';
+import { registryRecord } from '@platform/contracts';
 import { AppError } from '../../shared/errors.js';
 export const OFFICIAL_REGISTRY = 'https://registry.modelcontextprotocol.io/v0.1/';
 const REGISTRY_TIMEOUT_MS = 30_000;
+const DEFAULT_CACHE_TTL_MS = 180_000;
+const MAX_CACHE_ENTRIES = 100;
+
+const rawRegistryPage = z.object({
+  servers: z.array(z.unknown()),
+  metadata: z
+    .object({ nextCursor: z.string().optional(), count: z.number().optional() })
+    .optional()
+    .default({}),
+});
+
+type RegistryPageResult = {
+  servers: z.infer<typeof registryRecord>[];
+  metadata: { nextCursor?: string; count?: number; skipped?: number };
+};
+
+type CacheEntry<T> = { value: T; expiresAt: number };
+
 export class RegistryClient {
-  constructor(private readonly deps: { fetch: typeof fetch; baseUrl: string }) {}
+  private readonly cache = new Map<string, CacheEntry<RegistryPageResult>>();
+  private readonly cacheTtlMs: number;
+  constructor(
+    private readonly deps: { fetch: typeof fetch; baseUrl: string; cacheTtlMs?: number },
+  ) {
+    this.cacheTtlMs = deps.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+  }
+  private getCached(key: string): RegistryPageResult | undefined {
+    if (this.cacheTtlMs <= 0) return undefined;
+    const hit = this.cache.get(key);
+    if (!hit) return undefined;
+    if (Date.now() > hit.expiresAt) {
+      this.cache.delete(key);
+      return undefined;
+    }
+    return hit.value;
+  }
+  private setCached(key: string, value: RegistryPageResult) {
+    if (this.cacheTtlMs <= 0) return;
+    if (this.cache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    this.cache.set(key, { value, expiresAt: Date.now() + this.cacheTtlMs });
+  }
   private async read(path: string, query: Record<string, string | undefined> = {}) {
     const url = new URL(path, this.deps.baseUrl);
     for (const [key, value] of Object.entries(query))
@@ -35,14 +77,22 @@ export class RegistryClient {
     }
   }
   async search(input: { search?: string; cursor?: string }) {
-    return parseRegistry(registryPage, await this.read('servers', { ...input, version: 'latest' }));
+    const cacheKey = `search:${input.search ?? ''}:${input.cursor ?? ''}`;
+    const cached = this.getCached(cacheKey);
+    if (cached) return cached;
+    const page = parseRegistryPage(await this.read('servers', { ...input, version: 'latest' }));
+    this.setCached(cacheKey, page);
+    return page;
   }
   async versions(name: string) {
-    return parseRegistry(
-      registryPage,
-      await this.read(`servers/${encodeURIComponent(name)}/versions`),
-    );
+    const cacheKey = `versions:${name}`;
+    const cached = this.getCached(cacheKey);
+    if (cached) return cached;
+    const page = parseRegistryPage(await this.read(`servers/${encodeURIComponent(name)}/versions`));
+    this.setCached(cacheKey, page);
+    return page;
   }
+  // Never cache detail(): preview() and install() rely on live upstream verification.
   async detail(name: string, version: string) {
     return parseRegistry(
       registryRecord,
@@ -51,6 +101,30 @@ export class RegistryClient {
       ),
     );
   }
+}
+
+export function parseRegistryPage(value: unknown): RegistryPageResult {
+  const envelope = rawRegistryPage.safeParse(value);
+  if (!envelope.success)
+    throw new AppError(
+      'REGISTRY_RESPONSE',
+      `官方 Registry 字段格式无效：${envelope.error.issues.map((issue) => issue.path.join('.')).join(', ')}`,
+      502,
+    );
+  const servers: z.infer<typeof registryRecord>[] = [];
+  let skipped = 0;
+  for (const item of envelope.data.servers) {
+    const parsed = registryRecord.safeParse(item);
+    if (parsed.success) servers.push(parsed.data);
+    else skipped += 1;
+  }
+  return {
+    servers,
+    metadata: {
+      ...envelope.data.metadata,
+      ...(skipped > 0 ? { skipped } : {}),
+    },
+  };
 }
 
 function parseRegistry<T>(schema: z.ZodType<T>, value: unknown): T {

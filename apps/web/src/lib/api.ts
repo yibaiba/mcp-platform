@@ -145,6 +145,15 @@ export type Connection = {
   };
   protocolVersion?: string | null;
   capabilities?: Record<string, unknown>;
+  registry?: {
+    provider: string;
+    serverName: string;
+    version: string;
+    distribution: string;
+    index: number;
+    identifier?: string;
+    packageVersion?: string;
+  };
 };
 export type Tool = {
   id: string;
