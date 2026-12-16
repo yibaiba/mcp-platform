@@ -53,6 +53,7 @@ export class InvocationService {
       connections: ConnectionService;
       interactions: InteractionService;
       events: RuntimeEvents;
+      webOrigin?: string;
       onResult: import('../apps/appSessionService.js').AppSessionService['capture'];
     },
   ) {}
@@ -63,6 +64,12 @@ export class InvocationService {
         ? await this.deps.interactions.wait(result as PendingResult)
         : result,
     );
+  }
+  pendingToolReviews(ownerId: string) {
+    return this.deps.connections.pendingToolReviews(ownerId);
+  }
+  approveToolDefinition(ownerId: string, toolId: string) {
+    return this.deps.connections.approveToolDefinition(ownerId, toolId);
   }
   dispatch(input: CallInput): Promise<McpToolResult> {
     const context = currentExecution();
@@ -118,6 +125,14 @@ export class InvocationService {
     let releasePermission = () => {};
     const execution = currentExecution();
     const context = await this.deps.connections.context(input.ownerId, connection.id);
+    if (context.config.pinToolDefinitions && tool.definitionChangedAt) {
+      const reviewTarget = this.deps.webOrigin ? `${this.deps.webOrigin}/tools` : '平台「工具」页';
+      throw new AppError(
+        'TOOL_DEFINITION_CHANGED',
+        `该工具的定义在最近一次刷新后已变更，连接已开启防篡改锁定；请前往 ${reviewTarget} 复核变更并确认放行后再调用`,
+        409,
+      );
+    }
     const budget = new ExecutionBudget(context.config.requestOptions);
     const adapter = await this.deps.connections.adapter(input.ownerId, connection.id);
     const present = await this.deps.presentation.prepare({

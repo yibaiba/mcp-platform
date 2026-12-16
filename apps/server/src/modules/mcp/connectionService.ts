@@ -2,8 +2,8 @@ import { indexLibrary, libraryConflict } from '../library/indexStore.js';
 import type { DiagnosticLogger } from '../activity/systemLogger.js';
 import { activeUser } from '../users/userAccess.js';
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
-import { connections, catalogSnapshots, type Database } from '@platform/db';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { connections, catalogSnapshots, tools, type Database } from '@platform/db';
 import {
   connectionInput,
   connectorPresets,
@@ -26,6 +26,7 @@ import { BindingService } from '../authorizations/bindingService.js';
 import { connectionContext } from './connectionContext.js';
 import type { ShareService } from '../shares/shareService.js';
 import { CatalogRepository, toolId } from './catalogRepository.js';
+import { diffToolDefinition, toolDefinitionHash } from './toolPinning.js';
 import { compileDocument } from '../openapi/compile.js';
 import type { ApiDocument } from '../openapi/types.js';
 import { validateOpenApiDocument } from '../openapi/importService.js';
@@ -70,7 +71,7 @@ export class ConnectionService {
     },
   ) {
     this.bindings = new BindingService(deps);
-    this.catalogs = new CatalogRepository(deps.db, this.bindings);
+    this.catalogs = new CatalogRepository(deps.db, this.bindings, deps.logger);
     this.lifecycle = new SessionLifecycle({
       diagnostic: (code) => deps.logger.report(code),
       sleep: async (context) => {
@@ -354,45 +355,106 @@ export class ConnectionService {
     for (const key of this.runtime.keysForOwner(ownerId)) await this.runtime.invalidate(key).closed;
   }
 
+  private async formatConnection(
+    ownerId: string,
+    { config, ...row }: typeof connections.$inferSelect,
+  ) {
+    const value = this.deps.vault.open<ConnectionInput>(config, `${ownerId}:${row.id}`);
+    const status =
+      row.status === 'connected'
+        ? await this.runtime.status((await this.context(ownerId, row.id)).runtimeKey!)
+        : row.status;
+    return {
+      ...row,
+      status,
+      // The connector, not the upstream, is what is down: tools cannot run until it is back.
+      deviceOffline: Boolean(row.deviceId && !this.deps.devices.online(row.deviceId)),
+      transport: value.transport,
+      source: value.source ?? 'mcp',
+      registry: value.registry,
+      identityMode: value.identityMode ?? 'shared',
+      pinToolDefinitions: value.pinToolDefinitions ?? false,
+      lifecycle: value.lifecycle,
+      health: value.health,
+      connectTimeoutMs: value.connectTimeoutMs ?? 60_000,
+      requestOptions: connectionInput.parse(value).requestOptions,
+      recovery: this.lifecycle.recovery(row.id, ownerId),
+      forwardHeaders: value.forwardHeaders ?? [],
+      sessions: this.runtime.keys(row.id),
+      mode: value.mode,
+      presetId: connectorPresets.find((preset) => matchesConnectorPreset(value, preset))?.id,
+      url: value.url ? new URL(value.url).origin + new URL(value.url).pathname : undefined,
+      // The edit form needs these; the query string and sensitive args may hold secrets.
+      urlHasQuery: Boolean(value.url && new URL(value.url).search),
+      command: value.command,
+      args: maskArguments(value.args ?? [], value.sensitiveArguments),
+      cwd: value.cwd,
+    };
+  }
+  async get(ownerId: string, id: string) {
+    return this.formatConnection(ownerId, await this.owned(ownerId, id));
+  }
   async list(ownerId: string) {
     const rows = await this.deps.db
       .select()
       .from(connections)
       .where(eq(connections.ownerId, ownerId));
-    return Promise.all(
-      rows.map(async ({ config, ...row }) => {
-        const value = this.deps.vault.open<ConnectionInput>(config, `${ownerId}:${row.id}`);
-        const status =
-          row.status === 'connected'
-            ? await this.runtime.status((await this.context(ownerId, row.id)).runtimeKey!)
-            : row.status;
-        return {
-          ...row,
-          status,
-          // The connector, not the upstream, is what is down: tools cannot run until it is back.
-          deviceOffline: Boolean(row.deviceId && !this.deps.devices.online(row.deviceId)),
-          transport: value.transport,
-          source: value.source ?? 'mcp',
-          registry: value.registry,
-          identityMode: value.identityMode ?? 'shared',
-          lifecycle: value.lifecycle,
-          health: value.health,
-          connectTimeoutMs: value.connectTimeoutMs ?? 60_000,
-          requestOptions: connectionInput.parse(value).requestOptions,
-          recovery: this.lifecycle.recovery(row.id, ownerId),
-          forwardHeaders: value.forwardHeaders ?? [],
-          sessions: this.runtime.keys(row.id),
-          mode: value.mode,
-          presetId: connectorPresets.find((preset) => matchesConnectorPreset(value, preset))?.id,
-          url: value.url ? new URL(value.url).origin + new URL(value.url).pathname : undefined,
-          // The edit form needs these; the query string and sensitive args may hold secrets.
-          urlHasQuery: Boolean(value.url && new URL(value.url).search),
-          command: value.command,
-          args: maskArguments(value.args ?? [], value.sensitiveArguments),
-          cwd: value.cwd,
-        };
-      }),
-    );
+    return Promise.all(rows.map((row) => this.formatConnection(ownerId, row)));
+  }
+  /** Lists owner-managed tools whose upstream definition drifted from the last approved hash. */
+  async pendingToolReviews(ownerId: string) {
+    const rows = await this.deps.db
+      .select({
+        tool: tools,
+        connectionName: connections.name,
+        connectionConfig: connections.config,
+      })
+      .from(tools)
+      .innerJoin(connections, eq(connections.id, tools.connectionId))
+      .where(and(eq(tools.ownerId, ownerId), isNotNull(tools.definitionChangedAt)));
+    return rows.map(({ tool, connectionName, connectionConfig }) => {
+      let pinToolDefinitions = false;
+      try {
+        pinToolDefinitions =
+          this.deps.vault.open<ConnectionInput>(connectionConfig, `${ownerId}:${tool.connectionId}`)
+            .pinToolDefinitions ?? false;
+      } catch {
+        pinToolDefinitions = false;
+      }
+      return {
+        id: tool.id,
+        connectionId: tool.connectionId,
+        connectionName,
+        pinToolDefinitions,
+        name: tool.name,
+        definition: tool.definition,
+        previousDefinition: tool.previousDefinition,
+        definitionHash: tool.definitionHash ?? toolDefinitionHash(tool.definition),
+        approvedDefinitionHash: tool.approvedDefinitionHash,
+        definitionChangedAt: tool.definitionChangedAt,
+        diff: diffToolDefinition(tool.previousDefinition, tool.definition),
+      };
+    });
+  }
+  /** Explicitly approves a drifted tool definition after human review. */
+  async approveToolDefinition(ownerId: string, id: string) {
+    const [tool] = await this.deps.db
+      .select()
+      .from(tools)
+      .where(and(eq(tools.id, id), eq(tools.ownerId, ownerId)));
+    const row = requireValue(tool, '工具不存在');
+    const approvedHash = row.definitionHash ?? toolDefinitionHash(row.definition);
+    await this.deps.db
+      .update(tools)
+      .set({
+        definitionHash: approvedHash,
+        approvedDefinitionHash: approvedHash,
+        previousDefinition: null,
+        definitionChangedAt: null,
+      })
+      .where(and(eq(tools.id, id), eq(tools.ownerId, ownerId)));
+    this.deps.logger.report('TOOL_DEFINITION_APPROVED', ownerId);
+    return { id, approvedDefinitionHash: approvedHash, approved: true };
   }
   /**
    * Env and header keys for the edit form, every value replaced by the placeholder that PATCH

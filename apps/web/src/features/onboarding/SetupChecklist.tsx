@@ -6,7 +6,7 @@ import { api, type Connection, type IncomingShare, type Profile } from '../../li
 import { Button } from '../../components/ui/button.js';
 import { Feedback } from '../../components/shared/Controls.js';
 import { setupSteps } from './GettingStarted.js';
-import { setupStatus, type AccessKey } from './setupProgress.js';
+import { setupStatus, type AccessKey, type OAuthGrantRef } from './setupProgress.js';
 
 const dismissedKey = 'mcp-platform:setup-dismissed';
 
@@ -28,18 +28,29 @@ export function SetupChecklist() {
     queryKey: ['keys'],
     queryFn: () => api<AccessKey[]>('/profiles/keys/all'),
   });
+  const oauthGrants = useQuery({
+    queryKey: ['oauth-grants'],
+    queryFn: () => api<OAuthGrantRef[]>('/oauth/grants'),
+  });
   const shares = useQuery({
     queryKey: ['incoming-shares'],
     queryFn: () => api<IncomingShare[]>('/shares'),
   });
-  const loaded = connections.isSuccess && profiles.isSuccess && keys.isSuccess && shares.isSuccess;
-  const error = connections.error ?? profiles.error ?? keys.error ?? shares.error;
+  const loaded =
+    connections.isSuccess &&
+    profiles.isSuccess &&
+    keys.isSuccess &&
+    oauthGrants.isSuccess &&
+    shares.isSuccess;
+  const error =
+    connections.error ?? profiles.error ?? keys.error ?? oauthGrants.error ?? shares.error;
   if (error) return <Feedback error={error} />;
   if (!loaded) return null;
   const status = setupStatus({
     connections: connections.data,
     profiles: profiles.data,
     keys: keys.data,
+    oauthGrants: oauthGrants.data,
     shared: shares.data,
   });
   const complete = status.steps;

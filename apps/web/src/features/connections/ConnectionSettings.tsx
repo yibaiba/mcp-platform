@@ -129,6 +129,7 @@ export function ConnectionSettings({
                   : undefined,
               },
               identityMode: value(data, 'identityMode'),
+              pinToolDefinitions: data.has('pinToolDefinitions'),
               forwardHeaders: value(data, 'forwardHeaders')
                 .split(',')
                 .map((v) => v.trim())
@@ -202,7 +203,7 @@ export function ConnectionSettings({
           </>
         ) : null}
         {usesUrl || usesCommand ? (
-          <Disclosure title={keyValueTitle(keyValues.data, usesUrl, usesCommand)}>
+          <Disclosure keepMounted title={keyValueTitle(keyValues.data, usesUrl, usesCommand)}>
             {keyValues.data ? (
               <div className="grid gap-4">
                 {usesUrl ? (
@@ -247,7 +248,7 @@ export function ConnectionSettings({
             </SelectItem>
           </SelectControl>
         </Field>
-        <Disclosure title="高级设置" open={advancedOpen} onOpenChange={setAdvancedOpen}>
+        <Disclosure keepMounted title="高级设置" open={advancedOpen} onOpenChange={setAdvancedOpen}>
           <div ref={advanced}>
             <AdvancedConnectionSettings connection={connection} />
           </div>

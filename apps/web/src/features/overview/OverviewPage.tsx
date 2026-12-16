@@ -7,6 +7,7 @@ import {
   Monitor,
   Network,
   Plus,
+  ShieldCheck,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import {
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { SetupChecklist } from '../onboarding/SetupChecklist.js';
 import { brokenConnections, connectionsEmptyGuide } from '../onboarding/setupProgress.js';
+import { ToolDefinitionReview } from '../tools/ToolDefinitionReview.js';
 function StatTile({
   icon: Icon,
   label,
@@ -140,6 +142,13 @@ export default function OverviewPage() {
     queryKey: ['incoming-shares'],
     queryFn: () => api<IncomingShare[]>('/shares'),
   });
+  const permissionRequests = useQuery({
+    queryKey: ['permission-requests'],
+    queryFn: () =>
+      api<{ id: string; profileId: string; taskId?: string; status: string }[]>(
+        '/permission-requests',
+      ),
+  });
   const me = useMe();
   const userConnections = connections.data?.filter((connection) => connection.source !== 'library');
   const failing = brokenConnections(connections.data ?? []);
@@ -147,12 +156,21 @@ export default function OverviewPage() {
   const activeDevices = devices.data?.filter((device) => !device.revoked) ?? [];
   const offline = activeDevices.filter((device) => !device.online);
   const shared = shares.data ?? [];
+  const pendingApprovals =
+    permissionRequests.data?.filter((request) => request.status === 'pending') ?? [];
+  const firstApproval = pendingApprovals[0];
   const guide = connectionsEmptyGuide({
     role: me.data?.role,
     own: userConnections?.length ?? 0,
     shared: shared.length,
   });
-  const failed = connections.error ?? devices.error ?? tools.error ?? calls.error ?? shares.error;
+  const failed =
+    connections.error ??
+    devices.error ??
+    tools.error ??
+    calls.error ??
+    shares.error ??
+    permissionRequests.error;
   return (
     <>
       <PageHeader
@@ -173,9 +191,26 @@ export default function OverviewPage() {
             tools.refetch(),
             calls.refetch(),
             shares.refetch(),
+            permissionRequests.refetch(),
           ])
         }
       />
+      <ToolDefinitionReview />
+      {pendingApprovals.length && firstApproval ? (
+        <div className="attention" role="status">
+          <ShieldCheck size={16} aria-hidden="true" />
+          <span className="grow">有 {pendingApprovals.length} 条 Agent 临时权限申请待审批</span>
+          {firstApproval.taskId ? (
+            <Link to="/tasks" search={{ task: firstApproval.taskId }}>
+              去审批 <ChevronRight size={14} aria-hidden="true" />
+            </Link>
+          ) : (
+            <Link to="/profiles" search={{ workspace: firstApproval.profileId }}>
+              去审批 <ChevronRight size={14} aria-hidden="true" />
+            </Link>
+          )}
+        </div>
+      ) : null}
       {failing.length || offline.length ? (
         <div className="attention" role="status">
           <AlertTriangle size={16} aria-hidden="true" />
@@ -348,9 +383,7 @@ export default function OverviewPage() {
                   {tools.data?.find((t) => t.id === call.toolId)?.name ?? call.toolId}
                 </code>
                 <Hint content={date(call.startedAt)}>
-                  <small className="row-meta" tabIndex={0}>
-                    {relativeTime(call.startedAt)}
-                  </small>
+                  <small className="row-meta">{relativeTime(call.startedAt)}</small>
                 </Hint>
               </Link>
             ))

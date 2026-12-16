@@ -1,6 +1,7 @@
 import type { Connection, Profile } from '../../lib/api.js';
 
 export type AccessKey = { profileId: string; revoked: boolean };
+export type OAuthGrantRef = { profileId: string; revoked: boolean; expiresAt?: string | null };
 export function setupProgress(input: {
   connections: readonly Pick<Connection, 'status'>[];
   profiles: readonly Pick<
@@ -8,8 +9,11 @@ export function setupProgress(input: {
     'id' | 'toolIds' | 'contentIds' | 'skillVersionIds' | 'artifactIds'
   >[];
   keys: readonly AccessKey[];
+  /** Browser OAuth grants issued for a granted Profile also complete step 3. */
+  oauthGrants?: readonly OAuthGrantRef[];
   /** Connections other accounts shared with this user; a connected one also completes step 1. */
   shared?: readonly { status: string }[];
+  now?: number;
 }) {
   const granted = new Set(
     input.profiles
@@ -20,12 +24,20 @@ export function setupProgress(input: {
       )
       .map((profile) => profile.id),
   );
+  const now = input.now ?? Date.now();
+  const hasActiveKey = input.keys.some((key) => !key.revoked && granted.has(key.profileId));
+  const hasActiveOAuth = (input.oauthGrants ?? []).some(
+    (grant) =>
+      !grant.revoked &&
+      granted.has(grant.profileId) &&
+      (!grant.expiresAt || Date.parse(grant.expiresAt) > now),
+  );
   return [
     [...input.connections, ...(input.shared ?? [])].some(
       (connection) => connection.status === 'connected',
     ),
     granted.size > 0,
-    input.keys.some((key) => !key.revoked && granted.has(key.profileId)),
+    hasActiveKey || hasActiveOAuth,
   ];
 }
 

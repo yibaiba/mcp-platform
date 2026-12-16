@@ -75,3 +75,31 @@ test('overview empty state depends on role and shared connections', () => {
   expect(connectionsEmptyGuide({ role: 'member', own: 0, shared: 2 })).toBe('none');
   expect(connectionsEmptyGuide({ role: 'admin', own: 1, shared: 0 })).toBe('none');
 });
+
+test('active browser OAuth grants complete step 3 while revoked or expired grants do not', () => {
+  const now = Date.parse('2026-12-16T00:00:00.000Z');
+  expect(
+    setupProgress({
+      connections: [{ status: 'connected' }],
+      profiles: [profile],
+      keys: [],
+      oauthGrants: [
+        { profileId: profile.id, revoked: true, expiresAt: '2026-12-17T00:00:00.000Z' },
+        { profileId: profile.id, revoked: false, expiresAt: '2026-12-15T00:00:00.000Z' },
+        { profileId: 'other', revoked: false, expiresAt: '2026-12-17T00:00:00.000Z' },
+      ],
+      now,
+    }),
+  ).toEqual([true, true, false]);
+  expect(
+    setupProgress({
+      connections: [{ status: 'connected' }],
+      profiles: [profile],
+      keys: [],
+      oauthGrants: [
+        { profileId: profile.id, revoked: false, expiresAt: '2026-12-17T00:00:00.000Z' },
+      ],
+      now,
+    }),
+  ).toEqual([true, true, true]);
+});

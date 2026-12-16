@@ -98,6 +98,13 @@ export function AdvancedConnectionSettings({ connection }: { connection: Connect
       <CheckChoice name="health" value="true" defaultChecked={connection.health?.enabled}>
         启用健康检查
       </CheckChoice>
+      <CheckChoice
+        name="pinToolDefinitions"
+        value="true"
+        defaultChecked={connection.pinToolDefinitions}
+      >
+        锁定工具定义（防 Rug-Pull 静默篡改：上游修改描述或参数后暂停调用，待人工复核确认）
+      </CheckChoice>
       <CheckChoice name="recover" value="true" defaultChecked={connection.health?.recover}>
         首次连接失败或断线后自动恢复连接（不重放工具）
       </CheckChoice>
@@ -127,7 +134,7 @@ export function AdvancedConnectionSettings({ connection }: { connection: Connect
       >
         <Input name="forwardHeaders" defaultValue={connection.forwardHeaders?.join(', ')} />
       </Field>
-      <Disclosure title="开发者选项：其他连接字段（JSON 增量）">
+      <Disclosure keepMounted title="开发者选项：其他连接字段（JSON 增量）">
         <Field
           label="其他连接字段（JSON 增量）"
           hint="可选。用于 oauth 等表单没有的字段；地址、命令、参数、请求头和环境变量请用上方表单。未填写的字段保留原值。"

@@ -10,6 +10,7 @@ import { api, type Tool, type Connection, type Device, type Profile } from '../.
 import { ContentCatalog } from './ContentCatalog.js';
 import { ToolFilters } from './ToolFilters.js';
 import { ToolRunner } from './ToolRunner.js';
+import { ToolDefinitionReview } from './ToolDefinitionReview.js';
 import { executionLocation, filterTools, identityLabel, type ToolSearch } from './toolCatalog.js';
 import { useConnectionNames } from '../connections/useConnectionNames.js';
 export default function ToolsPage() {
@@ -18,7 +19,7 @@ export default function ToolsPage() {
   const { profileId } = filters;
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: () => api<Profile[]>('/profiles') });
   const tools = useQuery({
-    queryKey: ['tools', profileId],
+    queryKey: profileId ? ['tools', profileId] : ['tools'],
     queryFn: ({ signal }) =>
       profileId
         ? api<{ tools: Tool[] }>(`/profiles/${profileId}/agent/catalog`, { signal }).then(
@@ -98,6 +99,7 @@ export default function ToolsPage() {
           )}
         </p>
       </ToolFilters>
+      <ToolDefinitionReview />
       {unavailable.length ? (
         <div className="attention" role="status">
           <AlertTriangle size={16} aria-hidden="true" />

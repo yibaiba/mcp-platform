@@ -38,6 +38,8 @@ import { currentExecution } from './modules/mcp/executionContext.js';
 import { RuntimeEvents } from './shared/runtimeEvents.js';
 import { InteractionService } from './modules/interactions/interactionService.js';
 import { AppSessionService } from './modules/apps/appSessionService.js';
+import { createFrameTokens } from './modules/apps/sandbox.js';
+import { MAX_BUNDLE_ARCHIVE_BYTES } from './modules/bundles/archive.js';
 import { resolve } from 'node:path';
 import type { Database } from '@platform/db';
 import { connectionShares, devices as deviceRows } from '@platform/db';
@@ -183,7 +185,9 @@ export function createServices(db: Database, config: Config) {
       const processed = await network.process(context.config);
       // Platform-host stdio only (device stdio runs on the user's machine); identity when off.
       const runtimeConfig = isHostStdio(context.config)
-        ? await sandbox.wrap(processed, context.runtimeKey ?? context.id)
+        ? await sandbox.wrap(processed, context.runtimeKey ?? context.id, {
+            ownerId: context.credentialScope?.ownerId ?? context.ownerId,
+          })
         : processed;
       const runtimeContext = { ...context, config: runtimeConfig };
       if (context.config.adapter === 'pi') return pi.bridge(runtimeContext);
@@ -226,10 +230,12 @@ export function createServices(db: Database, config: Config) {
     connections,
     interactions,
     events,
+    webOrigin: config.WEB_ORIGIN,
     onResult: (input) => apps.capture(input),
   });
   const content = new ContentService({ db, profiles, connections, shares, logger });
   const sandboxOrigin = new URL(config.PUBLIC_URL).origin;
+  const frameTokens = createFrameTokens();
   const apps = new AppSessionService({
     connections,
     content,
@@ -237,6 +243,7 @@ export function createServices(db: Database, config: Config) {
     invoke: (input) => invocations.call(input),
     send: (ownerId, input) => pi.start(ownerId, input),
     sandboxOrigin,
+    issueFrameToken: () => frameTokens.issue(),
   });
   const requests: RequestService = new RequestService({
     logger,
@@ -359,7 +366,7 @@ export function createServices(db: Database, config: Config) {
       connections,
       devices,
       broker,
-      files: new DiskFileStore(resolve(config.DATA_DIR, 'mcpb-archives')),
+      files: new DiskFileStore(resolve(config.DATA_DIR, 'mcpb-archives'), MAX_BUNDLE_ARCHIVE_BYTES),
       disk: new BundleDiskStore(resolve(config.DATA_DIR, 'mcpb-installed')),
     }),
     library: new LibraryService({
@@ -417,6 +424,7 @@ export function createServices(db: Database, config: Config) {
     apiOAuth,
     interactions,
     apps,
+    frameTokens,
     sandboxOrigin,
     connections,
     upstreamOAuth,

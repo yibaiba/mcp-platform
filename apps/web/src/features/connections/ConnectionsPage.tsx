@@ -51,6 +51,7 @@ import {
 } from './ConnectionItem.js';
 import { ConnectionShares } from './ConnectionShares.js';
 import { IncomingShares } from './IncomingShares.js';
+import { ToolDefinitionReview } from '../tools/ToolDefinitionReview.js';
 
 type AddTab = 'catalog' | 'custom' | 'import';
 
@@ -197,6 +198,7 @@ export default function ConnectionsPage() {
       />
       <Feedback error={connections.error ?? devices.error} />
       <SharedWithMe devices={devices.data ?? []} />
+      <ToolDefinitionReview />
       {connections.data?.length ? (
         <div className="connection-filters" role="search" aria-label="筛选连接">
           <div className="search-field">

@@ -123,6 +123,8 @@ export const connectionInput = z
     credentialEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
     credentialHeaders: z.array(z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/)).default([]),
     identityMode: z.enum(['shared', 'independent']).default('shared'),
+    /** When true, tools whose upstream definition changed after approval are blocked until reviewed. */
+    pinToolDefinitions: z.boolean().default(false),
     forwardHeaders: z.array(z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/)).default([]),
     lifecycle: z
       .object({
