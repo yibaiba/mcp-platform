@@ -271,7 +271,10 @@ test('createSftpAdapter transfers files over a real loopback ssh2 SFTP server wi
       if (ctx.method === 'publickey' && ctx.username === 'tester') {
         const expected = parsedClient.getPublicSSH();
         if (ctx.key.data.equals(expected)) {
-          if (!ctx.signature || parsedClient.verify(ctx.blob, ctx.signature, ctx.hashAlgo) === true)
+          if (
+            !ctx.signature ||
+            (ctx.blob && parsedClient.verify(ctx.blob, ctx.signature, ctx.hashAlgo) === true)
+          )
             return ctx.accept();
         }
       }
@@ -414,7 +417,7 @@ test('createSftpAdapter transfers files over a real loopback ssh2 SFTP server wi
     blob: async (_ownerId: string, id: string) => {
       const item = storedArtifacts.get(id);
       if (!item) throw new Error('not found');
-      return new Blob([item.bytes]);
+      return new Blob([new Uint8Array(item.bytes)]);
     },
   };
 
