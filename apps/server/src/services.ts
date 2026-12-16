@@ -265,11 +265,13 @@ export function createServices(db: Database, config: Config) {
     changed: (id) => gateway.permissionsChanged(id),
     catalog: (access) => requestCatalog({ db, profiles, connections, content }, access),
   });
+  const skills = new SkillService({ db, broker, devices, profiles });
   const gateway: Gateway = new Gateway({
     version: protocolVersion,
     webOrigin: config.WEB_ORIGIN,
     access,
     artifacts,
+    skills,
     logger,
     profiles,
     invocations,
@@ -278,7 +280,6 @@ export function createServices(db: Database, config: Config) {
     interactions,
     requests,
   });
-  const skills = new SkillService({ db, broker, devices, profiles });
   const local = new LocalService({
     logger,
     db,

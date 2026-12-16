@@ -67,7 +67,7 @@ export class ProfileService {
     if (value.pinnedTools.some((id) => !value.toolIds.includes(id)))
       throw new AppError('DISCOVERY_PIN', '钉选工具必须包含在 Agent 的工具授权中');
     if (
-      value.discoveryMode === 'search' &&
+      (value.discoveryMode === 'search' || value.discoveryMode === 'code') &&
       value.searchOptions.strategy !== 'lexical' &&
       !value.embedding
     )
@@ -350,7 +350,19 @@ export class ProfileService {
   }
   async instructions(ownerId: string, profileId: string) {
     const profile = await this.owned(ownerId, profileId);
-    if (profile.discoveryMode === 'search') return profile.instructions;
+    const extras: string[] = [];
+    if (profile.skillVersionIds.length) {
+      extras.push(
+        `当前 Agent 已通过 MCP 暴露 ${profile.skillVersionIds.length} 个平台 Skills；请按需调用 platform_skills_catalog 查看清单，并调用 platform_skills_read 读取 SKILL.md 或附件。`,
+      );
+    }
+    if (profile.discoveryMode === 'code') {
+      extras.push(
+        '当前 Agent 已开启 Code Mode（沙箱代码编排模式）；可通过 platform_code_execute 在隔离沙箱内连续搜索和编排调用多个已授权工具并汇总结果，以减少多轮往返与 Token 消耗。',
+      );
+    }
+    if (profile.discoveryMode === 'search' || profile.discoveryMode === 'code')
+      return [profile.instructions, ...extras].filter(Boolean).join('\n\n');
     const catalog = await this.catalog(ownerId, profileId);
     const content = profile.contentIds.length
       ? await this.db
@@ -378,7 +390,7 @@ export class ProfileService {
         return text ? `[${row?.name ?? id} · ${id}]\n${text}` : '';
       }),
     );
-    return [profile.instructions, ...descriptions].filter(Boolean).join('\n\n');
+    return [profile.instructions, ...extras, ...descriptions].filter(Boolean).join('\n\n');
   }
   /** Projects with connection names so readable tool names are identical on every path. */
   private async project<T extends typeof tools.$inferSelect>(

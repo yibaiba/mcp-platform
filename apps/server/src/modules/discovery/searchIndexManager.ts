@@ -24,10 +24,10 @@ export class SearchIndexManager {
     await this.deps.profiles.access!.assertSubject({ ownerId, profileId });
     const profile = await this.deps.profiles.owned(ownerId, profileId);
     if (
-      profile.discoveryMode !== 'search' ||
+      (profile.discoveryMode !== 'search' && profile.discoveryMode !== 'code') ||
       (profile.searchOptions.strategy !== 'lexical' && !profile.embedding)
     )
-      throw new AppError('DISCOVERY_DISABLED', '该 Agent 尚未启用语义搜索和 Embedding 配置', 409);
+      throw new AppError('DISCOVERY_DISABLED', '该 Agent 尚未启用智能发现（或 Code Mode）和检索配置', 409);
     return profile;
   }
   private async candidate(ownerId: string, profileId: string) {

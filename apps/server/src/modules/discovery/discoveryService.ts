@@ -6,6 +6,7 @@ import type { ProfileService } from '../agent-profiles/profileService.js';
 import { scopeToolDefinition } from '../mcp/catalogEntries.js';
 import { AppError } from '../../shared/errors.js';
 import { discoveryTools, searchInput, definitionInput, discoverCallInput } from './tools.js';
+import { codeModeTool } from './codeMode.js';
 import { parameterNamesFromDefinition, searchToolsLexically } from './lexicalSearch.js';
 type Catalog = Awaited<ReturnType<ProfileService['searchCatalog']>>;
 export const toolDefinition = (row: Catalog[number]) =>
@@ -31,10 +32,12 @@ export class DiscoveryService {
       return rows.filter((row) => !row.unavailable).map(toolDefinition);
     }
     await this.deps.profiles.access!.effective({ ownerId, profileId });
-    if (!profile.pinnedTools.length) return discoveryTools;
+    const metaTools =
+      profile.discoveryMode === 'code' ? [...discoveryTools, codeModeTool] : discoveryTools;
+    if (!profile.pinnedTools.length) return metaTools;
     const rows = await this.deps.profiles.searchCatalog(ownerId, profileId);
     return [
-      ...discoveryTools,
+      ...metaTools,
       ...rows
         .filter((row) => profile.pinnedTools.includes(row.id) && !row.unavailable)
         .map(toolDefinition),
@@ -72,10 +75,15 @@ export class DiscoveryService {
       return value;
     }
     const toolId = await this.deps.profiles.resolveName(ownerId, input);
-    if (profile.discoveryMode === 'search' && !profile.pinnedTools.includes(toolId))
+    if (
+      (profile.discoveryMode === 'search' || profile.discoveryMode === 'code') &&
+      !profile.pinnedTools.includes(toolId)
+    )
       throw new AppError(
         'DISCOVERY_CALL',
-        '搜索模式请使用 platform_tools_call 调用未钉选工具',
+        profile.discoveryMode === 'code'
+          ? 'Code Mode 请使用 platform_code_execute 或 platform_tools_call 调用未钉选工具'
+          : '搜索模式请使用 platform_tools_call 调用未钉选工具',
         400,
       );
     return { toolId, arguments: input.arguments };

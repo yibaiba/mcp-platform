@@ -22,8 +22,9 @@ export function TokenFootprintCard({
     (footprint.full.tokens > 0
       ? Number(((savedTokens / footprint.full.tokens) * 100).toFixed(1))
       : 0);
+  const usesDiscovery = footprint.mode === 'search' || footprint.mode === 'code';
   const searchOverheadOnly =
-    footprint.mode === 'search' && savedTokens === 0 && footprint.exposed.tokens >= footprint.full.tokens;
+    usesDiscovery && savedTokens === 0 && footprint.exposed.tokens >= footprint.full.tokens;
   const exposedRatio =
     footprint.full.tokens > 0
       ? Math.min(
@@ -32,9 +33,11 @@ export function TokenFootprintCard({
         )
       : 0;
   const modeLabel =
-    footprint.mode === 'search'
-      ? `智能发现 · ${footprint.strategy ? STRATEGY_LABEL[footprint.strategy] : '搜索'}`
-      : '直接目录';
+    footprint.mode === 'code'
+      ? `Code Mode · ${footprint.strategy ? STRATEGY_LABEL[footprint.strategy] : '搜索'}`
+      : footprint.mode === 'search'
+        ? `智能发现 · ${footprint.strategy ? STRATEGY_LABEL[footprint.strategy] : '搜索'}`
+        : '直接目录';
 
   return (
     <section
@@ -50,8 +53,8 @@ export function TokenFootprintCard({
           <Badge variant="secondary">
             节省 {savedTokens.toLocaleString()} tokens（{savedPercent}%）
           </Badge>
-        ) : footprint.mode === 'search' ? (
-          <Badge variant="outline">工具较少（含发现工具）</Badge>
+        ) : usesDiscovery ? (
+          <Badge variant="outline">工具较少（含发现/编排工具）</Badge>
         ) : (
           <Badge variant="outline">当前为全量暴露</Badge>
         )}
@@ -95,10 +98,10 @@ export function TokenFootprintCard({
             ? `当前仅授权 ${footprint.full.tools} 个工具，搜索模式固定附带 ${footprint.exposed.tools} 个发现工具；授权工具增多后将显著节省上下文（本地 ${footprint.encoding} 估算）。`
             : `按本地 ${footprint.encoding} 编码估算（约占完整目录的 ${exposedRatio}%），仅用于上下文开销参考，不代表模型账单。`}
         </p>
-        {footprint.mode !== 'search' && onOptimize ? (
+        {!usesDiscovery && onOptimize ? (
           <div className="pt-1">
             <Button type="button" size="sm" variant="outline" onClick={onOptimize}>
-              开启智能发现（免 Embedding 省 Token）
+              开启智能发现 / Code Mode（免 Embedding 省 Token）
             </Button>
           </div>
         ) : null}

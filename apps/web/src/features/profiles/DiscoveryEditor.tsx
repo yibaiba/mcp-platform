@@ -21,6 +21,8 @@ export function DiscoveryEditor({
   const [strategy, setStrategy] = useState(profile.searchOptions.strategy);
   const [mode, setMode] = useState(profile.discoveryMode);
   const [footprint, setFootprint] = useState<ContextFootprint>();
+  const usesDiscovery = mode === 'search' || mode === 'code';
+  const savedUsesDiscovery = profile.discoveryMode === 'search' || profile.discoveryMode === 'code';
   return (
     <div className="grid gap-4">
       <Form
@@ -47,25 +49,24 @@ export function DiscoveryEditor({
                 retainBytes: Number(value(data, 'retainBytes')),
                 strategy: value(data, 'resultStrategy'),
               },
-              searchOptions:
-                mode === 'search'
-                  ? {
-                      strategy,
-                      minScore:
-                        value(data, 'minScore') === '' ? null : Number(value(data, 'minScore')),
-                      hnsw:
-                        strategy === 'hnsw'
-                          ? {
-                              m: Number(value(data, 'hnswM')),
-                              efConstruction: Number(value(data, 'efConstruction')),
-                              efSearch: Number(value(data, 'efSearch')),
-                            }
-                          : profile.searchOptions.hnsw,
-                    }
-                  : profile.searchOptions,
+              searchOptions: usesDiscovery
+                ? {
+                    strategy,
+                    minScore:
+                      value(data, 'minScore') === '' ? null : Number(value(data, 'minScore')),
+                    hnsw:
+                      strategy === 'hnsw'
+                        ? {
+                            m: Number(value(data, 'hnswM')),
+                            efConstruction: Number(value(data, 'efConstruction')),
+                            efSearch: Number(value(data, 'efSearch')),
+                          }
+                        : profile.searchOptions.hnsw,
+                  }
+                : profile.searchOptions,
               pinnedTools: data.getAll('pinnedTool'),
               embedding:
-                mode === 'search' && strategy !== 'lexical'
+                usesDiscovery && strategy !== 'lexical'
                   ? {
                       baseUrl: value(data, 'baseUrl'),
                       model: value(data, 'model'),
@@ -76,17 +77,19 @@ export function DiscoveryEditor({
                       timeoutMs: Number(value(data, 'timeoutMs')),
                       batchSize: Number(value(data, 'batchSize')),
                     }
-                  : mode === 'search' && strategy === 'lexical'
+                  : usesDiscovery && strategy === 'lexical'
                     ? null
                     : profile.embedding,
             }),
           });
           toast.success(
-            mode === 'search'
-              ? strategy === 'lexical'
-                ? '已开启免 Embedding 本地词法发现'
-                : '已保存智能发现配置'
-              : '已切换为直接目录',
+            mode === 'code'
+              ? '已开启 Code Mode（沙箱代码编排 + 按需搜索）'
+              : mode === 'search'
+                ? strategy === 'lexical'
+                  ? '已开启免 Embedding 本地词法发现'
+                  : '已保存智能发现配置'
+                : '已切换为直接目录',
           );
           close();
         }}
@@ -97,16 +100,37 @@ export function DiscoveryEditor({
             onValueChange={(next) => {
               const nextMode = next as Profile['discoveryMode'];
               setMode(nextMode);
-              if (nextMode === 'search' && !profile.embedding && strategy === 'exact') {
+              if (
+                (nextMode === 'search' || nextMode === 'code') &&
+                !profile.embedding &&
+                strategy === 'exact'
+              ) {
                 setStrategy('lexical');
               }
             }}
           >
             <SelectItem value="direct">直接目录</SelectItem>
             <SelectItem value="search">智能发现（按需搜索）</SelectItem>
+            <SelectItem value="code">Code Mode（沙箱代码编排 + 按需搜索）</SelectItem>
           </SelectControl>
         </Field>
-        {mode === 'search' ? (
+        {mode === 'code' ? (
+          <div
+            role="status"
+            data-testid="code-mode-info"
+            className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-xs text-muted-foreground space-y-1 leading-relaxed"
+          >
+            <strong className="text-foreground">Code Mode（安全沙箱多工具编排）</strong>
+            <p className="m-0">
+              除 <code>platform_tools_search</code> / <code>definition</code> / <code>call</code> 外，额外暴露{' '}
+              <code>platform_code_execute</code>：Agent 可编写一段异步 JS 脚本，在独立 Worker 沙箱内连续搜索、编排调用多个已授权工具并只返回过滤聚合后的结果，大幅减少往返轮次与 Token 占用。
+            </p>
+            <p className="m-0">
+              安全护栏：空环境变量隔离、禁用 <code>eval</code>/网络/文件系统、每次调用仍经过统一权限与防 Rug-Pull 校验、单次上限 15 次工具调用与 64 KiB 返回值、超时自动强制终止。
+            </p>
+          </div>
+        ) : null}
+        {usesDiscovery ? (
           <>
             <Field
               label="检索策略"
@@ -301,7 +325,7 @@ export function DiscoveryEditor({
           ) : null}
         </fieldset>
       </Form>
-      {profile.discoveryMode === 'search' ? (
+      {savedUsesDiscovery ? (
         <section className="grid gap-3 rounded-lg border bg-muted/20 p-4" aria-label="索引与检索调试">
           <p className="m-0 text-xs text-muted-foreground">
             以下操作使用已保存配置及当前管理身份，不执行业务工具。Agent 凭据拥有独立索引作用域。

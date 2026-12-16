@@ -133,7 +133,11 @@ export function ProfilePermissionsEditor({
             tools={tools.data ?? []}
           />
           <fieldset>
-            <legend>Skill 版本</legend>
+            <legend>Skill 版本（通过 MCP 暴露）</legend>
+            <small className="block text-muted-foreground mb-1">
+              勾选后，外部客户端连接此 Agent 端点时自动获得 <code>platform_skills_catalog</code> 与{' '}
+              <code>platform_skills_read</code> 工具，无需本地安装即可按需读取 SKILL.md 与附件。
+            </small>
             {skills.data?.map((skill) => (
               <CheckChoice
                 key={skill.id}

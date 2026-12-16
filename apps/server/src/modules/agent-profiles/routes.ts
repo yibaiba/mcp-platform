@@ -1,6 +1,7 @@
 import { withExecution } from '../mcp/executionContext.js';
 import { searchInput } from '../discovery/tools.js';
 import { artifactToolset } from '../artifacts/artifactTools.js';
+import { skillToolset } from '../skills/skillTools.js';
 import { availablePermissionTools } from '../permissions/tools.js';
 import type { Services } from '../../services.js';
 import { z } from 'zod';
@@ -14,6 +15,7 @@ import type { PiService } from '../pi-runtime/piService.js';
 export function profileRoutes(deps: {
   profiles: ProfileService;
   artifacts: Services['artifacts'];
+  skills: Services['skills'];
   connections: Services['connections'];
   access: Services['access'];
   requests: Services['requests'];
@@ -85,6 +87,12 @@ export function profileRoutes(deps: {
           })),
           ...(
             await artifactToolset(deps, {
+              ownerId: owner(c),
+              profileId: paramId(c),
+            })
+          ).tools,
+          ...(
+            await skillToolset(deps, {
               ownerId: owner(c),
               profileId: paramId(c),
             })

@@ -1,4 +1,4 @@
-import { and, eq, desc } from 'drizzle-orm';
+import { and, eq, desc, inArray } from 'drizzle-orm';
 import { skillVersions, installations, type Database } from '@platform/db';
 import { validatePackage } from './packageService.js';
 import type { DeviceBroker } from '../devices/deviceBroker.js';
@@ -35,6 +35,14 @@ export class SkillService {
       .from(skillVersions)
       .where(and(eq(skillVersions.id, id), eq(skillVersions.ownerId, ownerId)));
     return requireValue(row);
+  }
+  async versions(ownerId: string, ids: readonly string[]) {
+    if (!ids.length) return [];
+    return this.deps.db
+      .select()
+      .from(skillVersions)
+      .where(and(eq(skillVersions.ownerId, ownerId), inArray(skillVersions.id, [...ids])))
+      .orderBy(desc(skillVersions.createdAt));
   }
   async import(ownerId: string, input: { package: unknown; source: string; revision?: string }) {
     const value = validatePackage(input.package);

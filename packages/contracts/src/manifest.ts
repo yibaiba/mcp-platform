@@ -32,7 +32,7 @@ const capabilities = z
 export const manifestProfile = capabilities.extend({
   name: z.string().min(1),
   instructions: z.string().default(''),
-  discoveryMode: z.enum(['direct', 'search']).default('direct'),
+  discoveryMode: z.enum(['direct', 'search', 'code']).default('direct'),
   embedding: embeddingConfig.nullable().default(null),
   resultPresentation: resultPresentation.default(() => resultPresentation.parse({})),
   searchOptions: searchOptions.default(() => searchOptions.parse({})),

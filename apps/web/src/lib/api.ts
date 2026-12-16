@@ -178,7 +178,7 @@ export type ContentEntry = {
   };
 };
 export type Profile = {
-  discoveryMode: 'direct' | 'search';
+  discoveryMode: 'direct' | 'search' | 'code';
   searchOptions: import('@platform/contracts').SearchOptions;
   resultPresentation: import('@platform/contracts').ResultPresentation;
   pinnedTools: string[];
@@ -236,7 +236,7 @@ export type ContextFootprint = {
   encoding: string;
   estimated: boolean;
   billing: boolean;
-  mode?: 'direct' | 'search';
+  mode?: 'direct' | 'search' | 'code';
   strategy?: 'lexical' | 'exact' | 'hnsw';
   full: { tools: number; tokens: number };
   exposed: { tools: number; tokens: number };

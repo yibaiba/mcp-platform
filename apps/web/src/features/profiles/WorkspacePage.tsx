@@ -82,7 +82,8 @@ export function WorkspacePage({
     queryFn: () => api<Skill[]>('/skills'),
     enabled: Boolean(current && (advancedOpen || current.skillVersionIds.length > 0)),
   });
-  const footprintVisible = showFootprint || current?.discoveryMode === 'search';
+  const footprintVisible =
+    showFootprint || current?.discoveryMode === 'search' || current?.discoveryMode === 'code';
   const footprint = useQuery({
     queryKey: ['context-footprint', profileId],
     queryFn: () => api<ContextFootprint>(`/profiles/${profileId}/context-footprint`),
@@ -106,7 +107,16 @@ export function WorkspacePage({
           current ? (
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant="outline">第 {current.revision} 版</Badge>
-              {current.discoveryMode === 'search' ? (
+              {current.discoveryMode === 'code' ? (
+                <Badge variant="secondary">
+                  Code Mode ·{' '}
+                  {current.searchOptions.strategy === 'lexical'
+                    ? '本地词法'
+                    : current.searchOptions.strategy === 'hnsw'
+                      ? 'HNSW'
+                      : '精确向量'}
+                </Badge>
+              ) : current.discoveryMode === 'search' ? (
                 <Badge variant="secondary">
                   智能发现 ·{' '}
                   {current.searchOptions.strategy === 'lexical'
@@ -115,6 +125,9 @@ export function WorkspacePage({
                       ? 'HNSW'
                       : '精确向量'}
                 </Badge>
+              ) : null}
+              {current.skillVersionIds.length > 0 ? (
+                <Badge variant="outline">Skills over MCP · {current.skillVersionIds.length}</Badge>
               ) : null}
             </div>
           ) : null
@@ -241,7 +254,11 @@ export function WorkspacePage({
                     : '估算上下文 Token'}
               </Button>
               <Button variant="outline" size="sm" onClick={() => onDiscovery(current)}>
-                {current.discoveryMode === 'search' ? '配置智能发现' : '开启智能发现'}
+                {current.discoveryMode === 'code'
+                  ? '配置 Code Mode'
+                  : current.discoveryMode === 'search'
+                    ? '配置智能发现'
+                    : '开启智能发现 / Code Mode'}
               </Button>
             </div>
             {footprint.error ? (

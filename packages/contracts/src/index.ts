@@ -369,7 +369,7 @@ export const permissionSet = z
 export type PermissionSet = z.infer<typeof permissionSet>;
 export const profileInput = z
   .object({
-    discoveryMode: z.enum(['direct', 'search']).default('direct'),
+    discoveryMode: z.enum(['direct', 'search', 'code']).default('direct'),
     pinnedTools: z.array(z.string()).default([]),
     embedding: embeddingConfig.nullable().default(null),
     resultPresentation: resultPresentation.default(() => resultPresentation.parse({})),

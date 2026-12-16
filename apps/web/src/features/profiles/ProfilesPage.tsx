@@ -144,15 +144,23 @@ export default function ProfilesPage() {
                           ? `${activeKeys} 个密钥`
                           : '未生成密钥'}
                     {profile.deploymentState !== 'ready' ? ' · 批量配置待处理' : ''}
-                    {profile.discoveryMode === 'search'
-                      ? ` · 智能发现（${
+                    {profile.discoveryMode === 'code'
+                      ? ` · Code Mode（${
                           profile.searchOptions.strategy === 'lexical'
                             ? '本地词法'
                             : profile.searchOptions.strategy === 'hnsw'
                               ? 'HNSW'
                               : '精确向量'
                         }）`
-                      : ''}
+                      : profile.discoveryMode === 'search'
+                        ? ` · 智能发现（${
+                            profile.searchOptions.strategy === 'lexical'
+                              ? '本地词法'
+                              : profile.searchOptions.strategy === 'hnsw'
+                                ? 'HNSW'
+                                : '精确向量'
+                          }）`
+                        : ''}
                     {tools.isSuccess && profile.toolIds.some((id) => !toolIdsKnown.has(id)) ? (
                       <span className="text-destructive">
                         {' '}

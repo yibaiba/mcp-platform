@@ -100,7 +100,7 @@ export function validateDeclaration(input: ManifestApply) {
   }
   for (const profile of Object.values(input.declaration.profiles)) {
     if (
-      profile.discoveryMode === 'search' &&
+      (profile.discoveryMode === 'search' || profile.discoveryMode === 'code') &&
       profile.searchOptions.strategy !== 'lexical' &&
       !profile.embedding
     )

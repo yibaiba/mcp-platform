@@ -95,7 +95,10 @@ export const profiles = pgTable(
       .$type<import('@platform/contracts').ResultPresentation>()
       .notNull()
       .default({ enabled: false, thresholdBytes: 32768, retainBytes: 8192 }),
-    discoveryMode: text('discovery_mode').$type<'direct' | 'search'>().notNull().default('direct'),
+    discoveryMode: text('discovery_mode')
+      .$type<'direct' | 'search' | 'code'>()
+      .notNull()
+      .default('direct'),
     pinnedTools: jsonb('pinned_tools').$type<string[]>().notNull().default([]),
     searchOptions: jsonb('search_options')
       .$type<import('@platform/contracts').SearchOptions>()
