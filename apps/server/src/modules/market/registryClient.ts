@@ -76,11 +76,15 @@ export class RegistryClient {
       throw new AppError('REGISTRY_RESPONSE', '官方 Registry 未返回完整 JSON', 502);
     }
   }
-  async search(input: { search?: string; cursor?: string }) {
+  async search(input: { search?: string; cursor?: string; bypassCache?: boolean }) {
     const cacheKey = `search:${input.search ?? ''}:${input.cursor ?? ''}`;
-    const cached = this.getCached(cacheKey);
-    if (cached) return cached;
-    const page = parseRegistryPage(await this.read('servers', { ...input, version: 'latest' }));
+    if (!input.bypassCache) {
+      const cached = this.getCached(cacheKey);
+      if (cached) return cached;
+    }
+    const page = parseRegistryPage(
+      await this.read('servers', { search: input.search, cursor: input.cursor, version: 'latest' }),
+    );
     this.setCached(cacheKey, page);
     return page;
   }

@@ -5,21 +5,29 @@ import type { MarketService } from './marketService.js';
 export function marketRoutes(service: MarketService) {
   const app = new Hono<ApiEnv>();
   app.get('/sources', async (c) => c.json(await service.listSources()));
+  app.post('/sources/add', async (c) =>
+    c.json(await service.addSource(owner(c), await c.req.json()), 201),
+  );
   app.put('/sources', async (c) => c.json(await service.saveSources(owner(c), await c.req.json())));
   app.post('/sources/reset', async (c) => c.json(await service.resetSources(owner(c))));
-  app.get('/servers', async (c) =>
-    c.json(
-      await service.search(
-        z
-          .object({
-            search: z.string().optional(),
-            cursor: z.string().optional(),
-            sourceId: z.string().optional(),
-          })
-          .parse(c.req.query()),
-      ),
-    ),
-  );
+  app.get('/servers', async (c) => {
+    const query = z
+      .object({
+        search: z.string().optional(),
+        cursor: z.string().optional(),
+        sourceId: z.string().optional(),
+        refresh: z.string().optional(),
+      })
+      .parse(c.req.query());
+    return c.json(
+      await service.search({
+        search: query.search,
+        cursor: query.cursor,
+        sourceId: query.sourceId,
+        refresh: query.refresh === '1' || query.refresh === 'true',
+      }),
+    );
+  });
   app.get('/versions', async (c) => {
     const input = z
       .object({ name: z.string().min(1), sourceId: z.string().optional() })

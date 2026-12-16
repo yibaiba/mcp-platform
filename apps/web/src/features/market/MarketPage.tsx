@@ -17,14 +17,13 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   FolderSync,
+  GitBranch,
   Globe,
-  Link2,
   LoaderCircle,
   Package,
+  RefreshCw,
   Search,
   Settings2,
   Sparkles,
@@ -55,7 +54,6 @@ import { ConnectorForm } from '../connections/ConnectorForm.js';
 import { authorizeConnection } from '../connections/authorizationFlow.js';
 import { authorizationResult } from '../connections/authorizationResult.js';
 import { MarketSourcesDrawer } from './MarketSourcesDrawer.js';
-import { CursorLinkImportDrawer } from './CursorLinkImportDrawer.js';
 
 type MarketEntry = {
   server: RegistryServer;
@@ -80,7 +78,7 @@ type PreviewData = {
   installationSource?: { package?: { source: string }; reason?: string };
 };
 
-const QUICK_SEARCHES = [
+const REGISTRY_QUICK_SEARCHES = [
   { label: 'GitHub', query: 'github' },
   { label: 'Playwright', query: 'playwright' },
   { label: 'Postgres', query: 'postgres' },
@@ -89,7 +87,17 @@ const QUICK_SEARCHES = [
   { label: 'Notion', query: 'notion' },
   { label: 'Memory', query: 'memory' },
   { label: 'Slack', query: 'slack' },
-  { label: 'SQLite', query: 'sqlite' },
+] as const;
+
+const GITHUB_QUICK_SEARCHES = [
+  { label: 'Gmail', query: 'gmail' },
+  { label: 'Google Drive', query: 'google' },
+  { label: 'GitHub', query: 'github' },
+  { label: 'Playwright', query: 'playwright' },
+  { label: 'Figma', query: 'figma' },
+  { label: 'Linear', query: 'linear' },
+  { label: 'Slack', query: 'slack' },
+  { label: 'Stripe', query: 'stripe' },
 ] as const;
 
 const CATEGORY_LABELS: Record<ConnectorPreset['category'], string> = {
@@ -133,15 +141,16 @@ export default function MarketPage() {
   const queryClient = useQueryClient();
   const isAdmin = useMe().data?.role === 'admin';
 
+  // 'featured' shows built-in curated presets; otherwise it is an online source ID.
+  const [activeTab, setActiveTab] = useState<string>('featured');
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState('');
   const [cursor, setCursor] = useState<string>();
-  const [sourceId, setSourceId] = useState<string>('official');
   const [filter, setFilter] = useState<FilterKind>('all');
-  const [showFeatured, setShowFeatured] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedServer, setSelectedServer] = useState<string>();
   const [selectedPreset, setSelectedPreset] = useState<ConnectorPreset>();
-  const [utilityDrawer, setUtilityDrawer] = useState<'sources' | 'cursor-import'>();
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [presetNotice, setPresetNotice] = useState<{ message: string; error?: Error | null }>();
 
   const sourcesQuery = useQuery({
@@ -149,14 +158,15 @@ export default function MarketPage() {
     queryFn: () => api<MarketSource[]>('/market/sources'),
   });
   const allSources = sourcesQuery.data ?? [...DEFAULT_MARKET_SOURCES];
-  const directorySources = allSources.filter((item) => item.kind === 'directory');
-  const registrySources = allSources.filter(
+  const searchableSources = allSources.filter(
     (item) => item.kind === 'registry' || item.kind === 'github-marketplace',
   );
-  const activeRegistry =
-    registrySources.find((item) => item.id === sourceId) ?? registrySources[0];
-  const activeSourceId = activeRegistry?.id ?? 'official';
-  const isGitHubMarketplace = activeRegistry?.kind === 'github-marketplace';
+  const activeSource =
+    activeTab === 'featured'
+      ? undefined
+      : (searchableSources.find((item) => item.id === activeTab) ?? searchableSources[0]);
+  const activeSourceId = activeSource?.id ?? 'official';
+  const isGitHubMarketplace = activeSource?.kind === 'github-marketplace';
 
   const connectionsQuery = useQuery({
     queryKey: ['connections'],
@@ -180,6 +190,7 @@ export default function MarketPage() {
 
   const listing = useQuery({
     queryKey: ['market', activeSourceId, search, cursor],
+    enabled: Boolean(activeSource),
     queryFn: () => {
       const query = new URLSearchParams();
       if (activeSourceId && activeSourceId !== 'official') query.set('sourceId', activeSourceId);
@@ -208,18 +219,18 @@ export default function MarketPage() {
   );
 
   const visibleEntries = useMemo(() => {
+    if (isGitHubMarketplace || filter === 'all') return entries;
     if (filter === 'installable') return entries.filter((e) => e.summary.installable);
     if (filter === 'remote') return entries.filter((e) => e.summary.remoteCount > 0);
     if (filter === 'package') return entries.filter((e) => e.summary.packageTypes.length > 0);
     return entries;
-  }, [entries, filter]);
+  }, [entries, filter, isGitHubMarketplace]);
 
   const runSearch = (next: string) => {
     const trimmed = next.trim();
     setDraft(trimmed);
     setSearch(trimmed);
     setCursor(undefined);
-    if (trimmed) setShowFeatured(false);
   };
 
   const handleSearchSubmit = (event: FormEvent) => {
@@ -230,6 +241,41 @@ export default function MarketPage() {
       return;
     }
     runSearch(trimmed);
+  };
+
+  const refreshSource = async (targetSourceId: string) => {
+    const query = new URLSearchParams({ refresh: '1' });
+    if (targetSourceId !== 'official') query.set('sourceId', targetSourceId);
+    if (targetSourceId === activeSourceId && search) query.set('search', search);
+    if (targetSourceId === activeSourceId && cursor) query.set('cursor', cursor);
+    const fresh = await api<Page>(`/market/servers?${query}`);
+    queryClient.setQueryData(
+      [
+        'market',
+        targetSourceId,
+        targetSourceId === activeSourceId ? search : '',
+        targetSourceId === activeSourceId ? cursor : undefined,
+      ],
+      fresh,
+    );
+    await queryClient.invalidateQueries({ queryKey: ['market', targetSourceId] });
+  };
+
+  const handleRefreshActive = async () => {
+    if (!activeSource) {
+      await queryClient.invalidateQueries({ queryKey: ['connections'] });
+      toast.success('已刷新精选服务状态');
+      return;
+    }
+    setRefreshing(true);
+    try {
+      await refreshSource(activeSource.id);
+      toast.success(`已同步「${activeSource.name}」最新列表`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '刷新失败');
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handlePresetSaved = async (
@@ -275,43 +321,27 @@ export default function MarketPage() {
     }
   };
 
-  const drawerOpen = Boolean(selectedServer || selectedPreset || utilityDrawer);
+  const drawerOpen = Boolean(selectedServer || selectedPreset || sourcesOpen);
+  const quickSearches = isGitHubMarketplace ? GITHUB_QUICK_SEARCHES : REGISTRY_QUICK_SEARCHES;
 
   return (
     <>
       <PageHeader
         title="MCP 市场"
-        info="精选内置服务开箱即用；支持配置 Cursor 等外部市场链接与自定义 Registry 源，并支持从 Cursor 链接一键导入。"
+        info="精选服务开箱即用；可切换官方 Registry、Cursor 插件库或自定义接入的 GitHub 仓库实时浏览并一键安装。"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              onClick={() => {
-                setSelectedServer(undefined);
-                setSelectedPreset(undefined);
-                setUtilityDrawer('cursor-import');
-              }}
-            >
-              <Link2 size={14} aria-hidden="true" />
-              从 Cursor 链接导入
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSelectedServer(undefined);
-                setSelectedPreset(undefined);
-                setUtilityDrawer('sources');
-              }}
-            >
-              <Settings2 size={14} aria-hidden="true" />
-              市场源设置
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => void navigate({ to: '/connections' })}>
-              管理连接
-              <ArrowRight size={14} aria-hidden="true" />
-            </Button>
-          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setSelectedServer(undefined);
+              setSelectedPreset(undefined);
+              setSourcesOpen(true);
+            }}
+          >
+            <Settings2 size={14} aria-hidden="true" />
+            市场源
+          </Button>
         }
       />
 
@@ -334,35 +364,67 @@ export default function MarketPage() {
         </Card>
       ) : null}
 
-      <Card className="panel padded mb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles size={16} className="text-primary" aria-hidden="true" />
-            <h2 className="m-0 text-sm font-semibold">精选服务 · 开箱即用</h2>
-            <Badge variant="secondary">免查字母表</Badge>
-          </div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="segmented flex-wrap" role="tablist" aria-label="市场来源">
           <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => setShowFeatured((prev) => !prev)}
-            aria-expanded={showFeatured}
+            type="button"
+            role="tab"
+            size="sm"
+            variant={activeTab === 'featured' ? 'secondary' : 'ghost'}
+            aria-selected={activeTab === 'featured'}
+            onClick={() => setActiveTab('featured')}
           >
-            {showFeatured ? (
-              <>
-                收起
-                <ChevronUp size={14} aria-hidden="true" />
-              </>
-            ) : (
-              <>
-                展开（{connectorPresets.length + (isAdmin ? 1 : 0)}）
-                <ChevronDown size={14} aria-hidden="true" />
-              </>
-            )}
+            <Sparkles size={13} aria-hidden="true" />
+            精选推荐
           </Button>
+          {searchableSources.map((src) => {
+            const active = activeTab === src.id;
+            return (
+              <Button
+                key={src.id}
+                type="button"
+                role="tab"
+                size="sm"
+                variant={active ? 'secondary' : 'ghost'}
+                aria-selected={active}
+                onClick={() => {
+                  setActiveTab(src.id);
+                  setDraft('');
+                  setSearch('');
+                  setCursor(undefined);
+                  setFilter('all');
+                }}
+              >
+                {src.kind === 'github-marketplace' ? (
+                  <GitBranch size={13} aria-hidden="true" />
+                ) : (
+                  <Store size={13} aria-hidden="true" />
+                )}
+                {src.name}
+              </Button>
+            );
+          })}
         </div>
 
-        {showFeatured ? (
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={refreshing || listing.isFetching}
+          onClick={() => void handleRefreshActive()}
+        >
+          <RefreshCw
+            size={14}
+            className={refreshing || listing.isFetching ? 'animate-spin' : undefined}
+            aria-hidden="true"
+          />
+          刷新
+        </Button>
+      </div>
+
+      {activeTab === 'featured' ? (
+        <Card className="panel padded">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {connectorPresets.map((preset) => {
               const existing = findPresetMatch(preset, connections);
               const connected = existing?.status === 'connected';
@@ -372,7 +434,7 @@ export default function MarketPage() {
               return (
                 <div
                   key={preset.id}
-                  className="flex flex-col justify-between gap-3 rounded-md border bg-background/60 p-3 transition-colors hover:border-primary/40"
+                  className="flex flex-col justify-between gap-3 rounded-md border bg-background/60 p-3.5 transition-colors hover:border-primary/40"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start gap-2.5">
@@ -424,7 +486,7 @@ export default function MarketPage() {
                         variant={existing ? 'ghost' : 'default'}
                         size="sm"
                         onClick={() => {
-                          setUtilityDrawer(undefined);
+                          setSourcesOpen(false);
                           setSelectedServer(undefined);
                           setSelectedPreset(preset);
                         }}
@@ -438,7 +500,7 @@ export default function MarketPage() {
             })}
 
             {isAdmin ? (
-              <div className="flex flex-col justify-between gap-3 rounded-md border border-dashed bg-background/60 p-3 transition-colors hover:border-primary/40">
+              <div className="flex flex-col justify-between gap-3 rounded-md border border-dashed bg-background/60 p-3.5 transition-colors hover:border-primary/40">
                 <div className="space-y-2">
                   <div className="flex items-start gap-2.5">
                     <div className="flex size-9 shrink-0 items-center justify-center rounded-sm border bg-muted/50 text-foreground">
@@ -471,83 +533,108 @@ export default function MarketPage() {
               </div>
             ) : null}
           </div>
-        ) : null}
-      </Card>
-
-      <Card className="panel padded mb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Globe size={16} className="text-primary" aria-hidden="true" />
-            <h2 className="m-0 text-sm font-semibold">外部 MCP 市场目录（Cursor 等）</h2>
-            <span className="text-xs text-muted-foreground">
-              逛完复制「Add to Cursor」链接或 mcp.json 即可导入
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => {
-                setSelectedServer(undefined);
-                setSelectedPreset(undefined);
-                setUtilityDrawer('cursor-import');
-              }}
-            >
-              <Link2 size={12} aria-hidden="true" />
-              粘贴链接导入
+        </Card>
+      ) : (
+        <Card className="panel padded">
+          <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-60 flex-1">
+              <Search
+                size={14}
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                name="search"
+                aria-label={`搜索 ${activeSource?.name ?? '市场'}`}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder={
+                  isGitHubMarketplace
+                    ? `搜索 ${activeSource?.name ?? 'GitHub 插件库'}（如 gmail、github、playwright）`
+                    : '输入关键词搜索（至少 3 个字符，如 github、playwright、postgres）'
+                }
+                className="pr-8 pl-9"
+              />
+              {draft ? (
+                <button
+                  type="button"
+                  aria-label="清空输入"
+                  onClick={() => {
+                    setDraft('');
+                    if (search) {
+                      setSearch('');
+                      setCursor(undefined);
+                    }
+                  }}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+            <Button type="submit" disabled={listing.isFetching}>
+              {listing.isFetching ? (
+                <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Search size={14} aria-hidden="true" />
+              )}
+              搜索
             </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                setSelectedServer(undefined);
-                setSelectedPreset(undefined);
-                setUtilityDrawer('sources');
-              }}
-            >
-              <Settings2 size={12} aria-hidden="true" />
-              管理链接
-            </Button>
-          </div>
-        </div>
-        {directorySources.length > 0 ? (
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {directorySources.map((dir) => (
-              <a
-                key={dir.id}
-                href={dir.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex flex-col justify-between gap-1.5 rounded-md border bg-background/50 p-3 no-underline transition-colors hover:border-primary/40"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-semibold text-foreground group-hover:underline">
-                    {dir.name}
-                  </span>
-                  <ExternalLink
-                    size={12}
-                    className="shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                </div>
-                <p className="m-0 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-                  {dir.description || dir.url}
-                </p>
-              </a>
-            ))}
-          </div>
-        ) : (
-          <p className="mt-2 mb-0 text-xs text-muted-foreground">
-            暂未配置外部市场链接；点击右上角「市场源设置」可随时添加 Cursor 等第三方 MCP 市场。
-          </p>
-        )}
-      </Card>
+          </form>
 
-      <Card className="panel padded">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Store size={16} className="text-muted-foreground" aria-hidden="true" />
-            <h2 className="m-0 text-sm font-semibold">在线市场浏览与搜索</h2>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">热门：</span>
+            {quickSearches.map((item) => {
+              const active = search.toLowerCase() === item.query;
+              return (
+                <Button
+                  key={item.query}
+                  type="button"
+                  variant={active ? 'default' : 'outline'}
+                  size="xs"
+                  onClick={() => runSearch(item.query)}
+                >
+                  {item.label}
+                </Button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+            {!isGitHubMarketplace ? (
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="安装类型筛选">
+                {(
+                  [
+                    { id: 'all', label: `全部 (${filterCounts.all})` },
+                    { id: 'installable', label: `可直接安装 (${filterCounts.installable})` },
+                    { id: 'remote', label: `远程直连 (${filterCounts.remote})` },
+                    { id: 'package', label: `本地包 (${filterCounts.package})` },
+                  ] as const
+                ).map((tab) => (
+                  <Button
+                    key={tab.id}
+                    type="button"
+                    variant={filter === tab.id ? 'secondary' : 'ghost'}
+                    size="xs"
+                    onClick={() => setFilter(tab.id)}
+                  >
+                    {tab.label}
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                来源仓库：
+                <a
+                  href={activeSource?.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono text-foreground hover:underline"
+                >
+                  {activeSource?.url.replace(/^https?:\/\/github\.com\//i, '')}
+                </a>
+              </span>
+            )}
             {listing.data ? (
               <span className="text-xs text-muted-foreground">
                 {typeof listing.data.metadata.count === 'number'
@@ -556,334 +643,181 @@ export default function MarketPage() {
               </span>
             ) : null}
           </div>
-          {search ? (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                setDraft('');
-                setSearch('');
-                setCursor(undefined);
-                setShowFeatured(true);
-              }}
-            >
-              <X size={13} aria-hidden="true" />
-              清除「{search}」
-            </Button>
-          ) : null}
-        </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5" role="group" aria-label="切换在线市场源">
-          {registrySources.map((src) => {
-            const active = src.id === activeSourceId;
-            return (
-              <Button
-                key={src.id}
-                type="button"
-                variant={active ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => {
-                  setSourceId(src.id);
-                  setCursor(undefined);
-                  setFilter('all');
-                }}
-              >
-                {src.name}
-              </Button>
-            );
-          })}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setSelectedServer(undefined);
-              setSelectedPreset(undefined);
-              setUtilityDrawer('sources');
-            }}
-          >
-            <Settings2 size={13} aria-hidden="true" />
-            添加更多仓库/源
-          </Button>
-        </div>
-
-        <form onSubmit={handleSearchSubmit} className="mt-3 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-60 flex-1">
-            <Search
-              size={14}
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              name="search"
-              aria-label="搜索在线 MCP 市场"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              placeholder={
-                isGitHubMarketplace
-                  ? '输入任意关键词实时搜索 GitHub 插件仓库（如 gmail、github、playwright、slack）'
-                  : '输入关键词搜索（至少 3 个字符，如 github、playwright、postgres）'
-              }
-              className="pr-8 pl-9"
-            />
-            {draft ? (
-              <button
-                type="button"
-                aria-label="清空输入"
-                onClick={() => {
-                  setDraft('');
-                  if (search) {
-                    setSearch('');
-                    setCursor(undefined);
-                  }
-                }}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-          <Button type="submit" disabled={listing.isFetching}>
-            {listing.isFetching ? (
-              <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
-            ) : (
-              <Search size={14} aria-hidden="true" />
-            )}
-            搜索
-          </Button>
-        </form>
-
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-muted-foreground">热门搜索：</span>
-          {QUICK_SEARCHES.map((item) => {
-            const active = search.toLowerCase() === item.query;
-            return (
-              <Button
-                key={item.query}
-                type="button"
-                variant={active ? 'default' : 'outline'}
-                size="xs"
-                onClick={() => runSearch(item.query)}
-              >
-                {item.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        {!isGitHubMarketplace ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="安装类型筛选">
-              {(
-                [
-                  { id: 'all', label: `全部 (${filterCounts.all})` },
-                  { id: 'installable', label: `可直接安装 (${filterCounts.installable})` },
-                  { id: 'remote', label: `远程直连 (${filterCounts.remote})` },
-                  { id: 'package', label: `本地包 (${filterCounts.package})` },
-                ] as const
-              ).map((tab) => (
-                <Button
-                  key={tab.id}
-                  type="button"
-                  variant={filter === tab.id ? 'secondary' : 'ghost'}
-                  size="xs"
-                  onClick={() => setFilter(tab.id)}
-                >
-                  {tab.label}
-                </Button>
-              ))}
-            </div>
-            {!search ? (
-              <span className="text-xs text-muted-foreground">
-                默认按官方 Registry 字母序展示，建议点击上方热门搜索或精选服务。
-              </span>
-            ) : null}
-          </div>
-        ) : (
-          <div className="mt-3 border-t pt-2.5 text-xs text-muted-foreground">
-            当前直连 GitHub 仓库{' '}
-            <a
-              href={activeRegistry?.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-mono text-primary hover:underline"
-            >
-              {activeRegistry?.url}
-            </a>
-            （优先展示第三方 MCP 集成；点「安装配置」实时读取该插件的 mcp.json）。
-          </div>
-        )}
-
-        <div className="mt-3">
-          <Feedback error={listing.error} />
-        </div>
-
-        {listing.isPending ? (
           <div className="mt-3">
-            <ListSkeleton rows={6} />
+            <Feedback error={listing.error} />
           </div>
-        ) : visibleEntries.length === 0 ? (
-          <Empty
-            variant={search || filter !== 'all' ? 'filtered' : 'default'}
-            icon={Store}
-            title={entries.length > 0 ? '当前筛选条件下无匹配服务' : '没有匹配的服务'}
-            action={
-              filter !== 'all' ? (
-                <Button variant="outline" size="sm" onClick={() => setFilter('all')}>
-                  查看全部 ({entries.length})
-                </Button>
-              ) : search ? (
+
+          {listing.isPending ? (
+            <div className="mt-3">
+              <ListSkeleton rows={6} />
+            </div>
+          ) : visibleEntries.length === 0 ? (
+            <Empty
+              variant={search || filter !== 'all' ? 'filtered' : 'default'}
+              icon={Store}
+              title={entries.length > 0 ? '当前筛选条件下无匹配服务' : '没有匹配的服务'}
+              action={
+                filter !== 'all' ? (
+                  <Button variant="outline" size="sm" onClick={() => setFilter('all')}>
+                    查看全部 ({entries.length})
+                  </Button>
+                ) : search ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setDraft('');
+                      setSearch('');
+                      setCursor(undefined);
+                    }}
+                  >
+                    重置搜索
+                  </Button>
+                ) : undefined
+              }
+            >
+              {entries.length > 0
+                ? '可以切换为「全部」查看本页其余条目，或换个关键词重新搜索。'
+                : '试试点击上方的热门关键词，或使用英文服务名搜索。'}
+            </Empty>
+          ) : (
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              {visibleEntries.map(({ server, summary }) => {
+                const installed = installedRegistryMap.get(server.name);
+                const repoUrl = server.repository?.url;
+                return (
+                  <div
+                    key={`${server.name}:${server.version}`}
+                    className="flex flex-col justify-between gap-3 rounded-md border bg-background/50 p-3.5 transition-colors hover:border-primary/40"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3
+                            className="m-0 truncate text-sm font-semibold"
+                            title={server.title ?? server.name}
+                          >
+                            {server.title ?? server.name}
+                          </h3>
+                          <p
+                            className="m-0 mt-0.5 truncate font-mono text-[11px] text-muted-foreground"
+                            title={`${server.name} · v${server.version}`}
+                          >
+                            {server.name} · v{server.version}
+                          </p>
+                        </div>
+                        {installed ? (
+                          <Badge variant="default" className="shrink-0 gap-1">
+                            <Check size={11} aria-hidden="true" />
+                            {installed.status === 'connected' ? '已连接' : '已安装'}
+                          </Badge>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1">
+                        {summary.githubPlugin ? (
+                          <Badge variant="secondary" className="gap-1">
+                            <GitBranch size={11} aria-hidden="true" />
+                            GitHub 插件
+                          </Badge>
+                        ) : null}
+                        {summary.remoteCount > 0 ? (
+                          <Badge variant="secondary" className="gap-1">
+                            <Globe size={11} aria-hidden="true" />
+                            远程直连
+                          </Badge>
+                        ) : null}
+                        {summary.packageTypes.map((pkgType) => (
+                          <Badge key={pkgType} variant="outline" className="gap-1">
+                            <Package size={11} aria-hidden="true" />
+                            {pkgType}
+                          </Badge>
+                        ))}
+                        {!summary.installable ? (
+                          <Badge variant="outline" className="text-muted-foreground">
+                            暂不支持直接安装
+                          </Badge>
+                        ) : null}
+                      </div>
+
+                      <p
+                        className="m-0 line-clamp-2 text-xs leading-relaxed text-muted-foreground"
+                        title={server.description}
+                      >
+                        {server.description || '该服务未提供简介。'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t pt-2.5">
+                      <div className="flex items-center gap-3 text-xs">
+                        {server.websiteUrl ? (
+                          <a
+                            href={server.websiteUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            官网
+                            <ExternalLink size={11} aria-hidden="true" />
+                          </a>
+                        ) : null}
+                        {repoUrl ? (
+                          <a
+                            href={repoUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            仓库
+                            <ExternalLink size={11} aria-hidden="true" />
+                          </a>
+                        ) : null}
+                      </div>
+                      <Button
+                        variant={summary.installable ? 'default' : 'outline'}
+                        size="sm"
+                        onClick={() => {
+                          setSourcesOpen(false);
+                          setSelectedPreset(undefined);
+                          setSelectedServer(server.name);
+                        }}
+                      >
+                        {summary.installable ? '安装配置' : '查看详情'}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {listing.data?.metadata.skipped ? (
+            <p className="mt-3 text-xs text-muted-foreground">
+              已自动跳过 {listing.data.metadata.skipped} 条上游字段格式异常的条目。
+            </p>
+          ) : null}
+
+          {listing.data?.metadata.nextCursor || cursor ? (
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3">
+              {listing.data?.metadata.nextCursor ? (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setDraft('');
-                    setSearch('');
-                    setCursor(undefined);
-                  }}
+                  onClick={() => setCursor(listing.data!.metadata.nextCursor)}
                 >
-                  重置搜索
+                  下一页
                 </Button>
-              ) : undefined
-            }
-          >
-            {entries.length > 0
-              ? '可以切换为「全部」查看本页其余条目，或换个关键词重新搜索。'
-              : '试试点击上方的热门关键词，或使用英文服务名搜索。'}
-          </Empty>
-        ) : (
-          <div className="mt-3 grid gap-3 md:grid-cols-2">
-            {visibleEntries.map(({ server, summary }) => {
-              const installed = installedRegistryMap.get(server.name);
-              const repoUrl = server.repository?.url;
-              return (
-                <div
-                  key={`${server.name}:${server.version}`}
-                  className="flex flex-col justify-between gap-3 rounded-md border bg-background/50 p-3.5 transition-colors hover:border-primary/40"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="m-0 truncate text-sm font-semibold" title={server.title ?? server.name}>
-                          {server.title ?? server.name}
-                        </h3>
-                        <p
-                          className="m-0 mt-0.5 truncate font-mono text-[11px] text-muted-foreground"
-                          title={`${server.name} · v${server.version}`}
-                        >
-                          {server.name} · v{server.version}
-                        </p>
-                      </div>
-                      {installed ? (
-                        <Badge variant="default" className="shrink-0 gap-1">
-                          <Check size={11} aria-hidden="true" />
-                          {installed.status === 'connected' ? '已连接' : '已安装'}
-                        </Badge>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap gap-1">
-                      {summary.githubPlugin ? (
-                        <Badge variant="secondary" className="gap-1">
-                          <Globe size={11} aria-hidden="true" />
-                          GitHub 插件（点详情拉取 mcp.json）
-                        </Badge>
-                      ) : null}
-                      {summary.remoteCount > 0 ? (
-                        <Badge variant="secondary" className="gap-1">
-                          <Globe size={11} aria-hidden="true" />
-                          远程直连
-                        </Badge>
-                      ) : null}
-                      {summary.packageTypes.map((pkgType) => (
-                        <Badge key={pkgType} variant="outline" className="gap-1">
-                          <Package size={11} aria-hidden="true" />
-                          {pkgType}
-                        </Badge>
-                      ))}
-                      {!summary.installable ? (
-                        <Badge variant="outline" className="text-muted-foreground">
-                          暂不支持直接安装
-                        </Badge>
-                      ) : null}
-                    </div>
-
-                    <p
-                      className="m-0 line-clamp-2 text-xs leading-relaxed text-muted-foreground"
-                      title={server.description}
-                    >
-                      {server.description || '该服务未在官方 Registry 中提供说明。'}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 border-t pt-2.5">
-                    <div className="flex items-center gap-3 text-xs">
-                      {server.websiteUrl ? (
-                        <a
-                          href={server.websiteUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
-                        >
-                          官网
-                          <ExternalLink size={11} aria-hidden="true" />
-                        </a>
-                      ) : null}
-                      {repoUrl ? (
-                        <a
-                          href={repoUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
-                        >
-                          仓库
-                          <ExternalLink size={11} aria-hidden="true" />
-                        </a>
-                      ) : null}
-                    </div>
-                    <Button
-                      variant={summary.installable ? 'default' : 'outline'}
-                      size="sm"
-                      onClick={() => {
-                        setUtilityDrawer(undefined);
-                        setSelectedPreset(undefined);
-                        setSelectedServer(server.name);
-                      }}
-                    >
-                      {summary.installable ? '安装配置' : '查看详情'}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {listing.data?.metadata.skipped ? (
-          <p className="mt-3 text-xs text-muted-foreground">
-            已自动跳过 {listing.data.metadata.skipped} 条上游字段格式异常的条目。
-          </p>
-        ) : null}
-
-        {listing.data?.metadata.nextCursor || cursor ? (
-          <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3">
-            {listing.data?.metadata.nextCursor ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCursor(listing.data!.metadata.nextCursor)}
-              >
-                下一页
-              </Button>
-            ) : null}
-            {cursor ? (
-              <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
-                返回第一页
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </Card>
+              ) : null}
+              {cursor ? (
+                <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
+                  返回第一页
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </Card>
+      )}
 
       <Sheet
         open={drawerOpen}
@@ -891,15 +825,24 @@ export default function MarketPage() {
           if (!open) {
             setSelectedServer(undefined);
             setSelectedPreset(undefined);
-            setUtilityDrawer(undefined);
+            setSourcesOpen(false);
           }
         }}
       >
         <SheetContent size="wide">
-          {utilityDrawer === 'sources' ? (
-            <MarketSourcesDrawer sources={allSources} />
-          ) : utilityDrawer === 'cursor-import' ? (
-            <CursorLinkImportDrawer />
+          {sourcesOpen ? (
+            <MarketSourcesDrawer
+              sources={allSources}
+              onSelectSource={(nextId) => {
+                setActiveTab(nextId);
+                setDraft('');
+                setSearch('');
+                setCursor(undefined);
+                setFilter('all');
+                setSourcesOpen(false);
+              }}
+              onRefreshSource={refreshSource}
+            />
           ) : selectedPreset ? (
             <>
               <SheetHeader>
@@ -1240,7 +1183,10 @@ function Installation({ detail, sourceId }: { detail: Detail; sourceId: string }
             <Field
               key={field.key}
               label={`${field.name ?? field.valueHint ?? field.key}${field.isRequired ? ' *' : ''}`}
-              hint={`${field.description ?? ''}${field.isRepeated ? ' 每行一个值。' : ''}`.trim() || undefined}
+              hint={
+                `${field.description ?? ''}${field.isRepeated ? ' 每行一个值。' : ''}`.trim() ||
+                undefined
+              }
             >
               {field.choices ? (
                 <SelectControl
@@ -1295,9 +1241,7 @@ function Installation({ detail, sourceId }: { detail: Detail; sourceId: string }
       {preview ? (
         <div className="rounded-md border bg-muted/20 p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium">
-              配置预览（版本 {detail.server.version}）
-            </span>
+            <span className="text-xs font-medium">配置预览（版本 {detail.server.version}）</span>
             <Button
               type="button"
               variant="ghost"
@@ -1308,7 +1252,10 @@ function Installation({ detail, sourceId }: { detail: Detail; sourceId: string }
             </Button>
           </div>
           {preview.installationSource ? (
-            <p className="mt-1 mb-0 text-xs text-muted-foreground" style={{ overflowWrap: 'anywhere' }}>
+            <p
+              className="mt-1 mb-0 text-xs text-muted-foreground"
+              style={{ overflowWrap: 'anywhere' }}
+            >
               最终安装源：
               {preview.installationSource.package?.source ??
                 preview.installationSource.reason ??

@@ -8,6 +8,8 @@ import {
 import {
   GitHubMarketplaceClient,
   compileGitHubChoice,
+  isGitHubMarketplaceInput,
+  normalizeGitHubRepoUrl,
   parseGitHubMarketplaceUrl,
 } from '../apps/server/src/modules/market/githubMarketplaceClient.js';
 
@@ -69,9 +71,7 @@ describe('Cursor MCP link parser and market source configuration', () => {
   });
 
   test('marketSourcesInput validates defaults and enforces at least one registry source', () => {
-    expect(marketSourcesInput.parse({ sources: DEFAULT_MARKET_SOURCES }).sources.length).toBeGreaterThanOrEqual(
-      3,
-    );
+    expect(marketSourcesInput.parse({ sources: DEFAULT_MARKET_SOURCES }).sources.length).toBe(2);
     expect(() =>
       marketSourcesInput.parse({
         sources: [
@@ -86,7 +86,14 @@ describe('Cursor MCP link parser and market source configuration', () => {
     ).toThrow(/在线搜索源/);
   });
 
-  test('parseGitHubMarketplaceUrl handles github repo, tree branch, and raw URLs', () => {
+  test('parseGitHubMarketplaceUrl handles owner/repo shorthand, github repo, tree branch, and raw URLs', () => {
+    expect(isGitHubMarketplaceInput('cursor/plugins')).toBe(true);
+    expect(isGitHubMarketplaceInput('https://registry.modelcontextprotocol.io/v0.1/')).toBe(false);
+    expect(normalizeGitHubRepoUrl('cursor/plugins')).toBe('https://github.com/cursor/plugins');
+    expect(parseGitHubMarketplaceUrl('cursor/plugins')).toEqual({
+      owner: 'cursor',
+      repo: 'plugins',
+    });
     expect(parseGitHubMarketplaceUrl('https://github.com/cursor/plugins')).toEqual({
       owner: 'cursor',
       repo: 'plugins',

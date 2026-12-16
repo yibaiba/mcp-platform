@@ -58,10 +58,21 @@ export const marketSourcesInput = z
     }
   });
 
+export const marketSourceAddInput = z
+  .object({
+    input: z
+      .string()
+      .trim()
+      .min(1, '请输入 GitHub 仓库（如 cursor/plugins）或 Registry 地址')
+      .max(500, '地址过长'),
+    name: z.string().trim().max(80, '名称过长').optional(),
+  })
+  .strict();
+
 export const DEFAULT_MARKET_SOURCES: readonly MarketSource[] = [
   {
     id: 'official',
-    name: '官方 MCP Registry',
+    name: '官方 Registry',
     kind: 'registry',
     url: 'https://registry.modelcontextprotocol.io/v0.1/',
     description: 'Model Context Protocol 官方在线服务目录（v0.1 API）',
@@ -69,34 +80,10 @@ export const DEFAULT_MARKET_SOURCES: readonly MarketSource[] = [
   },
   {
     id: 'cursor-plugins',
-    name: 'Cursor 官方插件市场（GitHub）',
+    name: 'Cursor 插件库',
     kind: 'github-marketplace',
     url: 'https://github.com/cursor/plugins',
     description: '直连 github.com/cursor/plugins（340+ 官方与第三方 MCP 插件），支持站内搜索与一键安装。',
-    builtin: true,
-  },
-  {
-    id: 'cursor-directory',
-    name: 'Cursor MCP 市场（cursor.directory）',
-    kind: 'directory',
-    url: 'https://cursor.directory/mcp',
-    description: 'Cursor 社区 MCP 市场；复制安装链接或配置 JSON 即可在本页一键导入。',
-    builtin: true,
-  },
-  {
-    id: 'cursor-docs-mcp',
-    name: 'Cursor 官方 MCP 目录',
-    kind: 'directory',
-    url: 'https://cursor.com/docs/context/mcp/directory',
-    description: 'Cursor 官方精选 MCP 工具列表，右键复制「Add to Cursor」链接即可导入。',
-    builtin: true,
-  },
-  {
-    id: 'mcp-so',
-    name: 'MCP.so 市场',
-    kind: 'directory',
-    url: 'https://mcp.so',
-    description: '社区 MCP 导航市场，支持复制 mcp.json 或 Cursor 链接一键导入。',
     builtin: true,
   },
 ];

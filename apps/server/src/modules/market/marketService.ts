@@ -1,6 +1,7 @@
 import {
   DEFAULT_MARKET_SOURCES,
   marketSelection,
+  marketSourceAddInput,
   type ConnectionInput,
   type MarketServerSummary,
   type MarketSource,
@@ -8,7 +9,13 @@ import {
 } from '@platform/contracts';
 import type { ConnectionService } from '../mcp/connectionService.js';
 import { OFFICIAL_REGISTRY, RegistryClient } from './registryClient.js';
-import { GitHubMarketplaceClient, compileGitHubChoice } from './githubMarketplaceClient.js';
+import {
+  GitHubMarketplaceClient,
+  compileGitHubChoice,
+  isGitHubMarketplaceInput,
+  normalizeGitHubRepoUrl,
+  parseGitHubMarketplaceUrl,
+} from './githubMarketplaceClient.js';
 import type { MarketSourcesService } from './marketSourcesService.js';
 import { compileRegistry, distributionFields, packageSupport } from './compiler.js';
 import { fingerprint } from '../configuration/values.js';
@@ -99,12 +106,91 @@ export class MarketService {
     return this.deps.sources.reset(actorId);
   }
 
-  async search(input: { search?: string; cursor?: string; sourceId?: string }) {
+  async addSource(actorId: string, rawInput: unknown) {
+    if (!this.deps.sources)
+      throw new AppError('MARKET_SOURCES_UNAVAILABLE', '当前环境未启用市场源配置存储', 501);
+    const { input, name } = marketSourceAddInput.parse(rawInput);
+    const existing = await this.deps.sources.list();
+    const makeId = (seed: string) => {
+      const base =
+        seed
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 36) || 'market-source';
+      if (!existing.some((item) => item.id === base)) return base;
+      let idx = 2;
+      while (existing.some((item) => item.id === `${base}-${idx}`)) idx += 1;
+      return `${base}-${idx}`;
+    };
+
+    if (isGitHubMarketplaceInput(input)) {
+      const repoUrl = normalizeGitHubRepoUrl(input);
+      if (existing.some((item) => item.url.replace(/\/$/, '') === repoUrl.replace(/\/$/, ''))) {
+        throw new AppError('MARKET_SOURCE_EXISTS', '该 GitHub 仓库已在市场源列表中', 409);
+      }
+      const parsedRepo = parseGitHubMarketplaceUrl(repoUrl);
+      const client = new GitHubMarketplaceClient({
+        fetch: this.deps.fetch ?? fetch,
+        repoUrl,
+      });
+      const meta = await client.probe();
+      const source: MarketSource = {
+        id: makeId(`${parsedRepo.owner}-${parsedRepo.repo}`),
+        name: name?.trim() || meta.name || `${parsedRepo.owner}/${parsedRepo.repo}`,
+        kind: 'github-marketplace',
+        url: repoUrl,
+        ...(meta.description ? { description: meta.description.slice(0, 240) } : {}),
+      };
+      const sources = await this.deps.sources.save(actorId, { sources: [...existing, source] });
+      this.githubClients.set(repoUrl, client);
+      return { source, sources, count: meta.count };
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(input);
+    } catch {
+      throw new AppError(
+        'MARKET_SOURCE_INVALID',
+        '请输入有效的 GitHub 仓库（如 cursor/plugins）或 https:// 开头的 MCP Registry 地址',
+      );
+    }
+    const normalizedUrl = parsedUrl.href.endsWith('/') ? parsedUrl.href : `${parsedUrl.href}/`;
+    if (existing.some((item) => item.url.replace(/\/$/, '') === normalizedUrl.replace(/\/$/, ''))) {
+      throw new AppError('MARKET_SOURCE_EXISTS', '该 Registry 地址已在市场源列表中', 409);
+    }
+    const client = new RegistryClient({
+      fetch: this.deps.fetch ?? fetch,
+      baseUrl: normalizedUrl,
+    });
+    const probePage = await client.search({ bypassCache: true });
+    const source: MarketSource = {
+      id: makeId(parsedUrl.hostname),
+      name: name?.trim() || parsedUrl.hostname,
+      kind: 'registry',
+      url: normalizedUrl,
+      description: `自定义 MCP Registry 源（${parsedUrl.hostname}）`,
+    };
+    const sources = await this.deps.sources.save(actorId, { sources: [...existing, source] });
+    this.clients.set(normalizedUrl, client);
+    return { source, sources, count: probePage.servers.length };
+  }
+
+  async search(input: { search?: string; cursor?: string; sourceId?: string; refresh?: boolean }) {
     const resolved = await this.resolveClient(input.sourceId);
     if (resolved.kind === 'github-marketplace') {
-      return resolved.client.search({ search: input.search, cursor: input.cursor });
+      return resolved.client.search({
+        search: input.search,
+        cursor: input.cursor,
+        bypassCache: input.refresh,
+      });
     }
-    const page = await resolved.client.search({ search: input.search, cursor: input.cursor });
+    const page = await resolved.client.search({
+      search: input.search,
+      cursor: input.cursor,
+      bypassCache: input.refresh,
+    });
     return {
       ...page,
       servers: page.servers.map((entry) => ({

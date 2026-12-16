@@ -52,10 +52,44 @@ export type ParsedGitHubRepo = {
   manifestPath?: string;
 };
 
+const SHORTHAND_REPO_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
+
+export function isGitHubMarketplaceInput(input: string): boolean {
+  const trimmed = input.trim();
+  if (SHORTHAND_REPO_RE.test(trimmed)) return true;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return host === 'github.com' || host === 'www.github.com' || host === 'raw.githubusercontent.com';
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeGitHubRepoUrl(input: string): string {
+  const trimmed = input.trim();
+  const short = SHORTHAND_REPO_RE.exec(trimmed);
+  if (short) return `https://github.com/${short[1]}/${short[2]!.replace(/\.git$/i, '')}`;
+  const parsed = parseGitHubMarketplaceUrl(trimmed);
+  if (parsed.manifestPath && parsed.branch) {
+    return `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${parsed.branch}/${parsed.manifestPath}`;
+  }
+  return parsed.branch
+    ? `https://github.com/${parsed.owner}/${parsed.repo}/tree/${parsed.branch}`
+    : `https://github.com/${parsed.owner}/${parsed.repo}`;
+}
+
 export function parseGitHubMarketplaceUrl(input: string): ParsedGitHubRepo {
+  const trimmed = input.trim();
+  const short = SHORTHAND_REPO_RE.exec(trimmed);
+  if (short) {
+    return {
+      owner: short[1]!,
+      repo: short[2]!.replace(/\.git$/i, ''),
+    };
+  }
   let url: URL;
   try {
-    url = new URL(input.trim());
+    url = new URL(trimmed);
   } catch {
     throw new AppError('MARKET_GITHUB_URL', 'GitHub 插件市场地址格式无效');
   }
@@ -318,6 +352,8 @@ export class GitHubMarketplaceClient {
   private readonly cacheTtlMs: number;
   private cachedManifest?: {
     branch: string;
+    name?: string;
+    description?: string;
     entries: MarketplaceEntry[];
     expiresAt: number;
   };
@@ -365,6 +401,8 @@ export class GitHubMarketplaceClient {
 
   private async loadManifest(bypassCache = false): Promise<{
     branch: string;
+    name?: string;
+    description?: string;
     entries: MarketplaceEntry[];
   }> {
     if (
@@ -373,7 +411,12 @@ export class GitHubMarketplaceClient {
       this.cachedManifest &&
       Date.now() < this.cachedManifest.expiresAt
     ) {
-      return { branch: this.cachedManifest.branch, entries: this.cachedManifest.entries };
+      return {
+        branch: this.cachedManifest.branch,
+        name: this.cachedManifest.name,
+        description: this.cachedManifest.description,
+        entries: this.cachedManifest.entries,
+      };
     }
 
     const candidates: { branch: string; path: string }[] = [];
@@ -426,15 +469,32 @@ export class GitHubMarketplaceClient {
     if (this.cacheTtlMs > 0) {
       this.cachedManifest = {
         branch: resolved.branch,
+        name: parsed.data.name,
+        description: parsed.data.metadata?.description,
         entries,
         expiresAt: Date.now() + this.cacheTtlMs,
       };
     }
-    return { branch: resolved.branch, entries };
+    return {
+      branch: resolved.branch,
+      name: parsed.data.name,
+      description: parsed.data.metadata?.description,
+      entries,
+    };
   }
 
-  async search(input: { search?: string; cursor?: string }) {
-    const { branch, entries } = await this.loadManifest();
+  async probe() {
+    const manifest = await this.loadManifest(true);
+    return {
+      name: manifest.name || `${this.repo.owner}/${this.repo.repo}`,
+      description: manifest.description,
+      count: manifest.entries.length,
+      branch: manifest.branch,
+    };
+  }
+
+  async search(input: { search?: string; cursor?: string; bypassCache?: boolean }) {
+    const { branch, entries } = await this.loadManifest(Boolean(input.bypassCache));
     const query = (input.search ?? '').trim().toLowerCase();
     const matched = query
       ? entries.filter((entry) =>

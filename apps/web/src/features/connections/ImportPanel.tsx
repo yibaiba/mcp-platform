@@ -1,11 +1,43 @@
 import { Disclosure } from '../../components/shared/Disclosure.js';
 import { useState } from 'react';
-import type { ImportPreview } from '@platform/contracts';
+import { parseCursorMcpInput, type ImportPreview } from '@platform/contracts';
 import { SelectItem } from '../../components/ui/select.js';
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { Action, Code, Field, Form, value } from '../../components/shared/Controls.js';
 import { api, json, type Device } from '../../lib/api.js';
+
+function parseImportSource(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  if (/^cursor:\/\//i.test(trimmed) || /^https?:\/\/[^/\s]*cursor\.com\/.*install-mcp/i.test(trimmed)) {
+    const servers = parseCursorMcpInput(trimmed);
+    return {
+      mcpServers: Object.fromEntries(
+        servers.map((srv) => [
+          srv.name,
+          srv.transport === 'stdio'
+            ? {
+                type: 'stdio',
+                command: srv.command,
+                args: srv.args,
+                env: srv.env,
+                ...(srv.cwd ? { cwd: srv.cwd } : {}),
+              }
+            : {
+                type: srv.transport,
+                url: srv.url,
+                headers: srv.headers,
+              },
+        ]),
+      ),
+    };
+  }
+  const parsed: unknown = JSON.parse(trimmed);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('配置必须是包含 mcpServers 的 JSON 对象，或 Cursor 安装链接');
+  }
+  return parsed as Record<string, unknown>;
+}
 
 export function ImportPanel({
   devices,
@@ -23,9 +55,7 @@ export function ImportPanel({
         submit={async (data) => {
           setReview(undefined);
           setResult(undefined);
-          const parsed: unknown = JSON.parse(value(data, 'config'));
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-            throw new Error('配置必须是包含 mcpServers 的 JSON 对象');
+          const parsed = parseImportSource(value(data, 'config'));
           const deviceId = value(data, 'deviceId');
           const input = { ...parsed, ...(deviceId ? { deviceId } : {}) };
           const preview = await api<ImportPreview[]>('/import/preview', {
@@ -36,8 +66,8 @@ export function ImportPanel({
         }}
       >
         <Field
-          label="配置 JSON"
-          hint="填写 mcpServers；预览会列出未映射字段和需要处理的问题，不会迁移 OAuth 凭证"
+          label="配置 JSON 或 Cursor 安装链接"
+          hint="支持标准 mcpServers JSON 或 cursor:// 安装链接；预览会列出未映射字段，不会迁移 OAuth 凭证"
         >
           <Textarea name="config" rows={6} required onChange={() => setReview(undefined)} />
         </Field>
