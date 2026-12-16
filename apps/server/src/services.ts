@@ -21,6 +21,7 @@ import { EmbeddingClient } from './modules/discovery/embeddingClient.js';
 import { VectorStore } from './modules/discovery/vectorStore.js';
 import { MarketService } from './modules/market/marketService.js';
 import { RegistryClient, OFFICIAL_REGISTRY } from './modules/market/registryClient.js';
+import { MarketSourcesService } from './modules/market/marketSourcesService.js';
 import { ConfigExportService } from './modules/configuration/exportService.js';
 import { ManifestService } from './modules/configuration/manifestService.js';
 import { ConfigSecrets } from './modules/configuration/secretService.js';
@@ -424,6 +425,8 @@ export function createServices(db: Database, config: Config) {
     market: new MarketService({
       registry: new RegistryClient({ fetch, baseUrl: OFFICIAL_REGISTRY }),
       connections,
+      sources: new MarketSourcesService({ db, vault }),
+      fetch,
       source: (ownerId, config) =>
         config.command || config.deviceResourceId
           ? packageUpdates.preview(ownerId, config)

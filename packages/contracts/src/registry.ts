@@ -76,6 +76,7 @@ export const registryPage = z.object({
 });
 export const marketSelection = z
   .object({
+    sourceId: z.string().min(1).optional(),
     serverName: z.string().min(1),
     version: z.string().min(1),
     distribution: z.enum(['package', 'remote']),

@@ -484,6 +484,7 @@ export { catalogOptions, type CatalogOptions } from './catalogOptions.js';
 export * from './manifest.js';
 
 export * from './registry.js';
+export * from './marketSources.js';
 
 export * from './discovery.js';
 export * from './managementAuth.js';

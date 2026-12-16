@@ -2,12 +2,14 @@ import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  DEFAULT_MARKET_SOURCES,
   connectorAuthenticationLabels,
   connectorPresets,
   type ConnectorAuthentication,
   type ConnectorPreset,
   type MarketSelection,
   type MarketServerSummary,
+  type MarketSource,
   type RegistryInputField,
   type RegistryServer,
 } from '@platform/contracts';
@@ -20,9 +22,11 @@ import {
   ExternalLink,
   FolderSync,
   Globe,
+  Link2,
   LoaderCircle,
   Package,
   Search,
+  Settings2,
   Sparkles,
   Store,
   X,
@@ -50,6 +54,8 @@ import { ConnectorIcon } from '../connections/ConnectorIcon.js';
 import { ConnectorForm } from '../connections/ConnectorForm.js';
 import { authorizeConnection } from '../connections/authorizationFlow.js';
 import { authorizationResult } from '../connections/authorizationResult.js';
+import { MarketSourcesDrawer } from './MarketSourcesDrawer.js';
+import { CursorLinkImportDrawer } from './CursorLinkImportDrawer.js';
 
 type MarketEntry = {
   server: RegistryServer;
@@ -130,11 +136,24 @@ export default function MarketPage() {
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState('');
   const [cursor, setCursor] = useState<string>();
+  const [sourceId, setSourceId] = useState<string>('official');
   const [filter, setFilter] = useState<FilterKind>('all');
   const [showFeatured, setShowFeatured] = useState(true);
   const [selectedServer, setSelectedServer] = useState<string>();
   const [selectedPreset, setSelectedPreset] = useState<ConnectorPreset>();
+  const [utilityDrawer, setUtilityDrawer] = useState<'sources' | 'cursor-import'>();
   const [presetNotice, setPresetNotice] = useState<{ message: string; error?: Error | null }>();
+
+  const sourcesQuery = useQuery({
+    queryKey: ['market-sources'],
+    queryFn: () => api<MarketSource[]>('/market/sources'),
+  });
+  const allSources = sourcesQuery.data ?? [...DEFAULT_MARKET_SOURCES];
+  const directorySources = allSources.filter((item) => item.kind === 'directory');
+  const registrySources = allSources.filter((item) => item.kind === 'registry');
+  const activeRegistry =
+    registrySources.find((item) => item.id === sourceId) ?? registrySources[0];
+  const activeSourceId = activeRegistry?.id ?? 'official';
 
   const connectionsQuery = useQuery({
     queryKey: ['connections'],
@@ -157,9 +176,10 @@ export default function MarketPage() {
   }, [connections]);
 
   const listing = useQuery({
-    queryKey: ['market', search, cursor],
+    queryKey: ['market', activeSourceId, search, cursor],
     queryFn: () => {
       const query = new URLSearchParams();
+      if (activeSourceId && activeSourceId !== 'official') query.set('sourceId', activeSourceId);
       if (search) query.set('search', search);
       if (cursor) query.set('cursor', cursor);
       return api<Page>(`/market/servers?${query}`);
@@ -252,18 +272,43 @@ export default function MarketPage() {
     }
   };
 
-  const drawerOpen = Boolean(selectedServer || selectedPreset);
+  const drawerOpen = Boolean(selectedServer || selectedPreset || utilityDrawer);
 
   return (
     <>
       <PageHeader
         title="MCP 市场"
-        info="精选内置服务开箱即用；下方可实时检索官方 MCP Registry 并一键预览安装。"
+        info="精选内置服务开箱即用；支持配置 Cursor 等外部市场链接与自定义 Registry 源，并支持从 Cursor 链接一键导入。"
         actions={
-          <Button variant="outline" size="sm" onClick={() => void navigate({ to: '/connections' })}>
-            管理我的连接
-            <ArrowRight size={14} aria-hidden="true" />
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setSelectedServer(undefined);
+                setSelectedPreset(undefined);
+                setUtilityDrawer('cursor-import');
+              }}
+            >
+              <Link2 size={14} aria-hidden="true" />
+              从 Cursor 链接导入
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSelectedServer(undefined);
+                setSelectedPreset(undefined);
+                setUtilityDrawer('sources');
+              }}
+            >
+              <Settings2 size={14} aria-hidden="true" />
+              市场源设置
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void navigate({ to: '/connections' })}>
+              管理连接
+              <ArrowRight size={14} aria-hidden="true" />
+            </Button>
+          </div>
         }
       />
 
@@ -376,6 +421,7 @@ export default function MarketPage() {
                         variant={existing ? 'ghost' : 'default'}
                         size="sm"
                         onClick={() => {
+                          setUtilityDrawer(undefined);
                           setSelectedServer(undefined);
                           setSelectedPreset(preset);
                         }}
@@ -425,11 +471,101 @@ export default function MarketPage() {
         ) : null}
       </Card>
 
-      <Card className="panel padded">
+      <Card className="panel padded mb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
+            <Globe size={16} className="text-primary" aria-hidden="true" />
+            <h2 className="m-0 text-sm font-semibold">外部 MCP 市场目录（Cursor 等）</h2>
+            <span className="text-xs text-muted-foreground">
+              逛完复制「Add to Cursor」链接或 mcp.json 即可导入
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                setSelectedServer(undefined);
+                setSelectedPreset(undefined);
+                setUtilityDrawer('cursor-import');
+              }}
+            >
+              <Link2 size={12} aria-hidden="true" />
+              粘贴链接导入
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setSelectedServer(undefined);
+                setSelectedPreset(undefined);
+                setUtilityDrawer('sources');
+              }}
+            >
+              <Settings2 size={12} aria-hidden="true" />
+              管理链接
+            </Button>
+          </div>
+        </div>
+        {directorySources.length > 0 ? (
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {directorySources.map((dir) => (
+              <a
+                key={dir.id}
+                href={dir.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex flex-col justify-between gap-1.5 rounded-md border bg-background/50 p-3 no-underline transition-colors hover:border-primary/40"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-semibold text-foreground group-hover:underline">
+                    {dir.name}
+                  </span>
+                  <ExternalLink
+                    size={12}
+                    className="shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </div>
+                <p className="m-0 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                  {dir.description || dir.url}
+                </p>
+              </a>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 mb-0 text-xs text-muted-foreground">
+            暂未配置外部市场链接；点击右上角「市场源设置」可随时添加 Cursor 等第三方 MCP 市场。
+          </p>
+        )}
+      </Card>
+
+      <Card className="panel padded">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Store size={16} className="text-muted-foreground" aria-hidden="true" />
-            <h2 className="m-0 text-sm font-semibold">官方 MCP Registry</h2>
+            <h2 className="m-0 text-sm font-semibold">
+              {activeRegistry?.name ?? '官方 MCP Registry'}
+            </h2>
+            {registrySources.length > 1 ? (
+              <div className="w-52">
+                <SelectControl
+                  value={activeSourceId}
+                  onValueChange={(nextId) => {
+                    if (nextId) {
+                      setSourceId(nextId);
+                      setCursor(undefined);
+                    }
+                  }}
+                >
+                  {registrySources.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectControl>
+              </div>
+            ) : null}
             {listing.data ? (
               <span className="text-xs text-muted-foreground">
                 当前页 {visibleEntries.length} / {entries.length} 项
@@ -666,6 +802,7 @@ export default function MarketPage() {
                       variant={summary.installable ? 'default' : 'outline'}
                       size="sm"
                       onClick={() => {
+                        setUtilityDrawer(undefined);
                         setSelectedPreset(undefined);
                         setSelectedServer(server.name);
                       }}
@@ -711,11 +848,16 @@ export default function MarketPage() {
           if (!open) {
             setSelectedServer(undefined);
             setSelectedPreset(undefined);
+            setUtilityDrawer(undefined);
           }
         }}
       >
         <SheetContent size="wide">
-          {selectedPreset ? (
+          {utilityDrawer === 'sources' ? (
+            <MarketSourcesDrawer sources={allSources} />
+          ) : utilityDrawer === 'cursor-import' ? (
+            <CursorLinkImportDrawer />
+          ) : selectedPreset ? (
             <>
               <SheetHeader>
                 <SheetTitle>添加 {selectedPreset.name}</SheetTitle>
@@ -728,7 +870,11 @@ export default function MarketPage() {
               />
             </>
           ) : selectedServer ? (
-            <MarketDetail key={selectedServer} name={selectedServer} />
+            <MarketDetail
+              key={`${activeSourceId}:${selectedServer}`}
+              name={selectedServer}
+              sourceId={activeSourceId}
+            />
           ) : null}
         </SheetContent>
       </Sheet>
@@ -736,15 +882,18 @@ export default function MarketPage() {
   );
 }
 
-function MarketDetail({ name }: { name: string }) {
+function MarketDetail({ name, sourceId }: { name: string; sourceId: string }) {
   const [version, setVersion] = useState('latest');
+  const sourceParam: Record<string, string> = sourceId !== 'official' ? { sourceId } : {};
   const detail = useQuery({
-    queryKey: ['market-detail', name, version],
-    queryFn: () => api<Detail>(`/market/server?${new URLSearchParams({ name, version })}`),
+    queryKey: ['market-detail', sourceId, name, version],
+    queryFn: () =>
+      api<Detail>(`/market/server?${new URLSearchParams({ name, version, ...sourceParam })}`),
   });
   const versions = useQuery({
-    queryKey: ['market-versions', name],
-    queryFn: () => api<Page>(`/market/versions?${new URLSearchParams({ name })}`),
+    queryKey: ['market-versions', sourceId, name],
+    queryFn: () =>
+      api<Page>(`/market/versions?${new URLSearchParams({ name, ...sourceParam })}`),
   });
   const repoUrl = detail.data?.server.repository?.url;
   return (
@@ -799,13 +948,17 @@ function MarketDetail({ name }: { name: string }) {
         </div>
       ) : null}
       {detail.data ? (
-        <Installation key={`${name}:${detail.data.server.version}`} detail={detail.data} />
+        <Installation
+          key={`${sourceId}:${name}:${detail.data.server.version}`}
+          detail={detail.data}
+          sourceId={sourceId}
+        />
       ) : null}
     </>
   );
 }
 
-function Installation({ detail }: { detail: Detail }) {
+function Installation({ detail, sourceId }: { detail: Detail; sourceId: string }) {
   const queryClient = useQueryClient();
   const formRef = useRef<HTMLFormElement>(null);
   const firstSupportedIndex = Math.max(
@@ -862,6 +1015,7 @@ function Installation({ detail }: { detail: Detail }) {
       }),
     );
     return {
+      ...(sourceId !== 'official' ? { sourceId } : {}),
       serverName: detail.server.name,
       version: detail.server.version,
       distribution: choice.distribution,
