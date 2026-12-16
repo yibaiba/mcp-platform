@@ -1,7 +1,8 @@
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { useState } from 'react';
-import { api, json, type Profile, type Tool } from '../../lib/api.js';
+import { api, json, type ContextFootprint, type Profile, type Tool } from '../../lib/api.js';
+import { TokenFootprintCard } from './TokenFootprintCard.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { CheckChoice } from '../../components/shared/CheckChoice.js';
@@ -18,7 +19,7 @@ export function DiscoveryEditor({
   const [inspection, setInspection] = useState<unknown>();
   const [strategy, setStrategy] = useState(profile.searchOptions.strategy);
   const [mode, setMode] = useState(profile.discoveryMode);
-  const [footprint, setFootprint] = useState<unknown>();
+  const [footprint, setFootprint] = useState<ContextFootprint>();
   return (
     <div className="grid gap-4">
       <Form
@@ -45,16 +46,19 @@ export function DiscoveryEditor({
                       strategy,
                       minScore:
                         value(data, 'minScore') === '' ? null : Number(value(data, 'minScore')),
-                      hnsw: {
-                        m: Number(value(data, 'hnswM')),
-                        efConstruction: Number(value(data, 'efConstruction')),
-                        efSearch: Number(value(data, 'efSearch')),
-                      },
+                      hnsw:
+                        strategy === 'hnsw'
+                          ? {
+                              m: Number(value(data, 'hnswM')),
+                              efConstruction: Number(value(data, 'efConstruction')),
+                              efSearch: Number(value(data, 'efSearch')),
+                            }
+                          : profile.searchOptions.hnsw,
                     }
                   : profile.searchOptions,
               pinnedTools: data.getAll('pinnedTool'),
               embedding:
-                mode === 'search'
+                mode === 'search' && strategy !== 'lexical'
                   ? {
                       baseUrl: value(data, 'baseUrl'),
                       model: value(data, 'model'),
@@ -65,7 +69,9 @@ export function DiscoveryEditor({
                       timeoutMs: Number(value(data, 'timeoutMs')),
                       batchSize: Number(value(data, 'batchSize')),
                     }
-                  : profile.embedding,
+                  : mode === 'search' && strategy === 'lexical'
+                    ? null
+                    : profile.embedding,
             }),
           });
           close();
@@ -74,29 +80,36 @@ export function DiscoveryEditor({
         <Field label="发现方式">
           <SelectControl
             value={mode}
-            onValueChange={(value) => setMode(value as Profile['discoveryMode'])}
+            onValueChange={(next) => {
+              const nextMode = next as Profile['discoveryMode'];
+              setMode(nextMode);
+              if (nextMode === 'search' && !profile.embedding && strategy === 'exact') {
+                setStrategy('lexical');
+              }
+            }}
           >
             <SelectItem value="direct">直接目录</SelectItem>
-            <SelectItem value="search">语义搜索</SelectItem>
+            <SelectItem value="search">智能发现（按需搜索）</SelectItem>
           </SelectControl>
         </Field>
         {mode === 'search' ? (
           <>
             <Field
               label="检索策略"
-              hint="HNSW 是近似检索，可能返回更少结果；启用后请为各调用身份显式重建索引。"
+              hint="本地词法无需配置 Embedding，开箱即用；精确/HNSW 需配置 Embedding 服务，失败时不会静默回退。"
             >
               <SelectControl
                 value={strategy}
                 onValueChange={(value) => setStrategy(value as typeof strategy)}
               >
+                <SelectItem value="lexical">本地词法检索（免 Embedding，开箱即用）</SelectItem>
                 <SelectItem value="exact">精确余弦检索</SelectItem>
                 <SelectItem value="hnsw">HNSW 近似检索（最多 2000 维）</SelectItem>
               </SelectControl>
             </Field>
             <Field
               label="最低相似度"
-              hint="范围 -1 到 1；留空表示不过滤。没有达到阈值的工具时返回空结果。"
+              hint="范围 -1 到 1（本地词法为 0 到 1）；留空表示不过滤。没有达到阈值的工具时返回空结果。"
             >
               <Input
                 name="minScore"
@@ -107,80 +120,96 @@ export function DiscoveryEditor({
                 defaultValue={profile.searchOptions.minScore ?? ''}
               />
             </Field>
-            <details>
-              <summary>HNSW 参数</summary>
-              <Field label="邻居数量 m">
-                <Input
-                  name="hnswM"
-                  type="number"
-                  min="2"
-                  max="100"
-                  required
-                  defaultValue={profile.searchOptions.hnsw.m}
-                />
-              </Field>
-              <Field label="构建候选数量 efConstruction">
-                <Input
-                  name="efConstruction"
-                  type="number"
-                  min="4"
-                  max="1000"
-                  required
-                  defaultValue={profile.searchOptions.hnsw.efConstruction}
-                />
-              </Field>
-              <Field label="查询候选数量 efSearch">
-                <Input
-                  name="efSearch"
-                  type="number"
-                  min="1"
-                  max="1000"
-                  required
-                  defaultValue={profile.searchOptions.hnsw.efSearch}
-                />
-              </Field>
-            </details>
-            <Field
-              label="Embedding API 地址"
-              hint="OpenAI 兼容地址，例如 https://服务地址/v1；可以使用本地服务。"
-            >
-              <Input name="baseUrl" type="url" required defaultValue={profile.embedding?.baseUrl} />
-            </Field>
-            <Field label="Embedding 模型">
-              <Input name="model" required defaultValue={profile.embedding?.model} />
-            </Field>
-            <Field
-              label="API 密钥引用"
-              hint="在批量配置页面保存个人秘密后填写名称；无认证的本地服务可留空。"
-            >
-              <Input name="apiKeyRef" defaultValue={profile.embedding?.apiKeyRef} />
-            </Field>
-            <Field label="向量维度（可选）">
-              <Input
-                name="dimensions"
-                type="number"
-                min="1"
-                defaultValue={profile.embedding?.dimensions}
-              />
-            </Field>
-            <Field label="请求超时（毫秒）">
-              <Input
-                name="timeoutMs"
-                type="number"
-                min="1"
-                required
-                defaultValue={profile.embedding?.timeoutMs ?? 60000}
-              />
-            </Field>
-            <Field label="每批定义数量">
-              <Input
-                name="batchSize"
-                type="number"
-                min="1"
-                required
-                defaultValue={profile.embedding?.batchSize ?? 64}
-              />
-            </Field>
+            {strategy === 'hnsw' ? (
+              <details>
+                <summary>HNSW 参数</summary>
+                <Field label="邻居数量 m">
+                  <Input
+                    name="hnswM"
+                    type="number"
+                    min="2"
+                    max="100"
+                    required
+                    defaultValue={profile.searchOptions.hnsw.m}
+                  />
+                </Field>
+                <Field label="构建候选数量 efConstruction">
+                  <Input
+                    name="efConstruction"
+                    type="number"
+                    min="4"
+                    max="1000"
+                    required
+                    defaultValue={profile.searchOptions.hnsw.efConstruction}
+                  />
+                </Field>
+                <Field label="查询候选数量 efSearch">
+                  <Input
+                    name="efSearch"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    required
+                    defaultValue={profile.searchOptions.hnsw.efSearch}
+                  />
+                </Field>
+              </details>
+            ) : null}
+            {strategy !== 'lexical' ? (
+              <>
+                <Field
+                  label="Embedding API 地址"
+                  hint="OpenAI 兼容地址，例如 https://服务地址/v1；可以使用本地服务。"
+                >
+                  <Input
+                    name="baseUrl"
+                    type="url"
+                    required
+                    defaultValue={profile.embedding?.baseUrl}
+                  />
+                </Field>
+                <Field label="Embedding 模型">
+                  <Input name="model" required defaultValue={profile.embedding?.model} />
+                </Field>
+                <Field
+                  label="API 密钥引用"
+                  hint="在批量配置页面保存个人秘密后填写名称；无认证的本地服务可留空。"
+                >
+                  <Input name="apiKeyRef" defaultValue={profile.embedding?.apiKeyRef} />
+                </Field>
+                <Field label="向量维度（可选）">
+                  <Input
+                    name="dimensions"
+                    type="number"
+                    min="1"
+                    defaultValue={profile.embedding?.dimensions}
+                  />
+                </Field>
+                <Field label="请求超时（毫秒）">
+                  <Input
+                    name="timeoutMs"
+                    type="number"
+                    min="1"
+                    required
+                    defaultValue={profile.embedding?.timeoutMs ?? 60000}
+                  />
+                </Field>
+                <Field label="每批定义数量">
+                  <Input
+                    name="batchSize"
+                    type="number"
+                    min="1"
+                    required
+                    defaultValue={profile.embedding?.batchSize ?? 64}
+                  />
+                </Field>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                当前使用内置本地词法（英文分词 + 中文二元组 BM25），无需外部 Embedding
+                API，权限与身份隔离边界完全一致。
+              </p>
+            )}
           </>
         ) : null}
         <fieldset>
@@ -297,12 +326,13 @@ export function DiscoveryEditor({
         关闭
       </Button>
       <Action
-        action={async () => setFootprint(await api(`/profiles/${profile.id}/context-footprint`))}
+        action={async () =>
+          setFootprint(await api<ContextFootprint>(`/profiles/${profile.id}/context-footprint`))
+        }
       >
         估算已保存配置的 Token
       </Action>
-      <p>使用本地 o200k_base 编码估算最终工具定义，展示完整目录与当前暴露量，不代表模型账单。</p>
-      {footprint ? <Code value={footprint} /> : null}
+      {footprint ? <TokenFootprintCard footprint={footprint} /> : null}
     </div>
   );
 }

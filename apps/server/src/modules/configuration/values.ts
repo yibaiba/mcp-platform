@@ -93,8 +93,12 @@ export function validateDeclaration(input: ManifestApply) {
     });
   }
   for (const profile of Object.values(input.declaration.profiles)) {
-    if (profile.discoveryMode === 'search' && !profile.embedding)
-      throw new AppError('EMBEDDING_CONFIG', '搜索模式需要 Embedding 配置');
+    if (
+      profile.discoveryMode === 'search' &&
+      profile.searchOptions.strategy !== 'lexical' &&
+      !profile.embedding
+    )
+      throw new AppError('EMBEDDING_CONFIG', '语义搜索模式需要 Embedding 配置');
     if (
       profile.pinnedTools.some(
         (pin) =>

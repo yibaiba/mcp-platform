@@ -66,8 +66,12 @@ export class ProfileService {
       value.pinnedTools = value.pinnedTools.filter((id) => value.toolIds.includes(id));
     if (value.pinnedTools.some((id) => !value.toolIds.includes(id)))
       throw new AppError('DISCOVERY_PIN', '钉选工具必须包含在 Agent 的工具授权中');
-    if (value.discoveryMode === 'search' && !value.embedding)
-      throw new AppError('EMBEDDING_CONFIG', '搜索模式需要独立配置 Embedding 服务');
+    if (
+      value.discoveryMode === 'search' &&
+      value.searchOptions.strategy !== 'lexical' &&
+      !value.embedding
+    )
+      throw new AppError('EMBEDDING_CONFIG', '语义搜索模式需要独立配置 Embedding 服务');
     if (value.searchOptions.strategy === 'hnsw' && (value.embedding?.dimensions ?? 0) > 2000)
       throw new AppError('HNSW_DIMENSIONS', 'HNSW vector 索引最多支持 2000 维；请使用精确检索');
     await this.validateRequestable(ownerId, value);
@@ -543,24 +547,24 @@ export class ProfileService {
     return row.id;
   }
   async tool(ownerId: string, input: { toolId: string; profileId?: string }) {
+    let profile: Awaited<ReturnType<ProfileService['owned']>> | undefined;
+    let effective: Awaited<ReturnType<NonNullable<ProfileService['access']>['effective']>>;
     if (input.profileId) {
-      const profile = await this.owned(ownerId, input.profileId);
-      const effective = await this.access?.effective({ ownerId, profileId: input.profileId });
+      profile = await this.owned(ownerId, input.profileId);
+      effective = await this.access?.effective({ ownerId, profileId: input.profileId });
       if (!(effective ?? profile).toolIds.includes(input.toolId)) return undefined;
     }
     const rows = await this.db
       .select()
       .from(tools)
       .where(and(await this.shares.resourceFilter(ownerId, 'toolIds'), eq(tools.id, input.toolId)));
-    if (!input.profileId)
+    if (!input.profileId || !profile)
       return (
         await this.project(
           this.presentedCatalog(ownerId, undefined, rows),
           catalogOptions.parse({}),
         )
       )[0];
-    const profile = await this.owned(ownerId, input.profileId);
-    const effective = await this.access?.effective({ ownerId, profileId: input.profileId });
     const ids = (effective ?? profile).toolIds;
     // Resolve the readable name against the profile's whole tool set, like tools/list does.
     const universe = await this.effectiveRows(ownerId, ids);

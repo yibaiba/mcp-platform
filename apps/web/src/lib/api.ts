@@ -9,13 +9,32 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
       ...options?.headers,
     },
   });
-  const value = await response.json();
-  if (!response.ok)
+  const raw = await response.text();
+  let value: unknown;
+  if (raw) {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      if (!response.ok) throw new ApiError(`请求失败 (${response.status})`, response.status);
+      throw new ApiError('服务返回了非 JSON 响应', response.status);
+    }
+  }
+  if (!response.ok) {
+    const obj = value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+    const nestedError =
+      obj?.error && typeof obj.error === 'object'
+        ? (obj.error as { message?: unknown }).message
+        : obj?.error;
+    const message =
+      (typeof nestedError === 'string' && nestedError) ||
+      (typeof obj?.message === 'string' && obj.message) ||
+      `请求失败 (${response.status})`;
     throw new ApiError(
-      value.error?.message ?? value.error ?? value.message ?? `请求失败 (${response.status})`,
+      message,
       response.status,
-      typeof value.code === 'string' ? value.code : undefined,
+      typeof obj?.code === 'string' ? obj.code : undefined,
     );
+  }
   return value as T;
 }
 /** Carries the HTTP status so screens can tell permission failures from other errors. */
@@ -61,6 +80,7 @@ export type Connection = {
   presetId?: string;
   revision: number;
   identityMode?: string;
+  pinToolDefinitions?: boolean;
   sessions?: string[];
   lifecycle?: { startup: string; idleTimeoutMs?: number; shutdownGraceMs: number };
   health?: {
@@ -114,6 +134,10 @@ export type Tool = {
   exposedName?: string;
   /** Present when the tool's connection or device is down; Agents do not see it in tools/list. */
   unavailable?: { code: string; message: string };
+  definitionHash?: string | null;
+  approvedDefinitionHash?: string | null;
+  previousDefinition?: Record<string, unknown> | null;
+  definitionChangedAt?: string | null;
   definition: {
     description?: string;
     inputSchema: unknown;
@@ -186,6 +210,36 @@ export type Call = {
   error: string | null;
   startedAt: string;
   endedAt: string | null;
+};
+
+export type ContextFootprint = {
+  encoding: string;
+  estimated: boolean;
+  billing: boolean;
+  mode?: 'direct' | 'search';
+  strategy?: 'lexical' | 'exact' | 'hnsw';
+  full: { tools: number; tokens: number };
+  exposed: { tools: number; tokens: number };
+  savedTokens?: number;
+  savedPercent?: number;
+};
+
+export type PendingToolReview = {
+  id: string;
+  connectionId: string;
+  connectionName: string;
+  pinToolDefinitions: boolean;
+  name: string;
+  definition: Record<string, unknown>;
+  previousDefinition: Record<string, unknown> | null;
+  definitionHash: string;
+  approvedDefinitionHash: string | null;
+  definitionChangedAt: string;
+  diff: {
+    field: 'title' | 'description' | 'inputSchema' | 'outputSchema' | 'annotations';
+    before: unknown;
+    after: unknown;
+  }[];
 };
 
 export const profileUpdate = (profile: Profile, patch: Partial<Profile>) => ({

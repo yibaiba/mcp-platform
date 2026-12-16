@@ -23,7 +23,10 @@ export class SearchIndexManager {
   async enabled(ownerId: string, profileId: string) {
     await this.deps.profiles.access!.assertSubject({ ownerId, profileId });
     const profile = await this.deps.profiles.owned(ownerId, profileId);
-    if (profile.discoveryMode !== 'search' || !profile.embedding)
+    if (
+      profile.discoveryMode !== 'search' ||
+      (profile.searchOptions.strategy !== 'lexical' && !profile.embedding)
+    )
       throw new AppError('DISCOVERY_DISABLED', '该 Agent 尚未启用语义搜索和 Embedding 配置', 409);
     return profile;
   }
@@ -46,7 +49,7 @@ export class SearchIndexManager {
         };
       }),
     );
-    const secret = profile.embedding!.apiKeyRef;
+    const secret = profile.embedding?.apiKeyRef;
     const secretRevision = secret
       ? (await this.deps.secrets.list(ownerId)).find((row) => row.name === secret)?.revision
       : undefined;
@@ -80,6 +83,9 @@ export class SearchIndexManager {
       }),
     };
   }
+  inspect(ownerId: string, profileId: string) {
+    return this.candidate(ownerId, profileId);
+  }
   async prepare(
     ownerId: string,
     profileId: string,
@@ -103,12 +109,17 @@ export class SearchIndexManager {
         options.rebuild || stored.get(row.id)?.definitionHash !== definitionHash,
     );
     const key = initial.fingerprint;
-    if (this.pending.has(key))
-      throw new AppError('SEARCH_INDEX_PENDING', '当前身份的工具索引正在更新，请稍后重试', 409);
     const embed = (texts: string[]) =>
       timing.measure('embedding', () =>
         this.deps.embeddings.embed({ config, apiKey, texts, signal: this.abort.signal }),
       );
+    if (missing.length === 0) {
+      if (this.pending.has(key))
+        throw new AppError('SEARCH_INDEX_PENDING', '当前身份的工具索引正在更新，请稍后重试', 409);
+      return { initial, scope, embed };
+    }
+    if (this.pending.has(key))
+      throw new AppError('SEARCH_INDEX_PENDING', '当前身份的工具索引正在更新，请稍后重试', 409);
     const build = async () => {
       for (let offset = 0; offset < missing.length; offset += config.batchSize) {
         const batch = missing.slice(offset, offset + config.batchSize);
@@ -150,6 +161,15 @@ export class SearchIndexManager {
   }
   async status(ownerId: string, profileId: string) {
     const initial = await this.candidate(ownerId, profileId);
+    if (initial.profile.searchOptions.strategy === 'lexical') {
+      return {
+        strategy: 'lexical' as const,
+        scope: initial.scope,
+        tools: initial.rows.length,
+        indexed: initial.rows.length,
+        hnsw: { state: 'not_applicable' as const },
+      };
+    }
     const scope = { ownerId, profileId, scope: initial.scope };
     const metadata = await this.deps.vectors.metadata(scope);
     const hashes = new Map(metadata.map((row) => [row.toolId, row.definitionHash]));
@@ -163,6 +183,12 @@ export class SearchIndexManager {
     };
   }
   async rebuild(ownerId: string, profileId: string) {
+    const profile = await this.enabled(ownerId, profileId);
+    if (profile.searchOptions.strategy === 'lexical') {
+      const initial = await this.candidate(ownerId, profileId);
+      await this.assertUnchanged(ownerId, initial);
+      return this.status(ownerId, profileId);
+    }
     const { initial, scope } = await this.prepare(ownerId, profileId, { rebuild: true });
     if (initial.profile.searchOptions.strategy === 'hnsw') {
       const metadata = await this.deps.vectors.metadata(scope);

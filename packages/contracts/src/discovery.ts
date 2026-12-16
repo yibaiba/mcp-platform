@@ -25,7 +25,7 @@ export type EmbeddingConfig = z.infer<typeof embeddingConfig>;
 
 export const searchOptions = z
   .object({
-    strategy: z.enum(['exact', 'hnsw']).default('exact'),
+    strategy: z.enum(['lexical', 'exact', 'hnsw']).default('exact'),
     minScore: z.number().finite().min(-1).max(1).nullable().default(null),
     hnsw: z
       .object({

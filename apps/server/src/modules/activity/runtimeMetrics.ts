@@ -75,7 +75,7 @@ export class RuntimeMetrics {
     this.observe('platform_call_execution_duration_seconds', labels, call.execution / 1000);
   }
   search(input: {
-    strategy: 'exact' | 'hnsw';
+    strategy: 'lexical' | 'exact' | 'hnsw';
     status: 'succeeded' | 'failed';
     durationMs: number;
   }) {

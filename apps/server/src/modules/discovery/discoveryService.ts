@@ -6,6 +6,7 @@ import type { ProfileService } from '../agent-profiles/profileService.js';
 import { scopeToolDefinition } from '../mcp/catalogEntries.js';
 import { AppError } from '../../shared/errors.js';
 import { discoveryTools, searchInput, definitionInput, discoverCallInput } from './tools.js';
+import { parameterNamesFromDefinition, searchToolsLexically } from './lexicalSearch.js';
 type Catalog = Awaited<ReturnType<ProfileService['searchCatalog']>>;
 export const toolDefinition = (row: Catalog[number]) =>
   parseTool(scopeToolDefinition(row.connectionId, row.definition));
@@ -116,6 +117,43 @@ export class DiscoveryService {
     input: { profileId: string; query: string; limit: number },
     timing: SearchTiming,
   ) {
+    const enabled = await this.indexes.enabled(ownerId, input.profileId);
+    if (enabled.searchOptions.strategy === 'lexical') {
+      const initial = await timing.measure('authorization', () =>
+        this.indexes.inspect(ownerId, input.profileId),
+      );
+      const ids = initial.rows.map((row) => row.id);
+      const rows = ids.length
+        ? await timing.measure('index', () =>
+            this.deps.profiles.searchCatalog(ownerId, input.profileId, ids),
+          )
+        : [];
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      const docs = rows.map((row) => ({
+        toolId: row.id,
+        name: row.name,
+        exposedName: row.exposedName,
+        title: typeof row.definition.title === 'string' ? row.definition.title : undefined,
+        description:
+          typeof row.definition.description === 'string' ? row.definition.description : undefined,
+        parameterNames: parameterNamesFromDefinition(row.definition),
+      }));
+      const hits = await timing.measure('retrieval', async () =>
+        searchToolsLexically(docs, {
+          query: input.query,
+          minScore: initial.profile.searchOptions.minScore,
+          limit: input.limit,
+        }),
+      );
+      await timing.measure('authorization', () => this.indexes.assertUnchanged(ownerId, initial));
+      const result = hits.map((hit) => ({
+        ...hit,
+        name: byId.get(hit.toolId)!.exposedName,
+        description: byId.get(hit.toolId)!.definition.description,
+      }));
+      await timing.measure('serialization', async () => JSON.stringify(result));
+      return { hits: result, strategy: 'lexical' as const };
+    }
     const { initial, scope, embed } = await this.indexes.prepare(ownerId, input.profileId, {
       timing,
     });
@@ -159,15 +197,24 @@ export class DiscoveryService {
   }
   async footprint(ownerId: string, input: { profileId: string; extra: Tool[] }) {
     const { encode } = await import('gpt-tokenizer/encoding/o200k_base');
+    const profile = await this.deps.profiles.owned(ownerId, input.profileId);
     const rows = await this.deps.profiles.searchCatalog(ownerId, input.profileId);
     const exposed = [...input.extra, ...(await this.exposed(ownerId, input.profileId))];
     const full = [...input.extra, ...rows.map(toolDefinition)];
+    const fullTokens = encode(JSON.stringify(full)).length;
+    const exposedTokens = encode(JSON.stringify(exposed)).length;
+    const savedTokens = Math.max(0, fullTokens - exposedTokens);
+    const savedPercent = fullTokens > 0 ? Number(((savedTokens / fullTokens) * 100).toFixed(1)) : 0;
     return {
       encoding: 'o200k_base',
       estimated: true,
       billing: false,
-      full: { tools: full.length, tokens: encode(JSON.stringify(full)).length },
-      exposed: { tools: exposed.length, tokens: encode(JSON.stringify(exposed)).length },
+      mode: profile.discoveryMode,
+      strategy: profile.searchOptions.strategy,
+      full: { tools: full.length, tokens: fullTokens },
+      exposed: { tools: exposed.length, tokens: exposedTokens },
+      savedTokens,
+      savedPercent,
     };
   }
   recover() {

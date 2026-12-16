@@ -16,13 +16,13 @@
 
 Embedding 单独设置 OpenAI 兼容 `baseUrl`、`model`、可选 `dimensions`、`timeoutMs` 和 `batchSize`；`apiKeyRef` 只读取当前账号保存的秘密。配置与 Pi 推理模型无关。服务收到已授权工具的生效定义和查询文本；选择远程服务时这些内容会发送到该地址。
 
-`searchOptions` 配置 `strategy`（exact/hnsw）、`minScore`（[-1,1] 或 null）及 `hnsw` 参数。新建 Profile 默认 exact、最低分数 0.3；已有 Profile 及省略该字段的旧模板保持不过滤。先按阈值过滤再取前 N 项，无匹配返回空数组。
+`searchOptions` 配置 `strategy`（`lexical`/`exact`/`hnsw`）、`minScore`（[-1,1] 或 null）及 `hnsw` 参数。选择显式 `lexical` 策略时无需配置外部 Embedding 服务，直接在进程内按英文/中文词法与 BM25 权重对已授权工具排序（权限、身份与缓存边界完全一致）；选择 `exact` 或 `hnsw` 时仍必须配置 Embedding，服务失败或维度错误时明确报错，**绝不静默改用词法搜索**。新建 Profile 默认 exact、最低分数 0.3；已有 Profile 及省略该字段的旧模板保持不过滤。先按阈值过滤再取前 N 项，无匹配返回空数组。
 
 精确模式保留 PostgreSQL `double precision[]`，数据库内完成计算、过滤、排序和 LIMIT，不限制模型维度。HNSW 使用独立作用域的 pgvector 物理索引，最多 2000 维，默认 m=16、efConstruction=64、efSearch=100；严格排序的迭代扫描仍属于近似检索，可能少于精确结果。未就绪时明确报错，必须显式重建，不自动切换策略。先取得当前权限与共享授权的交集以及当前身份的实际目录，再建立向量；作用域包括账号、Profile、身份、绑定版本、共享版本、客户端能力及模型配置。目录、模型或身份变更后，下次查询按新作用域或定义摘要更新；不复用其他身份的目录。索引并发构建返回 `SEARCH_INDEX_PENDING`；服务失败、维度错误等明确报错，不改用关键词搜索。返回检索结果前再次检查目录及权限。
 
 搜索读取缓存，不唤醒停止或休眠连接。当前身份没有缓存时，只有该接收账号的来源服务仍连接着，才允许为当前客户端初始化真实目录；否则返回 `SEARCH_CATALOG_PENDING`，需显式连接和授权。搜索模式的初始化说明使用 Profile 自己的说明，避免为聚合上游说明唤醒服务。实际工具调用沿用现有唤醒流程。
 
-`GET /api/v1/profiles/:id/context-footprint` 使用本地 `gpt-tokenizer` 的 `o200k_base` 编码估算最终定义，返回完整目录与当前暴露工具数、Token 数及 `estimated: true`。这不是模型账单，也不调用模型服务。
+`GET /api/v1/profiles/:id/context-footprint` 使用本地 `gpt-tokenizer` 的 `o200k_base` 编码估算最终定义，返回完整目录与当前暴露工具数、Token 数、`mode`、`strategy`、`savedTokens`、`savedPercent` 及 `estimated: true`。这不是模型账单，也不调用模型服务。
 
 模板包含 `discoveryMode`、`searchOptions`、`resultPresentation`、`embedding` 和按连接逻辑名/原工具名引用的 `pinnedTools`；导出不包含 API 密钥。
 

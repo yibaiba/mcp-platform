@@ -88,6 +88,7 @@ export default function ProfilesPage() {
       onBack={() => void navigate({ search: {} })}
       onEdit={(profile) => setDrawer({ kind: 'edit', profile })}
       onAccess={(profile) => setDrawer({ kind: 'access', profile })}
+      onDiscovery={(profile) => setDrawer({ kind: 'discovery', profile })}
     />
   ) : (
     <>

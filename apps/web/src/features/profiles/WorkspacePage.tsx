@@ -1,8 +1,10 @@
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import {
   api,
+  type ContextFootprint,
   type Profile,
   type Tool,
   type ContentEntry,
@@ -11,11 +13,12 @@ import {
   type Device,
   type Skill,
 } from '../../lib/api.js';
+import { TokenFootprintCard } from './TokenFootprintCard.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { ArrowLeft, KeyRound, ShieldCheck, Wrench } from 'lucide-react';
-import { Code, Empty, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
+import { Action, Code, Empty, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
 import { Disclosure } from '../../components/shared/Disclosure.js';
 import { IdentitySettings } from './IdentitySettings.js';
 import { RequestableSettings } from './RequestableSettings.js';
@@ -32,11 +35,13 @@ export function WorkspacePage({
   onBack,
   onEdit,
   onAccess,
+  onDiscovery,
 }: {
   profileId: string;
   onBack: () => void;
   onEdit: (profile: Profile) => void;
   onAccess: (profile: Profile) => void;
+  onDiscovery: (profile: Profile) => void;
 }) {
   const profile = useQuery({
     queryKey: ['profile', profileId],
@@ -63,14 +68,9 @@ export function WorkspacePage({
     queryFn: () => api<Artifact[]>('/artifacts'),
   });
   const skills = useQuery({ queryKey: ['skills'], queryFn: () => api<Skill[]>('/skills') });
-  const tasks = useQuery({
-    queryKey: ['workspace-tasks', profileId],
-    queryFn: () =>
-      api<{ id: string; profileId: string; prompt: string; status: string }[]>('/tasks'),
-    refetchInterval: 3000,
-  });
   const names = useConnectionNames();
   const deviceById = new Map(devices.data?.map((device) => [device.id, device]));
+  const [footprint, setFootprint] = useState<ContextFootprint>();
   const current = profile.data;
   const groups = new Map<string, Tool[]>();
   for (const tool of agentTools.data ?? [])
@@ -80,7 +80,6 @@ export function WorkspacePage({
     skills: skills.data?.filter((skill) => current?.skillVersionIds.includes(skill.id)) ?? [],
     files: artifacts.data?.filter((artifact) => current?.artifactIds.includes(artifact.id)) ?? [],
   };
-  const myTasks = tasks.data?.filter((task) => task.profileId === profileId) ?? [];
   return (
     <>
       <PageHeader
@@ -100,8 +99,7 @@ export function WorkspacePage({
           names.error ??
           content.error ??
           artifacts.error ??
-          skills.error ??
-          tasks.error
+          skills.error
         }
       />
       {current ? (
@@ -186,14 +184,31 @@ export function WorkspacePage({
                 ) : null}
               </dl>
             ) : null}
-            <div className="mt-4 flex flex-wrap gap-4">
+            <div className="mt-4 flex flex-wrap items-center gap-4">
               <Link to="/tools" search={{ profileId: current.id }}>
                 以此 Agent 测试工具
               </Link>
               <Link to="/activity" search={{ profileId: current.id }}>
                 查看此 Agent 的调用记录
               </Link>
+              <Action
+                action={async () =>
+                  setFootprint(
+                    await api<ContextFootprint>(`/profiles/${current.id}/context-footprint`),
+                  )
+                }
+              >
+                估算上下文 Token
+              </Action>
+              <Button variant="outline" size="sm" onClick={() => onDiscovery(current)}>
+                {current.discoveryMode === 'search' ? '配置智能发现' : '开启智能发现'}
+              </Button>
             </div>
+            {footprint ? (
+              <div className="mt-4">
+                <TokenFootprintCard footprint={footprint} onOptimize={() => onDiscovery(current)} />
+              </div>
+            ) : null}
           </Card>
           <Disclosure title="高级：临时授权、身份、可申请范围、任务与技术详情">
             <div className="space-y-5">
@@ -225,18 +240,7 @@ export function WorkspacePage({
                   connectionName={names.label}
                 />
               </Card>
-              <Card className="panel padded">
-                <h2>任务</h2>
-                {myTasks.length ? (
-                  myTasks.map((task) => (
-                    <p key={task.id}>
-                      <a href={`/tasks?task=${task.id}`}>{task.prompt}</a> · {task.status}
-                    </p>
-                  ))
-                ) : (
-                  <p className="text-sm text-muted-foreground">还没有任务。</p>
-                )}
-              </Card>
+              <WorkspaceTasks profileId={profileId} />
               <Disclosure title="技术详情（ID 与原始数据）">
                 <Code
                   value={{
@@ -258,5 +262,41 @@ export function WorkspacePage({
         </div>
       ) : null}
     </>
+  );
+}
+
+const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_authorization']);
+function WorkspaceTasks({ profileId }: { profileId: string }) {
+  const tasks = useQuery({
+    queryKey: ['workspace-tasks', profileId],
+    queryFn: ({ signal }) =>
+      api<{ id: string; profileId: string; prompt: string; status: string }[]>('/tasks', {
+        signal,
+      }),
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (task) => task.profileId === profileId && ACTIVE_TASK_STATUSES.has(task.status),
+      )
+        ? 3000
+        : false,
+  });
+  const myTasks = tasks.data?.filter((task) => task.profileId === profileId) ?? [];
+  return (
+    <Card className="panel padded">
+      <h2>任务</h2>
+      <Feedback error={tasks.error} />
+      {myTasks.length ? (
+        myTasks.map((task) => (
+          <p key={task.id}>
+            <Link to="/tasks" search={{ task: task.id }}>
+              {task.prompt}
+            </Link>{' '}
+            · {task.status}
+          </p>
+        ))
+      ) : (
+        <p className="text-sm text-muted-foreground">还没有任务。</p>
+      )}
+    </Card>
   );
 }
