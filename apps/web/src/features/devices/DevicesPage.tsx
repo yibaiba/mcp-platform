@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, Monitor, MoreHorizontal, Plus } from 'lucide-react';
 import { api, type Connection, type Device } from '../../lib/api.js';
+import { toast } from '../../components/shared/Toast.js';
 import { DevicePairing } from './DevicePairing.js';
 import { DeviceToolsDialog } from './DeviceToolsDialog.js';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog.js';
@@ -240,10 +241,20 @@ export default function DevicesPage() {
           if (!target) return;
           setActionError(null);
           void api(`/devices/${target.id}`, { method: 'DELETE' })
+            .then(() => {
+              toast.success(`设备「${target.name}」已撤销`);
+            })
             .catch((error: unknown) =>
               setActionError(error instanceof Error ? error : new Error(String(error))),
             )
-            .finally(() => void queryClient.invalidateQueries({ queryKey: ['devices'] }));
+            .finally(
+              () =>
+                void Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ['devices'] }),
+                  queryClient.invalidateQueries({ queryKey: ['connections'] }),
+                  queryClient.invalidateQueries({ queryKey: ['tools'] }),
+                ]),
+            );
         }}
       />
       <Dialog

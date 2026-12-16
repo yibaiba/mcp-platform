@@ -10,7 +10,6 @@
 [data-slot='dropdown-menu-content'],
 [data-slot='select-content'],
 [data-slot='dialog-content'],
-.sheet-content,
 .command-palette {
   background-color: var(--glass);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
@@ -19,11 +18,15 @@
 [data-slot='dropdown-menu-content'],
 [data-slot='select-content'],
 [data-slot='dialog-content'],
-.sheet-content,
 .command-palette {
   background-color: var(--glass-strong);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-highlight), var(--shadow-lg);
+}
+.sheet-content {
+  background-color: var(--popover);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
 }
 [data-slot='dropdown-menu-content'],
 [data-slot='select-content'] {

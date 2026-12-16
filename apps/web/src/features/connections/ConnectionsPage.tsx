@@ -29,6 +29,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from '../../components/ui/tabs.js'
 import { api, type Connection, type Device } from '../../lib/api.js';
 import { Input } from '../../components/ui/input.js';
 import { Empty, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 import { ConnectionForm } from './ConnectionForm.js';
 import type { ConnectOutcome } from './connectNow.js';
 
@@ -143,13 +144,14 @@ export default function ConnectionsPage() {
               navigate: (url) => window.location.assign(url),
             })
           : await api(`/connections/${created.id}/discover`, { method: 'POST' });
-      say(
+      const text =
         authentication === 'oauth'
           ? authorizationResult(connected).url
             ? '正在前往授权页…'
             : '已授权'
-          : '已连接',
-      );
+          : '已连接';
+      say(text);
+      if (text !== '正在前往授权页…') toast.success(`连接${text}`);
     } catch (error) {
       say('已保存，未连接', error instanceof Error ? error : new Error(String(error)));
     } finally {
@@ -272,7 +274,7 @@ export default function ConnectionsPage() {
         ) : null}
       </Card>
       <Sheet open={show} onOpenChange={setShow}>
-        <SheetContent>
+        <SheetContent size="wide">
           <SheetHeader>
             <SheetTitle>{preset ? `添加 ${preset.name}` : '添加连接'}</SheetTitle>
             <SheetDescription>
@@ -314,7 +316,9 @@ export default function ConnectionsPage() {
                   devices={devices.data ?? []}
                   onConnected={(outcome) => {
                     setShow(false);
-                    setNotice(connectNotice(outcome));
+                    const next = connectNotice(outcome);
+                    setNotice(next);
+                    if (!outcome.error) toast.success(next.message);
                   }}
                 />
               </TabsPanel>
@@ -348,7 +352,7 @@ export default function ConnectionsPage() {
           if (!open) protection.requestDiscard(closeEditor);
         }}
       >
-        <SheetContent>
+        <SheetContent size="wide">
           <SheetHeader>
             <SheetTitle>编辑连接</SheetTitle>
             <SheetDescription>
@@ -364,7 +368,9 @@ export default function ConnectionsPage() {
               onSaved={async (outcome) => {
                 if (!outcome.error) {
                   closeEditor();
-                  setNotice(connectNotice(outcome));
+                  const next = connectNotice(outcome);
+                  setNotice(next);
+                  toast.success(next.message);
                   return;
                 }
                 // Stay in the editor with the saved values so the address can be fixed again.

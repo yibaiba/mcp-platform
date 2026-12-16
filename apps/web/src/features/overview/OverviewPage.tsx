@@ -288,7 +288,7 @@ export default function OverviewPage() {
             </Link>
           </div>
           {connections.isPending ? <ListSkeleton rows={3} /> : null}
-          {connections.data?.slice(0, 5).map((connection) => (
+          {userConnections?.slice(0, 5).map((connection) => (
             <Link
               to="/connections"
               hash={`connection-${connection.id}`}
@@ -308,7 +308,7 @@ export default function OverviewPage() {
               </small>
             </Link>
           ))}
-          {shared.slice(0, Math.max(0, 5 - (connections.data?.length ?? 0))).map((share) => (
+          {shared.slice(0, Math.max(0, 5 - (userConnections?.length ?? 0))).map((share) => (
             <Link to="/connections" className="row row-link" key={`share-${share.id}`}>
               <strong className="grow truncate">{share.name}</strong>
               {share.status === 'pending' ? (
@@ -323,7 +323,7 @@ export default function OverviewPage() {
           ))}
           {connections.isSuccess &&
           shares.isSuccess &&
-          !connections.data.length &&
+          !userConnections?.length &&
           guide !== 'none' ? (
             guide === 'member-none' ? (
               <Empty
@@ -355,7 +355,7 @@ export default function OverviewPage() {
               />
             )
           ) : null}
-          {connections.isSuccess && !connections.data.length && shared.length ? (
+          {connections.isSuccess && !userConnections?.length && shared.length ? (
             <p className="panel-note">
               你还没有自己的连接；管理员共享给你的连接可以直接在
               <Link to="/profiles">Agent</Link> 里授权使用。

@@ -5,6 +5,7 @@ import { Input } from '../../components/ui/input.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { SelectControl } from '../../components/shared/SelectControl.js';
+import { CheckChoice } from '../../components/shared/CheckChoice.js';
 import { Field, Form, value } from '../../components/shared/Controls.js';
 import { api, json, type Device } from '../../lib/api.js';
 import { useMe } from '../../lib/me.js';
@@ -63,6 +64,7 @@ export function ConnectionForm({
       url: transport !== 'stdio' ? value(data, 'url') : undefined,
       command: needsCommand ? value(data, 'command') || undefined : undefined,
       args: needsCommand ? parseArgumentLines(value(data, 'args')) : [],
+      pinToolDefinitions: data.has('pinToolDefinitions'),
     };
     const created = save
       ? await save(config)
@@ -186,6 +188,9 @@ export function ConnectionForm({
           args: needsCommand ? parseArgumentLines(draft.args) : undefined,
         }}
       />
+      <CheckChoice name="pinToolDefinitions" value="true">
+        锁定工具定义（防 Rug-Pull 静默篡改：上游修改描述或参数后暂停调用，待人工复核确认）
+      </CheckChoice>
       <Disclosure
         keepMounted
         title={transport === 'stdio' ? '环境变量' : needsCommand ? '请求头与环境变量' : '请求头'}

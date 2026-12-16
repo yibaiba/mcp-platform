@@ -15,6 +15,7 @@ import { Disclosure } from '../../components/shared/Disclosure.js';
 import { Button } from '../../components/ui/button.js';
 import { ClientExportBody, ClientPicker, useClientPreset, type Export } from './ClientExport.js';
 import { OriginNotice } from '../../components/shared/OriginNotice.js';
+import { toast } from '../../components/shared/Toast.js';
 import { useMe } from '../../lib/me.js';
 
 export type IssuedAccess = { profileId: string; exports?: Export[]; revoked?: string[] };
@@ -56,6 +57,7 @@ export function ProfileAccess({
       );
       setConfirmingKey(false);
       await queryClient.invalidateQueries({ queryKey: ['keys'] });
+      toast.success('接入密钥已生成');
       onIssued({ ...issued, profileId: profile.id });
     } catch (error) {
       setIssueError(error instanceof Error ? error : new Error(String(error)));
@@ -167,7 +169,10 @@ export function ProfileAccess({
                 description: '使用它的客户端会立即失效。',
                 confirmLabel: '撤销',
               }}
-              action={() => api(`/profiles/keys/${key.id}`, { method: 'DELETE' })}
+              action={async () => {
+                await api(`/profiles/keys/${key.id}`, { method: 'DELETE' });
+                toast.success('接入密钥已撤销');
+              }}
             >
               撤销密钥
             </Action>

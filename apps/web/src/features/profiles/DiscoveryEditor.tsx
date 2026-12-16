@@ -294,30 +294,37 @@ export function DiscoveryEditor({
                 {profile.catalog.tools[tool.id]?.alias ?? tool.name}
               </CheckChoice>
             ))}
+          {!profile.toolIds.length ? (
+            <small className="text-muted-foreground">
+              暂无已授权工具，请先在「编辑权限」中勾选这个 Agent 允许使用的工具。
+            </small>
+          ) : null}
         </fieldset>
       </Form>
       {profile.discoveryMode === 'search' ? (
-        <>
-          <p>
+        <section className="grid gap-3 rounded-lg border bg-muted/20 p-4" aria-label="索引与检索调试">
+          <p className="m-0 text-xs text-muted-foreground">
             以下操作使用已保存配置及当前管理身份，不执行业务工具。Agent 凭据拥有独立索引作用域。
           </p>
-          <Action
-            invalidate={false}
-            action={async () => setInspection(await api(`/profiles/${profile.id}/search-index`))}
-          >
-            检查索引
-          </Action>
-          <Action
-            invalidate={false}
-            action={async () => {
-              setInspection(
-                await api(`/profiles/${profile.id}/search-index/rebuild`, { method: 'POST' }),
-              );
-              toast.success('当前身份索引已重建');
-            }}
-          >
-            重建当前身份索引
-          </Action>
+          <div className="flex flex-wrap items-center gap-2">
+            <Action
+              invalidate={false}
+              action={async () => setInspection(await api(`/profiles/${profile.id}/search-index`))}
+            >
+              检查索引
+            </Action>
+            <Action
+              invalidate={false}
+              action={async () => {
+                setInspection(
+                  await api(`/profiles/${profile.id}/search-index/rebuild`, { method: 'POST' }),
+                );
+                toast.success('当前身份索引已重建');
+              }}
+            >
+              重建当前身份索引
+            </Action>
+          </div>
           <Form
             label="测试已保存检索配置"
             invalidate={false}
@@ -330,27 +337,31 @@ export function DiscoveryEditor({
               )
             }
           >
-            <Field label="测试查询">
-              <Input name="query" required />
-            </Field>
-            <Field label="最多结果数">
-              <Input name="limit" type="number" min="1" defaultValue="10" required />
-            </Field>
+            <div className="form-grid">
+              <Field label="测试查询">
+                <Input name="query" placeholder="例如：读取文件 / 查询仓库" required />
+              </Field>
+              <Field label="最多结果数">
+                <Input name="limit" type="number" min="1" defaultValue="10" required />
+              </Field>
+            </div>
           </Form>
           {inspection ? <Code value={inspection} /> : null}
-        </>
+        </section>
       ) : null}
-      <Button type="button" variant="outline" onClick={close}>
-        关闭
-      </Button>
-      <Action
-        invalidate={false}
-        action={async () =>
-          setFootprint(await api<ContextFootprint>(`/profiles/${profile.id}/context-footprint`))
-        }
-      >
-        估算已保存配置的 Token
-      </Action>
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <Action
+          invalidate={false}
+          action={async () =>
+            setFootprint(await api<ContextFootprint>(`/profiles/${profile.id}/context-footprint`))
+          }
+        >
+          估算已保存配置的 Token
+        </Action>
+        <Button type="button" variant="ghost" onClick={close}>
+          关闭
+        </Button>
+      </div>
       {footprint ? <TokenFootprintCard footprint={footprint} /> : null}
     </div>
   );

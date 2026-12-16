@@ -7,6 +7,8 @@ import { SelectItem } from '../../components/ui/select.js';
 import { Button } from '../../components/ui/button.js';
 import { installerCommand, type InstallerPlatform } from './installerCommand.js';
 import { OriginNotice } from '../../components/shared/OriginNotice.js';
+import { toast } from '../../components/shared/Toast.js';
+import { copyToClipboard } from '../../lib/clipboard.js';
 import { useMe } from '../../lib/me.js';
 
 export function DeviceInstaller() {
@@ -23,8 +25,9 @@ export function DeviceInstaller() {
     setCopied(false);
     setError(undefined);
     try {
-      await navigator.clipboard.writeText(command);
+      await copyToClipboard(command);
       setCopied(true);
+      toast.success('安装连接命令已复制');
     } catch (error) {
       setError(error instanceof Error ? error : new Error(String(error)));
     }

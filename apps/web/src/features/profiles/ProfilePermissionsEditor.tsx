@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { CheckChoice } from '../../components/shared/CheckChoice.js';
 import { ErrorState, Field, Form, ListSkeleton, value } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 import { Input } from '../../components/ui/input.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import {
@@ -96,6 +97,9 @@ export function ProfilePermissionsEditor({
                 artifactIds: data.getAll('artifactId'),
               }),
             });
+            toast.success(
+              editing ? `已保存「${saved.name}」的权限` : `已创建 Agent「${saved.name}」`,
+            );
             onSaved(saved);
           }}
         >

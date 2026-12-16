@@ -9,6 +9,7 @@ import { Disclosure } from '../../components/shared/Disclosure.js';
 import { OriginNotice } from '../../components/shared/OriginNotice.js';
 import { Code, date, Feedback, Field, Form, value } from '../../components/shared/Controls.js';
 import { api, json, type Device } from '../../lib/api.js';
+import { copyToClipboard } from '../../lib/clipboard.js';
 import { toast } from '../../components/shared/Toast.js';
 import { useMe } from '../../lib/me.js';
 import { DeviceInstaller } from './DeviceInstaller.js';
@@ -65,7 +66,7 @@ export function DevicePairing({
     setCopiedField(undefined);
     setCopyError(undefined);
     try {
-      await navigator.clipboard.writeText(text);
+      await copyToClipboard(text);
       setCopiedField(kind);
       toast.success(kind === 'code' ? '配对码已复制' : '平台地址已复制');
     } catch (error) {

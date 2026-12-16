@@ -9,6 +9,8 @@ import {
 } from '@platform/contracts';
 import { ExternalLink } from 'lucide-react';
 import { api } from '../../lib/api.js';
+import { copyToClipboard } from '../../lib/clipboard.js';
+import { toast } from '../../components/shared/Toast.js';
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { Button } from '../../components/ui/button.js';
@@ -142,8 +144,9 @@ export function ClientExportBody({
     setCopyError(undefined);
     setCopied(undefined);
     try {
-      await navigator.clipboard.writeText(text);
+      await copyToClipboard(text);
       setCopied(kind);
+      toast.success(kind === 'command' ? '命令已复制' : '配置已复制');
     } catch (error) {
       setCopyError(error instanceof Error ? error : new Error(String(error)));
     }

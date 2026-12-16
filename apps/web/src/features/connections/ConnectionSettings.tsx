@@ -6,6 +6,7 @@ import { Feedback, Field, Form, Status, value } from '../../components/shared/Co
 import { Input } from '../../components/ui/input.js';
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
+import { CheckChoice } from '../../components/shared/CheckChoice.js';
 import { Disclosure } from '../../components/shared/Disclosure.js';
 import { AdvancedConnectionSettings } from './AdvancedConnectionSettings.js';
 import { useQuery } from '@tanstack/react-query';
@@ -248,6 +249,13 @@ export function ConnectionSettings({
             </SelectItem>
           </SelectControl>
         </Field>
+        <CheckChoice
+          name="pinToolDefinitions"
+          value="true"
+          defaultChecked={connection.pinToolDefinitions}
+        >
+          锁定工具定义（防 Rug-Pull 静默篡改：上游修改描述或参数后暂停调用，待人工复核确认）
+        </CheckChoice>
         <Disclosure keepMounted title="高级设置" open={advancedOpen} onOpenChange={setAdvancedOpen}>
           <div ref={advanced}>
             <AdvancedConnectionSettings connection={connection} />

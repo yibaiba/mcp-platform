@@ -98,13 +98,6 @@ export function AdvancedConnectionSettings({ connection }: { connection: Connect
       <CheckChoice name="health" value="true" defaultChecked={connection.health?.enabled}>
         启用健康检查
       </CheckChoice>
-      <CheckChoice
-        name="pinToolDefinitions"
-        value="true"
-        defaultChecked={connection.pinToolDefinitions}
-      >
-        锁定工具定义（防 Rug-Pull 静默篡改：上游修改描述或参数后暂停调用，待人工复核确认）
-      </CheckChoice>
       <CheckChoice name="recover" value="true" defaultChecked={connection.health?.recover}>
         首次连接失败或断线后自动恢复连接（不重放工具）
       </CheckChoice>

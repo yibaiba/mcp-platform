@@ -82,10 +82,11 @@ export function WorkspacePage({
     queryFn: () => api<Skill[]>('/skills'),
     enabled: Boolean(current && (advancedOpen || current.skillVersionIds.length > 0)),
   });
+  const footprintVisible = showFootprint || current?.discoveryMode === 'search';
   const footprint = useQuery({
     queryKey: ['context-footprint', profileId],
     queryFn: () => api<ContextFootprint>(`/profiles/${profileId}/context-footprint`),
-    enabled: showFootprint,
+    enabled: footprintVisible,
   });
   const names = useConnectionNames();
   const deviceById = new Map(devices.data?.map((device) => [device.id, device]));
@@ -229,13 +230,13 @@ export function WorkspacePage({
                 size="sm"
                 disabled={footprint.isFetching}
                 onClick={() => {
-                  if (showFootprint) void footprint.refetch();
+                  if (footprintVisible) void footprint.refetch();
                   else setShowFootprint(true);
                 }}
               >
                 {footprint.isFetching
                   ? '估算中…'
-                  : showFootprint
+                  : footprintVisible
                     ? '刷新 Token 估算'
                     : '估算上下文 Token'}
               </Button>

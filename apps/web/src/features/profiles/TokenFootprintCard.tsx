@@ -22,6 +22,8 @@ export function TokenFootprintCard({
     (footprint.full.tokens > 0
       ? Number(((savedTokens / footprint.full.tokens) * 100).toFixed(1))
       : 0);
+  const searchOverheadOnly =
+    footprint.mode === 'search' && savedTokens === 0 && footprint.exposed.tokens >= footprint.full.tokens;
   const exposedRatio =
     footprint.full.tokens > 0
       ? Math.min(
@@ -48,6 +50,8 @@ export function TokenFootprintCard({
           <Badge variant="secondary">
             节省 {savedTokens.toLocaleString()} tokens（{savedPercent}%）
           </Badge>
+        ) : footprint.mode === 'search' ? (
+          <Badge variant="outline">工具较少（含发现工具）</Badge>
         ) : (
           <Badge variant="outline">当前为全量暴露</Badge>
         )}
@@ -87,8 +91,9 @@ export function TokenFootprintCard({
           />
         </div>
         <p className="m-0 text-xs text-muted-foreground">
-          按本地 {footprint.encoding} 编码估算（约占完整目录的 {exposedRatio}
-          %），仅用于上下文开销参考，不代表模型账单。
+          {searchOverheadOnly
+            ? `当前仅授权 ${footprint.full.tools} 个工具，搜索模式固定附带 ${footprint.exposed.tools} 个发现工具；授权工具增多后将显著节省上下文（本地 ${footprint.encoding} 估算）。`
+            : `按本地 ${footprint.encoding} 编码估算（约占完整目录的 ${exposedRatio}%），仅用于上下文开销参考，不代表模型账单。`}
         </p>
         {footprint.mode !== 'search' && onOptimize ? (
           <div className="pt-1">

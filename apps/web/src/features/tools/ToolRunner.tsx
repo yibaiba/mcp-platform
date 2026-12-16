@@ -9,6 +9,8 @@ import { Button } from '../../components/ui/button.js';
 import { Hint } from '../../components/ui/tooltip.js';
 import { AlertTriangle, Check, Copy, History } from 'lucide-react';
 import { api, json, type Tool } from '../../lib/api.js';
+import { copyToClipboard } from '../../lib/clipboard.js';
+import { toast } from '../../components/shared/Toast.js';
 const AppHost = lazy(() =>
   import('../apps/AppHost.js').then((module) => ({ default: module.AppHost })),
 );
@@ -43,10 +45,10 @@ export function ToolRunner({
             size="icon-sm"
             aria-label="复制工具标识"
             onClick={() =>
-              void navigator.clipboard
-                .writeText(selected.id)
+              void copyToClipboard(selected.id)
                 .then(() => {
                   setCopied(true);
+                  toast.success('工具标识已复制');
                   setTimeout(() => setCopied(false), 1500);
                 })
                 .catch(() => setCopied(false))

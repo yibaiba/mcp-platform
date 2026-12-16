@@ -236,13 +236,13 @@ export default function ProfilesPage() {
               {drawer?.kind === 'create'
                 ? '新建 Agent'
                 : drawer?.kind === 'edit'
-                  ? `编辑：${drawer.profile.name}`
+                  ? `编辑：${drawerProfile?.name ?? drawer.profile.name}`
                   : drawer?.kind === 'access'
-                    ? `接入客户端 · ${drawer.profile.name}`
+                    ? `接入客户端 · ${drawerProfile?.name ?? drawer.profile.name}`
                     : drawer?.kind === 'catalog'
-                      ? `工具名称与描述 · ${drawer.profile.name}`
+                      ? `工具名称与描述 · ${drawerProfile?.name ?? drawer.profile.name}`
                       : drawer?.kind === 'discovery'
-                        ? `智能发现 · ${drawer.profile.name}`
+                        ? `智能发现 · ${drawerProfile?.name ?? drawer.profile.name}`
                         : ''}
             </SheetTitle>
             <SheetDescription>
@@ -265,9 +265,9 @@ export default function ProfilesPage() {
               onSaved={(profile) => setDrawer({ kind: 'access', profile, permissionsSaved: true })}
             />
           ) : null}
-          {drawer?.kind === 'access' ? (
+          {drawer?.kind === 'access' && drawerProfile ? (
             <ProfileAccess
-              profile={drawer.profile}
+              profile={drawerProfile}
               connectionId={connectionId}
               permissionsSaved={drawer.permissionsSaved}
               onIssued={setKey}
