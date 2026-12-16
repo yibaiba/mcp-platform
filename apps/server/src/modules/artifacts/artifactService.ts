@@ -3,7 +3,7 @@ import type { AccessService } from '../permissions/accessService.js';
 import { streamFinally } from '../mcp/gatewayStream.js';
 import { randomUUID } from 'node:crypto';
 import { and, eq, gt, desc, inArray } from 'drizzle-orm';
-import { artifacts, transfers, resultOriginals, type Database } from '@platform/db';
+import { artifacts, transfers, resultOriginals, profiles, type Database } from '@platform/db';
 import { z } from 'zod';
 import { digest, secretToken } from '../../shared/crypto.js';
 import { AppError, requireValue, errorMessage } from '../../shared/errors.js';
@@ -244,5 +244,48 @@ export class ArtifactService {
   }
   async attach(id: string, artifactId: string) {
     await this.deps.db.update(transfers).set({ artifactId }).where(eq(transfers.id, id));
+  }
+  async remove(ownerId: string, id: string) {
+    const [row] = await this.deps.db
+      .select({ id: artifacts.id })
+      .from(artifacts)
+      .where(and(eq(artifacts.id, id), eq(artifacts.ownerId, ownerId)));
+    requireValue(row);
+    const affectedProfileIds: string[] = [];
+    await this.deps.db.transaction(async (tx) => {
+      const ownerProfiles = await tx
+        .select({
+          id: profiles.id,
+          revision: profiles.revision,
+          artifactIds: profiles.artifactIds,
+          requestable: profiles.requestable,
+        })
+        .from(profiles)
+        .where(eq(profiles.ownerId, ownerId));
+      for (const profile of ownerProfiles) {
+        const hasGranted = profile.artifactIds.includes(id);
+        const hasRequestable = Boolean(profile.requestable?.artifactIds?.includes(id));
+        if (!hasGranted && !hasRequestable) continue;
+        affectedProfileIds.push(profile.id);
+        await tx
+          .update(profiles)
+          .set({
+            artifactIds: profile.artifactIds.filter((item) => item !== id),
+            requestable: profile.requestable
+              ? {
+                  ...profile.requestable,
+                  artifactIds: profile.requestable.artifactIds.filter((item) => item !== id),
+                }
+              : profile.requestable,
+            revision: profile.revision + 1,
+          })
+          .where(and(eq(profiles.id, profile.id), eq(profiles.ownerId, ownerId)));
+      }
+      await tx.delete(artifacts).where(and(eq(artifacts.id, id), eq(artifacts.ownerId, ownerId)));
+    });
+    await this.deps.files.remove(id);
+    await this.deps.access.changed();
+    for (const profileId of affectedProfileIds) await this.deps.changed(profileId);
+    return { deleted: true };
   }
 }

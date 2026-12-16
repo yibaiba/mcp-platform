@@ -119,7 +119,10 @@ export const connectionInput = z
     sensitiveArguments: z.array(z.number().int().nonnegative()).default([]),
     env: z.record(z.string(), z.string()).default({}),
     headers: z.record(z.string(), z.string()).default({}),
-    cwd: z.string().optional(),
+    cwd: z.preprocess(
+      (v) => (typeof v === 'string' && !v.trim() ? undefined : v),
+      z.string().optional(),
+    ),
     ssh: z
       .object({
         host: z

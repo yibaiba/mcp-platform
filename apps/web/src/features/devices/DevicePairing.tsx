@@ -245,9 +245,6 @@ export function DevicePairing({
 
 function findOnlineDevice(list: readonly Device[], pairing: PairingTicket): Device | undefined {
   return list.find(
-    (device) =>
-      !device.revoked &&
-      device.online &&
-      (!pairing.baselineIds.has(device.id) || device.name === pairing.name),
+    (device) => !device.revoked && device.online && !pairing.baselineIds.has(device.id),
   );
 }

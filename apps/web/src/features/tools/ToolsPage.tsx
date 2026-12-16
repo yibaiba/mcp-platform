@@ -136,7 +136,16 @@ export default function ToolsPage() {
         </Button>
       </div>
       {view === 'content' ? (
-        <ContentCatalog key={profileId} connectionNames={connectionNames} profileId={profileId} />
+        <ContentCatalog
+          key={profileId}
+          connectionNames={connectionNames}
+          connections={connections.data ?? []}
+          profileId={profileId}
+          connectionId={filters.connectionId}
+          deviceId={filters.deviceId}
+          q={filters.q}
+          onClearFilters={() => update({ connectionId: '', deviceId: '', q: '' })}
+        />
       ) : (
         <div className="tool-layout">
           <Card className="panel">
@@ -189,7 +198,13 @@ export default function ToolsPage() {
                   ) : (
                     <Button
                       variant="outline"
-                      render={<Link to={profileId ? '/profiles' : '/connections'} />}
+                      render={
+                        profileId ? (
+                          <Link to="/profiles" search={{ workspace: profileId }} />
+                        ) : (
+                          <Link to="/connections" />
+                        )
+                      }
                     >
                       {profileId ? '去授权' : '去添加连接'}
                     </Button>

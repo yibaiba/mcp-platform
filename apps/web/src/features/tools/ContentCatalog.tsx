@@ -1,18 +1,36 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, json, type ContentEntry } from '../../lib/api.js';
+import { api, json, type Connection, type ContentEntry } from '../../lib/api.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
-import { Code, Empty, Feedback, Field, Form, value } from '../../components/shared/Controls.js';
+import {
+  Code,
+  Empty,
+  Feedback,
+  Field,
+  Form,
+  ListSkeleton,
+  value,
+} from '../../components/shared/Controls.js';
 import { Disclosure } from '../../components/shared/Disclosure.js';
 
 export function ContentCatalog({
   connectionNames,
+  connections = [],
   profileId,
+  connectionId,
+  deviceId,
+  q,
+  onClearFilters,
 }: {
   connectionNames: Map<string, string>;
+  connections?: readonly Connection[];
   profileId?: string;
+  connectionId?: string;
+  deviceId?: string;
+  q?: string;
+  onClearFilters?: () => void;
 }) {
   const catalog = useQuery({
     queryKey: ['catalog', profileId],
@@ -23,13 +41,33 @@ export function ContentCatalog({
   });
   const [selected, setSelected] = useState<ContentEntry>();
   const [result, setResult] = useState<unknown>();
+  const connectionById = new Map(connections.map((item) => [item.id, item]));
+  const query = (q ?? '').trim().toLocaleLowerCase();
+  const filtered = (catalog.data ?? []).filter((entry) => {
+    if (connectionId && entry.connectionId !== connectionId) return false;
+    if (deviceId && connectionById.get(entry.connectionId)?.deviceId !== deviceId) return false;
+    if (!query) return true;
+    return [
+      entry.name,
+      entry.locator,
+      entry.definition.description,
+      connectionNames.get(entry.connectionId),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLocaleLowerCase()
+      .includes(query);
+  });
+  const hasFilters = Boolean(connectionId || deviceId || query);
   return (
     <section className="space-y-4" aria-label="提示词与资源">
       <Feedback error={catalog.error} />
       <div className="tool-layout">
         <Card className="panel">
-          {catalog.data?.length ? (
-            catalog.data.map((entry) => (
+          {catalog.isPending ? (
+            <ListSkeleton />
+          ) : filtered.length ? (
+            filtered.map((entry) => (
               <Button
                 key={entry.id}
                 className={`tool-option ${selected?.id === entry.id ? 'selected' : ''}`}
@@ -50,9 +88,23 @@ export function ContentCatalog({
                 <p>{entry.definition.description ?? entry.locator}</p>
               </Button>
             ))
-          ) : (
-            <Empty title="这个连接没有提供提示词或资源" />
-          )}
+          ) : catalog.isSuccess ? (
+            <Empty
+              variant={hasFilters && catalog.data.length ? 'filtered' : 'default'}
+              title={
+                hasFilters && catalog.data.length
+                  ? '当前筛选条件下没有匹配的提示词或资源'
+                  : '没有可用的提示词或资源'
+              }
+              action={
+                hasFilters && catalog.data.length && onClearFilters ? (
+                  <Button variant="ghost" onClick={onClearFilters}>
+                    清除筛选
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : null}
         </Card>
         <Card className="panel padded">
           {selected ? (

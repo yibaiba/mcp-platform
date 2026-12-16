@@ -16,6 +16,7 @@ export function artifactRoutes(service: ArtifactService) {
     ),
   );
   app.get('/:id/content', async (c) => service.download(owner(c), paramId(c)));
+  app.delete('/:id', async (c) => c.json(await service.remove(owner(c), paramId(c))));
   app.post('/transfers', async (c) => {
     const input = z
       .object({

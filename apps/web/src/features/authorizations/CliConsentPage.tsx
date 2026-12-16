@@ -1,6 +1,7 @@
 import { cliAuthorize } from '@platform/contracts';
 import { authClient } from '../../lib/auth-client.js';
 import { api, json } from '../../lib/api.js';
+import { PageHeader } from '../../components/shared/PageHeader.js';
 import { Card } from '../../components/ui/card.js';
 import { Action, Feedback } from '../../components/shared/Controls.js';
 export default function CliConsentPage() {
@@ -9,17 +10,22 @@ export default function CliConsentPage() {
   const parsed = cliAuthorize.safeParse(input);
   if (!parsed.success)
     return (
-      <Card className="panel padded">
-        <h1>CLI 授权请求无效</h1>
-        <Feedback error={new Error('请从 CLI 重新发起登录；回调、权限或 PKCE 参数无效。')} />
-      </Card>
+      <>
+        <PageHeader title="CLI 授权确认" />
+        <Card className="panel padded">
+          <h2>CLI 授权请求无效</h2>
+          <Feedback error={new Error('请从 CLI 重新发起登录；回调、权限或 PKCE 参数无效。')} />
+        </Card>
+      </>
     );
   const cancel = new URL(parsed.data.redirect_uri);
   cancel.searchParams.set('error', 'access_denied');
   cancel.searchParams.set('state', parsed.data.state);
   return (
-    <Card className="panel padded">
-      <h1>允许 CLI 管理平台</h1>
+    <>
+      <PageHeader title="CLI 授权确认" />
+      <Card className="panel padded">
+        <h2>允许 CLI 管理平台</h2>
       <p>
         平台：<strong>{window.location.origin}</strong>
       </p>
@@ -53,6 +59,7 @@ export default function CliConsentPage() {
       <a className="cancel-link" href={cancel.toString()}>
         拒绝授权
       </a>
-    </Card>
+      </Card>
+    </>
   );
 }

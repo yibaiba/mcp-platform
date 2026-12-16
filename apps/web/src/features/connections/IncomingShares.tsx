@@ -119,23 +119,6 @@ export function IncomingShares({ devices }: { devices: Device[] }) {
               >
                 {share.credentialMode === 'owner' ? '同步工具列表' : '连接 / 刷新工具列表'}
               </Action>
-              {share.credentialMode === 'independent' &&
-                share.transport !== 'stdio' &&
-                share.transport !== 'ssh-stdio' &&
-                share.source !== 'openapi' &&
-                share.source !== 'sftp' && (
-                  <Action
-                    action={async () =>
-                      setResult(
-                        await api(`/connections/${share.connectionId}/oauth/start`, {
-                          method: 'POST',
-                        }),
-                      )
-                    }
-                  >
-                    发起我的授权
-                  </Action>
-                )}
             </div>
           )}
           {share.credentialMode === 'independent' &&

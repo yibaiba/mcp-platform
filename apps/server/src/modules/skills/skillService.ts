@@ -1,5 +1,5 @@
 import { and, eq, desc, inArray } from 'drizzle-orm';
-import { skillVersions, installations, type Database } from '@platform/db';
+import { skillVersions, installations, profiles, type Database } from '@platform/db';
 import { validatePackage } from './packageService.js';
 import type { DeviceBroker } from '../devices/deviceBroker.js';
 import type { DeviceService } from '../devices/deviceService.js';
@@ -12,6 +12,7 @@ export class SkillService {
       broker: DeviceBroker;
       devices: DeviceService;
       profiles: ProfileService;
+      changed?: (profileId: string) => Promise<void>;
     },
   ) {}
   list(ownerId: string) {
@@ -131,5 +132,36 @@ export class SkillService {
         .where(eq(installations.id, id));
       throw error;
     }
+  }
+  async remove(ownerId: string, id: string) {
+    await this.version(ownerId, id);
+    const affectedProfileIds: string[] = [];
+    await this.deps.db.transaction(async (tx) => {
+      const ownerProfiles = await tx
+        .select({ id: profiles.id, revision: profiles.revision, skillVersionIds: profiles.skillVersionIds })
+        .from(profiles)
+        .where(eq(profiles.ownerId, ownerId));
+      for (const profile of ownerProfiles) {
+        if (!profile.skillVersionIds.includes(id)) continue;
+        affectedProfileIds.push(profile.id);
+        await tx
+          .update(profiles)
+          .set({
+            skillVersionIds: profile.skillVersionIds.filter((item) => item !== id),
+            revision: profile.revision + 1,
+          })
+          .where(and(eq(profiles.id, profile.id), eq(profiles.ownerId, ownerId)));
+      }
+      await tx
+        .delete(installations)
+        .where(and(eq(installations.ownerId, ownerId), eq(installations.versionId, id)));
+      await tx
+        .delete(skillVersions)
+        .where(and(eq(skillVersions.id, id), eq(skillVersions.ownerId, ownerId)));
+    });
+    if (this.deps.changed) {
+      for (const profileId of affectedProfileIds) await this.deps.changed(profileId);
+    }
+    return { deleted: true };
   }
 }

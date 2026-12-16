@@ -84,6 +84,16 @@ export function WorkspacePage({
     queryFn: () => api<Skill[]>('/skills'),
     enabled: Boolean(current && (advancedOpen || current.skillVersionIds.length > 0)),
   });
+  const permissionRequests = useQuery({
+    queryKey: ['permission-requests'],
+    queryFn: () => api<{ id: string; profileId: string; status: string }[]>('/permission-requests'),
+    enabled: Boolean(current),
+  });
+  const hasPendingApprovals = Boolean(
+    permissionRequests.data?.some(
+      (request) => request.profileId === profileId && request.status === 'pending',
+    ),
+  );
   const footprintVisible =
     showFootprint || current?.discoveryMode === 'search' || current?.discoveryMode === 'code';
   const footprint = useQuery({
@@ -293,13 +303,14 @@ export function WorkspacePage({
               </div>
             ) : null}
           </Card>
+          {hasPendingApprovals ? <ApprovalPanel profileId={profileId} /> : null}
           <Disclosure
             title="高级：临时授权、身份、可申请范围、任务与技术详情"
             open={advancedOpen}
             onOpenChange={setAdvancedOpen}
           >
             <div className="space-y-5">
-              <ApprovalPanel profileId={profileId} />
+              {!hasPendingApprovals ? <ApprovalPanel profileId={profileId} /> : null}
               <Card className="panel padded">
                 <h2>身份与运行位置</h2>
                 {connections.data

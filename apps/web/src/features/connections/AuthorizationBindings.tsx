@@ -45,7 +45,10 @@ export function AuthorizationBindings({
         <SelectControl
           value={selected}
           onValueChange={(v) => {
-            if (v) setSelected(v);
+            if (v) {
+              setSelected(v);
+              setImpact(undefined);
+            }
           }}
         >
           <SelectItem value="default">当前管理页面身份</SelectItem>
@@ -64,7 +67,10 @@ export function AuthorizationBindings({
           <Input
             value={scheme}
             placeholder="例如：oauth2"
-            onChange={(e) => setScheme(e.target.value)}
+            onChange={(e) => {
+              setScheme(e.target.value);
+              setImpact(undefined);
+            }}
           />
         </Field>
       ) : null}
@@ -85,8 +91,9 @@ export function AuthorizationBindings({
         <div className="row-actions">
           <Action
             invalidate={false}
+            disabled={selected === 'default'}
             action={async () => {
-              if (selected === 'default') throw new Error('请选择具体绑定');
+              if (selected === 'default') throw new Error('请先在上方选择一个具体绑定');
               setImpact(await api(`${root}/impact`));
             }}
           >
@@ -94,7 +101,7 @@ export function AuthorizationBindings({
           </Action>
           <Action
             danger
-            disabled={missingScheme}
+            disabled={missingScheme || selected === 'default' || !impact}
             confirmation={{
               title: '撤销此绑定的本地凭证？',
               description: '依赖该绑定的调用将无法继续。',

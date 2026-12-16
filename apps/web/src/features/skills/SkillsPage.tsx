@@ -6,7 +6,8 @@ import { SelectItem } from '../../components/ui/select.js';
 import { Input } from '../../components/ui/input.js';
 import { Button } from '../../components/ui/button.js';
 import { useState } from 'react';
-import { BookOpen, Upload } from 'lucide-react';
+import { BookOpen, Search, Upload } from 'lucide-react';
+import { toast } from '../../components/shared/Toast.js';
 import {
   Sheet,
   SheetContent,
@@ -18,6 +19,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { api, json, type Skill, type Profile, type Device } from '../../lib/api.js';
 import {
+  Action,
   Code,
   date,
   Empty,
@@ -34,6 +36,7 @@ export default function SkillsPage() {
   const [selected, setSelected] = useState<Skill>();
   const [result, setResult] = useState<unknown>();
   const [drawer, setDrawer] = useState<'import' | 'install'>();
+  const [search, setSearch] = useState('');
   const open = (next: 'import' | 'install', skill?: Skill) => {
     setResult(undefined);
     if (skill) setSelected(skill);
@@ -51,10 +54,58 @@ export default function SkillsPage() {
         }
       />
       <Feedback error={skills.error ?? profiles.error ?? devices.error} />
+      {skills.data?.length ? (
+        <div className="connection-filters" role="search" aria-label="搜索 Skill">
+          <div className="search-field">
+            <Search size={14} aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="搜索 Skill"
+              value={search}
+              placeholder="搜索 Skill 名称或摘要"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+      ) : null}
       <Card className="panel">
         {skills.isPending ? <ListSkeleton /> : null}
-        {skills.data?.length ? (
-          skills.data.map((skill) => (
+        {(() => {
+          const query = search.trim().toLocaleLowerCase();
+          const filtered =
+            skills.data?.filter((skill) =>
+              query ? `${skill.name} ${skill.digest}`.toLocaleLowerCase().includes(query) : true,
+            ) ?? [];
+          if (!skills.data?.length) {
+            return skills.isSuccess ? (
+              <Empty
+                icon={BookOpen}
+                title="还没有 Skill"
+                action={
+                  <Button variant="outline" onClick={() => open('import')}>
+                    导入 Skill
+                  </Button>
+                }
+              >
+                导入 ZIP 或 Git 固定版本，再安装到设备或通过 Skills over MCP 暴露给 Agent。
+              </Empty>
+            ) : null;
+          }
+          if (!filtered.length) {
+            return (
+              <Empty
+                variant="filtered"
+                icon={BookOpen}
+                title="没有匹配的 Skill"
+                action={
+                  <Button variant="outline" size="sm" onClick={() => setSearch('')}>
+                    清除搜索
+                  </Button>
+                }
+              />
+            );
+          }
+          return filtered.map((skill) => (
             <div className="row" key={skill.id}>
               <div className="grow">
                 <strong>{skill.name}</strong>
@@ -66,28 +117,31 @@ export default function SkillsPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                render={<a href={`/api/v1/skills/${skill.id}/export`} />}
+                render={<a href={`/api/v1/skills/${skill.id}/export`} download={`${skill.name}.zip`} />}
               >
                 导出包
               </Button>
               <Button variant="outline" size="sm" onClick={() => open('install', skill)}>
                 安装到设备
               </Button>
+              <Action
+                danger
+                variant="ghost"
+                confirmation={{
+                  title: `删除 Skill「${skill.name}」？`,
+                  description: '会同时从已引用该版本的 Agent 中解除授权，不影响已安装到本机的文件。',
+                  confirmLabel: '确认删除',
+                }}
+                action={async () => {
+                  await api(`/skills/${skill.id}`, { method: 'DELETE' });
+                  toast.success(`已删除 Skill「${skill.name}」`);
+                }}
+              >
+                删除
+              </Action>
             </div>
-          ))
-        ) : skills.isSuccess ? (
-          <Empty
-            icon={BookOpen}
-            title="还没有 Skill"
-            action={
-              <Button variant="outline" onClick={() => open('import')}>
-                导入 Skill
-              </Button>
-            }
-          >
-            导入 ZIP 或 Git 固定版本，再安装到设备。
-          </Empty>
-        ) : null}
+          ));
+        })()}
       </Card>
       <Sheet
         open={Boolean(drawer)}

@@ -4,10 +4,13 @@ import { CatalogEditor } from './CatalogEditor.js';
 import { WorkspacePage } from './WorkspacePage.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
+import { Input } from '../../components/ui/input.js';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
-import { Bot, ChevronRight, MoreHorizontal, Plus } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Bot, ChevronRight, MoreHorizontal, Plus, Search } from 'lucide-react';
+import { ConfirmDialog } from '../../components/shared/ConfirmDialog.js';
+import { toast } from '../../components/shared/Toast.js';
 import {
   Dialog,
   DialogContent,
@@ -68,6 +71,23 @@ export default function ProfilesPage() {
   const navigate = useNavigate({ from: '/profiles' });
   const [drawer, setDrawer] = useState<Drawer>();
   const [key, setKey] = useState<IssuedAccess>();
+  const [search, setSearch] = useState('');
+  const [deleting, setDeleting] = useState<Profile>();
+  const [deleteError, setDeleteError] = useState<Error | null>(null);
+  const queryClient = useQueryClient();
+  const handleDeleteProfile = async () => {
+    if (!deleting) return;
+    const target = deleting;
+    setDeleting(undefined);
+    setDeleteError(null);
+    try {
+      await api(`/profiles/${target.id}`, { method: 'DELETE' });
+      await queryClient.invalidateQueries();
+      toast.success(`已删除 Agent「${target.name}」`);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
   const drawerProfile =
     drawer && 'profile' in drawer
       ? (profiles.data?.find((item) => item.id === drawer.profile.id) ?? drawer.profile)
@@ -105,7 +125,14 @@ export default function ProfilesPage() {
         }
       />
       <Feedback
-        error={profiles.error ?? tools.error ?? keys.error ?? connections.error ?? catalog.error}
+        error={
+          deleteError ??
+          profiles.error ??
+          tools.error ??
+          keys.error ??
+          connections.error ??
+          catalog.error
+        }
       />
       {connectionId ? (
         <section className="mb-4 rounded-lg border bg-muted/30 p-4" aria-label="连接授权引导">
@@ -120,10 +147,60 @@ export default function ProfilesPage() {
           ) : null}
         </section>
       ) : null}
+      {profiles.data?.length ? (
+        <div className="connection-filters" role="search" aria-label="搜索 Agent">
+          <div className="search-field">
+            <Search size={14} aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="搜索 Agent"
+              value={search}
+              placeholder="搜索 Agent 名称或指令"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+      ) : null}
       <Card id="agent-configurations" className="panel scroll-mt-6">
         {profiles.isPending ? <ListSkeleton /> : null}
-        {profiles.data?.length ? (
-          profiles.data.map((profile) => {
+        {(() => {
+          const query = search.trim().toLocaleLowerCase();
+          const filteredProfiles =
+            profiles.data?.filter((profile) =>
+              query
+                ? `${profile.name} ${profile.instructions}`.toLocaleLowerCase().includes(query)
+                : true,
+            ) ?? [];
+          if (!profiles.data?.length) {
+            return profiles.isSuccess ? (
+              <Empty
+                icon={Bot}
+                title="还没有 Agent"
+                action={
+                  <Button variant="outline" onClick={() => setDrawer({ kind: 'create' })}>
+                    新建 Agent
+                  </Button>
+                }
+              >
+                选择允许使用的工具，再生成客户端接入配置。
+              </Empty>
+            ) : null;
+          }
+          if (!filteredProfiles.length) {
+            return (
+              <Empty
+                variant="filtered"
+                icon={Bot}
+                title="没有匹配的 Agent"
+                action={
+                  <Button variant="outline" size="sm" onClick={() => setSearch('')}>
+                    清除搜索
+                  </Button>
+                }
+              />
+            );
+          }
+          return filteredProfiles.map((profile) => {
             const activeKeys =
               keys.data?.filter((k) => k.profileId === profile.id && !k.revoked).length ?? 0;
             return (
@@ -202,25 +279,31 @@ export default function ProfilesPage() {
                     >
                       Agent 详情
                     </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onClick={() => setDeleting(profile)}
+                    >
+                      删除 Agent
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
             );
-          })
-        ) : profiles.isSuccess ? (
-          <Empty
-            icon={Bot}
-            title="还没有 Agent"
-            action={
-              <Button variant="outline" onClick={() => setDrawer({ kind: 'create' })}>
-                新建 Agent
-              </Button>
-            }
-          >
-            选择允许使用的工具，再生成客户端接入配置。
-          </Empty>
-        ) : null}
+          });
+        })()}
       </Card>
+      <ConfirmDialog
+        danger
+        open={Boolean(deleting)}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(undefined);
+        }}
+        title={`删除 Agent「${deleting?.name ?? ''}」？`}
+        description="将撤销该 Agent 的全部接入密钥与 OAuth 授权，已接入客户端会立即失效，此操作不可撤销。"
+        confirmLabel="确认删除"
+        onConfirm={() => void handleDeleteProfile()}
+      />
     </>
   );
   return (

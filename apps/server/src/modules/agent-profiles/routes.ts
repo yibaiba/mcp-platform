@@ -162,6 +162,20 @@ export function profileRoutes(deps: {
     await revokeKey(owner(c), paramId(c));
     return c.json({ revoked: true });
   });
+  app.delete('/:id', async (c) => {
+    const id = paramId(c);
+    const { credentialIds } = await deps.profiles.remove(owner(c), id);
+    for (const credentialId of credentialIds) {
+      await deps.profiles.discovery.invalidateCredential(credentialId);
+      await deps.gateway.revoke(credentialId);
+    }
+    await deps.access.changed();
+    await deps.connections.closeProfile(id);
+    await deps.gateway.permissionsChanged(id);
+    await deps.gateway.profileChanged(id);
+    await deps.pi.revokeProfile(id);
+    return c.json({ deleted: true });
+  });
   app.get('/:id', async (c) => c.json(await deps.profiles.owned(owner(c), paramId(c))));
   return app;
 }

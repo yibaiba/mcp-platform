@@ -94,10 +94,14 @@ function CallInformation({ call, names }: { call: Call; names: CallNames }) {
           查看工具
         </Link>
         {call.profileId ? (
-          <a href={`/profiles?workspace=${encodeURIComponent(call.profileId)}`}>Agent 详情</a>
+          <Link to="/profiles" search={{ workspace: call.profileId }}>
+            Agent 详情
+          </Link>
         ) : null}
         {call.taskId ? (
-          <a href={`/tasks?task=${encodeURIComponent(call.taskId)}`}>关联任务</a>
+          <Link to="/tasks" search={{ task: call.taskId }}>
+            关联任务
+          </Link>
         ) : null}
         {['running', 'waiting'].includes(call.status) ? (
           <Action action={() => api(`/calls/${call.id}/cancel`, { method: 'POST' })}>

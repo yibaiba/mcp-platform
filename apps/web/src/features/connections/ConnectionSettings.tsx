@@ -124,8 +124,8 @@ export function ConnectionSettings({
               target.command = value(data, 'command');
             if (value(data, 'args').trim() !== initialArgs.trim())
               target.args = parseArgumentLines(value(data, 'args'));
-            if (value(data, 'cwd') && value(data, 'cwd') !== (connection.cwd ?? ''))
-              target.cwd = value(data, 'cwd');
+            const nextCwd = value(data, 'cwd').trim();
+            if (nextCwd !== (connection.cwd ?? '')) target.cwd = nextCwd;
           }
           if (isSshStdio) {
             const knownHost = value(data, 'sshKnownHost').trim();
@@ -421,96 +421,7 @@ export function ConnectionSettings({
                     hint="已保存的值不会显示；不改就保留原值，点「替换值」可以重新填写。"
                   />
                 ) : null}
-                {isSftp ? (
-          <>
-            <SftpRiskBanner compact />
-            <Field label="允许访问的根目录白名单（rootDir）">
-              <Input
-                name="sftpRootDir"
-                defaultValue={connection.sftp?.rootDir}
-                required
-                autoComplete="off"
-              />
-            </Field>
-            <Field label="SSH 主机">
-              <Input
-                name="sftpHost"
-                defaultValue={connection.sftp?.host}
-                required
-                autoComplete="off"
-              />
-            </Field>
-            <Field label="SSH 端口">
-              <Input
-                name="sftpPort"
-                type="number"
-                min={1}
-                max={65535}
-                defaultValue={connection.sftp?.port ?? 22}
-                required
-              />
-            </Field>
-            <Field label="SSH 用户名">
-              <Input
-                name="sftpUsername"
-                defaultValue={connection.sftp?.username}
-                required
-                autoComplete="off"
-              />
-            </Field>
-            <Field label="单文件传输上限（MB）">
-              <Input
-                name="sftpMaxMb"
-                type="number"
-                min={1}
-                max={500}
-                defaultValue={Math.round((connection.sftp?.maxFileBytes ?? 50 * 1024 * 1024) / (1024 * 1024))}
-                required
-              />
-            </Field>
-            <Field
-              label="替换 SSH 私钥（可选）"
-              hint={
-                connection.sftp?.hasPrivateKey
-                  ? '已加密保存 SSH 私钥（不再明文回显）；留空保留原私钥，填写新私钥将整体替换。'
-                  : '请填写 PEM / OpenSSH 私钥。'
-              }
-            >
-              <Textarea
-                name="sftpPrivateKey"
-                rows={4}
-                spellCheck={false}
-                placeholder="留空保留已加密保存的原 SSH 私钥"
-              />
-            </Field>
-            <Field
-              label="远端主机公钥指纹（known_hosts）"
-              hint="留空时必须勾选下方「首次连接自动信任（TOFU）」。"
-            >
-              <Input
-                name="sftpKnownHost"
-                defaultValue={connection.sftp?.knownHost ?? ''}
-                placeholder="例如：10.0.0.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..."
-                autoComplete="off"
-              />
-            </Field>
-            <CheckChoice
-              name="sftpTrustFirstUse"
-              value="true"
-              defaultChecked={connection.sftp?.trustFirstUse}
-            >
-              未填写 known_hosts 时，首次连接自动信任主机指纹（TOFU，仅限可信内网）
-            </CheckChoice>
-            <CheckChoice
-              name="sftpReadOnly"
-              value="true"
-              defaultChecked={connection.sftp?.readOnly ?? true}
-            >
-              只读模式（勾选时仅开放 4 个只读工具；取消勾选后开放上传、建目录、重命名与删除单文件）
-            </CheckChoice>
-          </>
-        ) : null}
-        {usesCommand ? (
+                {usesCommand ? (
                   <KeyValueEditor
                     kind="env"
                     name="env"

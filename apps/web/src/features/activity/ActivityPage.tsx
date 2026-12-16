@@ -91,6 +91,12 @@ export default function ActivityPage() {
     setPreview(null);
     void navigate({ search: (previous) => ({ ...previous, callId: undefined, ...patch }) });
   };
+  const openCall = (callId: string) => {
+    void navigate({ search: (previous) => ({ ...previous, callId }) });
+  };
+  const closeCall = () => {
+    void navigate({ search: (previous) => ({ ...previous, callId: undefined }) });
+  };
   const total = stats.data?.reduce((sum, row) => sum + row.count, 0) ?? 0;
   const timed = stats.data?.filter((row) => row.meanDurationMs !== null) ?? [];
   const mean = timed.length
@@ -181,7 +187,7 @@ export default function ActivityPage() {
                   key={call.id}
                   call={call}
                   names={names}
-                  onOpen={() => update({ callId: call.id })}
+                  onOpen={() => openCall(call.id)}
                 />
               ))}
             </TableBody>
@@ -202,7 +208,7 @@ export default function ActivityPage() {
         <CallDetail
           id={filters.callId}
           names={names}
-          onClose={() => update({ callId: undefined })}
+          onClose={closeCall}
         />
       ) : null}
       {history.length || calls.data?.nextCursor ? (

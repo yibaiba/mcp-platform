@@ -14,8 +14,11 @@ import {
   tools,
   mcpEntries,
   accessKeys,
+  oauthCodes,
   oauthGrants,
   skillVersions,
+  installations,
+  handoffs,
   type Database,
 } from '@platform/db';
 import { catalogOptions, profileInput } from '@platform/contracts';
@@ -587,5 +590,35 @@ export class ProfileService {
         universe,
       )
     )[0];
+  }
+  async remove(ownerId: string, id: string) {
+    await this.owned(ownerId, id);
+    const keyRows = await this.db
+      .select({ id: accessKeys.id })
+      .from(accessKeys)
+      .where(and(eq(accessKeys.ownerId, ownerId), eq(accessKeys.profileId, id)));
+    const grantRows = await this.db
+      .select({ id: oauthGrants.id })
+      .from(oauthGrants)
+      .where(and(eq(oauthGrants.ownerId, ownerId), eq(oauthGrants.profileId, id)));
+    await this.db.transaction(async (tx) => {
+      await tx
+        .delete(installations)
+        .where(and(eq(installations.ownerId, ownerId), eq(installations.profileId, id)));
+      await tx
+        .delete(handoffs)
+        .where(and(eq(handoffs.ownerId, ownerId), eq(handoffs.targetProfileId, id)));
+      await tx
+        .delete(oauthCodes)
+        .where(and(eq(oauthCodes.ownerId, ownerId), eq(oauthCodes.profileId, id)));
+      await tx
+        .delete(oauthGrants)
+        .where(and(eq(oauthGrants.ownerId, ownerId), eq(oauthGrants.profileId, id)));
+      await tx.delete(profiles).where(and(eq(profiles.id, id), eq(profiles.ownerId, ownerId)));
+    });
+    return {
+      deleted: true,
+      credentialIds: [...keyRows.map((row) => row.id), ...grantRows.map((row) => row.id)],
+    };
   }
 }

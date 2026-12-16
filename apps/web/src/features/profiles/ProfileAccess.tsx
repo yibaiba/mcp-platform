@@ -47,8 +47,11 @@ export function ProfileAccess({
   const [preset, setPreset] = useClientPreset();
   const [auth, setAuth] = useState<ClientAuthMode>('oauth');
   const [confirmingKey, setConfirmingKey] = useState(false);
+  const [issuing, setIssuing] = useState(false);
   const [issueError, setIssueError] = useState<Error | null>(null);
   const issue = async (replace: boolean) => {
+    if (issuing) return;
+    setIssuing(true);
     setIssueError(null);
     try {
       const issued = await api<{ exports?: Export[]; revoked?: string[] }>(
@@ -61,6 +64,8 @@ export function ProfileAccess({
       onIssued({ ...issued, profileId: profile.id });
     } catch (error) {
       setIssueError(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      setIssuing(false);
     }
   };
   return (
@@ -97,7 +102,11 @@ export function ProfileAccess({
         {auth === 'oauth' ? (
           <>
             <p className="text-sm text-muted-foreground">
-              配置里只有地址，不含密钥。客户端第一次连接时会打开浏览器，登录平台后点「允许」即可；随时可在「授权」里撤销。
+              配置里只有地址，不含密钥。客户端第一次连接时会打开浏览器，登录平台后点「允许」即可；随时可在{' '}
+              <Link to="/authorizations" className="underline">
+                服务授权
+              </Link>{' '}
+              里撤销。
             </p>
             <OriginNotice platformOrigin={platformOrigin} />
             <Field label="MCP 地址">
@@ -119,11 +128,17 @@ export function ProfileAccess({
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-col gap-2">
-                  <Button onClick={() => void issue(true)}>撤销旧密钥并生成</Button>
-                  <Button variant="outline" onClick={() => void issue(false)}>
+                  <Button disabled={issuing} onClick={() => void issue(true)}>
+                    {issuing ? '正在生成…' : '撤销旧密钥并生成'}
+                  </Button>
+                  <Button variant="outline" disabled={issuing} onClick={() => void issue(false)}>
                     保留旧密钥，再生成一把
                   </Button>
-                  <Button variant="ghost" onClick={() => setConfirmingKey(false)}>
+                  <Button
+                    variant="ghost"
+                    disabled={issuing}
+                    onClick={() => setConfirmingKey(false)}
+                  >
                     取消
                   </Button>
                 </div>
@@ -131,9 +146,10 @@ export function ProfileAccess({
             ) : (
               <div>
                 <Button
+                  disabled={issuing}
                   onClick={() => (active?.length ? setConfirmingKey(true) : void issue(false))}
                 >
-                  生成接入密钥
+                  {issuing ? '正在生成…' : '生成接入密钥'}
                 </Button>
               </div>
             )}

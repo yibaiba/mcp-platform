@@ -31,6 +31,7 @@ export function skillRoutes(
     c.json(await service.import(owner(c), await gitImport(await c.req.json())), 201),
   );
   app.get('/:id', async (c) => c.json(await service.version(owner(c), paramId(c))));
+  app.delete('/:id', async (c) => c.json(await service.remove(owner(c), paramId(c))));
   app.get('/:id/export', async (c) => {
     const version = await service.version(owner(c), paramId(c));
     return new Response(

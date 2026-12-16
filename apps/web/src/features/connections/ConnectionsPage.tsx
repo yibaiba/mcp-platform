@@ -108,7 +108,8 @@ function SharedWithMe({
 }
 
 export default function ConnectionsPage() {
-  const isAdmin = useMe().data?.role === 'admin';
+  const me = useMe();
+  const isAdmin = me.data?.role === 'admin';
   const hash = useLocation({ select: (location) => location.hash });
   const navigate = useNavigate({ from: '/connections' });
   const [search, setSearch] = useState('');
@@ -147,6 +148,7 @@ export default function ConnectionsPage() {
       return;
     }
     if (hash === 'sftp') {
+      if (!me.isSuccess) return;
       setPreset(undefined);
       setAddTab(isAdmin ? 'sftp' : 'catalog');
       setShow(true);
@@ -157,7 +159,7 @@ export default function ConnectionsPage() {
       setSharesOpen(true);
       void navigate({ hash: '', replace: true });
     }
-  }, [hash, isAdmin, navigate]);
+  }, [hash, isAdmin, me.isSuccess, navigate]);
   async function connectCreated(created: { id: string }, authentication: ConnectorAuthentication) {
     setShow(false);
     const say = (message: string, error: Error | null = null) =>
@@ -198,6 +200,18 @@ export default function ConnectionsPage() {
     refetchInterval: (query) =>
       query.state.data?.some((connection) => connection.health?.recover) ? 5000 : false,
   });
+  useEffect(() => {
+    if (!hash.startsWith('connection-') || !connections.data?.length) return;
+    const targetId = hash.slice('connection-'.length);
+    if (!connections.data.some((connection) => connection.id === targetId)) return;
+    setSearch('');
+    setStatus('');
+    setLocation('');
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hash, connections.data]);
   const devices = useQuery({ queryKey: ['devices'], queryFn: () => api<Device[]>('/devices') });
   const deviceById = new Map(devices.data?.map((device) => [device.id, device]));
   const filtered = connections.data?.filter((connection) => {

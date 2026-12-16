@@ -265,7 +265,17 @@ export function createServices(db: Database, config: Config) {
     changed: (id) => gateway.permissionsChanged(id),
     catalog: (access) => requestCatalog({ db, profiles, connections, content }, access),
   });
-  const skills = new SkillService({ db, broker, devices, profiles });
+  const skills = new SkillService({
+    db,
+    broker,
+    devices,
+    profiles,
+    changed: async (id) => {
+      await access.changed();
+      await gateway.permissionsChanged(id);
+      await gateway.profileChanged(id);
+    },
+  });
   const gateway: Gateway = new Gateway({
     version: protocolVersion,
     webOrigin: config.WEB_ORIGIN,

@@ -119,6 +119,27 @@ export default function ConfigurationPage() {
               预览变更
             </Action>
             <Action
+              danger={(() => {
+                try {
+                  return (JSON.parse(text) as { mode?: unknown })?.mode === 'prune';
+                } catch {
+                  return false;
+                }
+              })()}
+              confirmation={(() => {
+                try {
+                  return (JSON.parse(text) as { mode?: unknown })?.mode === 'prune'
+                    ? {
+                        title: '确认以 prune 模式应用批量配置？',
+                        description:
+                          'prune 模式会删除该声明管理范围内已被移除的连接或 Agent，建议先点击「预览变更」确认影响范围。',
+                        confirmLabel: '确认应用并清理',
+                      }
+                    : undefined;
+                } catch {
+                  return undefined;
+                }
+              })()}
               action={async () => {
                 const result = await api<Manifest>('/config/manifests/apply', {
                   method: 'POST',
