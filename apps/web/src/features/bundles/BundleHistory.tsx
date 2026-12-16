@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api.js';
 import { Action, Feedback, Status } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 type History = {
   packages: {
     id: string;
@@ -42,7 +43,9 @@ export function BundleHistory() {
     <section aria-label="MCPB 安装历史" className="space-y-3">
       <h3>包与安装历史</h3>
       <Feedback error={query.error} />
-      <Action action={() => query.refetch()}>刷新安装记录</Action>
+      <Action invalidate={false} action={() => query.refetch()}>
+        刷新安装记录
+      </Action>
       <p>
         刷新页面后可在此查看结果。卸载会关闭连接并移除其 Agent
         授权；清理只删除平台文件，设备上的包文件仍保留。
@@ -71,7 +74,10 @@ export function BundleHistory() {
                 description:
                   '仅删除未被连接使用的平台包文件；设备上的文件会保留。清理后若需再次安装，必须重新上传。',
               }}
-              action={() => api(`/bundles/mcpb/${pkg.id}`, { method: 'DELETE' })}
+              action={async () => {
+                await api(`/bundles/mcpb/${pkg.id}`, { method: 'DELETE' });
+                toast.success(`已清理「${pkg.name}」未使用包文件`);
+              }}
             >
               清理未使用包文件
             </Action>
@@ -91,7 +97,7 @@ export function BundleHistory() {
                   </p>
                 </details>
                 {op.error ? <p role="alert">{op.error}</p> : null}
-                {op.connectionId && op.state !== 'running' ? (
+                {op.connectionId && op.state !== 'running' && op.state !== 'uninstalled' ? (
                   <Action
                     danger
                     confirmation={{
@@ -100,9 +106,10 @@ export function BundleHistory() {
                       description:
                         '将关闭此连接，移除其 Agent 授权及依赖此连接的 Skill 授权。包文件会保留，可单独清理。此操作无法撤销。',
                     }}
-                    action={() =>
-                      api(`/bundles/mcpb/operations/${op.id}/uninstall`, { method: 'POST' })
-                    }
+                    action={async () => {
+                      await api(`/bundles/mcpb/operations/${op.id}/uninstall`, { method: 'POST' });
+                      toast.success(`已卸载「${pkg.name}」连接`);
+                    }}
                   >
                     卸载此连接及授权
                   </Action>

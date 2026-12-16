@@ -5,12 +5,15 @@ import { authorizeConnection } from './authorizationFlow.js';
 export function AuthorizationButton({
   endpoint,
   onResult,
+  disabled,
 }: {
   endpoint: string;
   onResult: (result: unknown) => void;
+  disabled?: boolean;
 }) {
   return (
     <Action
+      disabled={disabled}
       action={async () => {
         onResult(undefined);
         onResult(

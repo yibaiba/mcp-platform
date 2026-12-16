@@ -51,6 +51,15 @@ export function authorizationRoutes(
         'OAUTH_NOT_APPLICABLE',
         'stdio 不使用上游 HTTP OAuth；请通过进程环境变量配置凭证',
       );
+    if (context.config.source === 'library')
+      throw new AppError('OAUTH_NOT_APPLICABLE', '内容库连接不使用上游 HTTP OAuth');
+    if (context.config.source === 'openapi')
+      throw new AppError(
+        'OAUTH_NOT_APPLICABLE',
+        'OpenAPI 连接请使用对应认证方案的 OAuth 接口进行授权',
+      );
+    if (!context.config.url)
+      throw new AppError('OAUTH_NOT_APPLICABLE', '当前连接由设备本地解析或未配置远程地址，不使用上游 HTTP OAuth');
     return context;
   }
   async function identityChanged(context: ConnectionContext) {

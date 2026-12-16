@@ -36,7 +36,9 @@ export function HandoffPanel({ taskId, artifacts }: { taskId: string; artifacts:
       query.state.data?.some(
         (item) =>
           item.sourceTaskId === taskId &&
-          !['completed', 'failed', 'cancelled', 'exported'].includes(item.status),
+          !['succeeded', 'completed', 'failed', 'cancelled', 'exported', 'unknown'].includes(
+            item.status,
+          ),
       )
         ? 3000
         : false,
@@ -68,7 +70,10 @@ export function HandoffPanel({ taskId, artifacts }: { taskId: string; artifacts:
             setPreview({
               selection: selected,
               result: await api('/handoffs/preview', { method: 'POST', body: json(selected) }),
-              key: crypto.randomUUID(),
+              key:
+                typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                  ? crypto.randomUUID()
+                  : `${Date.now()}-${Math.random()}`,
             });
           }}
         >

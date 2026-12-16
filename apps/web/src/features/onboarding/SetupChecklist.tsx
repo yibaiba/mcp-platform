@@ -47,7 +47,7 @@ export function SetupChecklist() {
   if (error) return <Feedback error={error} />;
   if (!loaded) return null;
   const status = setupStatus({
-    connections: connections.data,
+    connections: connections.data.filter((connection) => connection.source !== 'library'),
     profiles: profiles.data,
     keys: keys.data,
     oauthGrants: oauthGrants.data,

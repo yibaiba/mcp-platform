@@ -267,19 +267,21 @@ export function WorkspacePage({
               <ApprovalPanel profileId={profileId} />
               <Card className="panel padded">
                 <h2>身份与运行位置</h2>
-                {connections.data?.map((connection) => (
-                  <Disclosure
-                    key={connection.id}
-                    title={`${connection.name} · ${executionLocation(connection, deviceById)}`}
-                  >
-                    <IdentitySettings
-                      key={`${connection.id}:${current.revision}`}
-                      profile={current}
-                      connection={connection}
-                      location={executionLocation(connection, deviceById)}
-                    />
-                  </Disclosure>
-                ))}
+                {connections.data
+                  ?.filter((connection) => connection.source !== 'library')
+                  .map((connection) => (
+                    <Disclosure
+                      key={connection.id}
+                      title={`${connection.name} · ${executionLocation(connection, deviceById)}`}
+                    >
+                      <IdentitySettings
+                        key={`${connection.id}:${current.revision}`}
+                        profile={current}
+                        connection={connection}
+                        location={executionLocation(connection, deviceById)}
+                      />
+                    </Disclosure>
+                  ))}
               </Card>
               <Card className="panel padded">
                 <h2>可申请范围</h2>
@@ -317,10 +319,10 @@ export function WorkspacePage({
   );
 }
 
-const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_authorization']);
+const ACTIVE_TASK_STATUSES = new Set(['queued', 'running', 'waiting_authorization']);
 function WorkspaceTasks({ profileId }: { profileId: string }) {
   const tasks = useQuery({
-    queryKey: ['workspace-tasks', profileId],
+    queryKey: ['tasks'],
     queryFn: ({ signal }) =>
       api<{ id: string; profileId: string; prompt: string; status: string }[]>('/tasks', {
         signal,

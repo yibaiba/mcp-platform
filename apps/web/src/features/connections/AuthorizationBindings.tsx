@@ -28,8 +28,12 @@ export function AuthorizationBindings({
   const [impact, setImpact] = useState<unknown>();
   const [result, setResult] = useState<unknown>();
   const root = `/connections/${connectionId}${selected === 'default' ? '' : `/bindings/${selected}`}`;
+  const trimmedScheme = scheme.trim();
+  const missingScheme = source === 'openapi' && !trimmedScheme;
   const endpoint =
-    source === 'openapi' ? `${root}/openapi/oauth/${encodeURIComponent(scheme)}` : `${root}/oauth`;
+    source === 'openapi'
+      ? `${root}/openapi/oauth/${encodeURIComponent(trimmedScheme)}`
+      : `${root}/oauth`;
   return (
     <Disclosure title="服务授权绑定" defaultOpen={defaultOpen}>
       <Feedback error={bindings.error} />
@@ -53,13 +57,26 @@ export function AuthorizationBindings({
         </SelectControl>
       </Field>
       {source === 'openapi' ? (
-        <Field label="OpenAPI OAuth 方案名称">
-          <Input value={scheme} onChange={(e) => setScheme(e.target.value)} />
+        <Field
+          label="OpenAPI OAuth 方案名称"
+          hint="填写 OpenAPI 文档 components.securitySchemes 中定义的 OAuth 方案名称。"
+        >
+          <Input
+            value={scheme}
+            placeholder="例如：oauth2"
+            onChange={(e) => setScheme(e.target.value)}
+          />
         </Field>
       ) : null}
       <div className="row-actions">
-        <AuthorizationButton endpoint={endpoint} onResult={setResult} />
-        <Action action={async () => setResult(await api(endpoint))}>检查授权状态</Action>
+        <AuthorizationButton endpoint={endpoint} disabled={missingScheme} onResult={setResult} />
+        <Action
+          invalidate={false}
+          disabled={missingScheme}
+          action={async () => setResult(await api(endpoint))}
+        >
+          检查授权状态
+        </Action>
       </div>
       <Disclosure title="撤销授权（高级）">
         <p className="text-xs text-muted-foreground">
@@ -67,6 +84,7 @@ export function AuthorizationBindings({
         </p>
         <div className="row-actions">
           <Action
+            invalidate={false}
             action={async () => {
               if (selected === 'default') throw new Error('请选择具体绑定');
               setImpact(await api(`${root}/impact`));
@@ -76,6 +94,7 @@ export function AuthorizationBindings({
           </Action>
           <Action
             danger
+            disabled={missingScheme}
             confirmation={{
               title: '撤销此绑定的本地凭证？',
               description: '依赖该绑定的调用将无法继续。',

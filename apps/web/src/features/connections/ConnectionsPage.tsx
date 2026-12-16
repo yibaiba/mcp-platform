@@ -28,7 +28,7 @@ import {
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../../components/ui/tabs.js';
 import { api, type Connection, type Device } from '../../lib/api.js';
 import { Input } from '../../components/ui/input.js';
-import { Empty, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
+import { Empty, Feedback, ListSkeleton, statusText } from '../../components/shared/Controls.js';
 import { toast } from '../../components/shared/Toast.js';
 import { ConnectionForm } from './ConnectionForm.js';
 import type { ConnectOutcome } from './connectNow.js';
@@ -216,14 +216,26 @@ export default function ConnectionsPage() {
           <SelectControl aria-label="连接状态" value={status} onValueChange={setStatus}>
             <SelectItem value="">全部状态</SelectItem>
             <SelectItem value="connected">已连接</SelectItem>
+            <SelectItem value="sleeping">休眠中</SelectItem>
+            <SelectItem value="waiting_authorization">等待账号授权</SelectItem>
             <SelectItem value="disconnected">待连接</SelectItem>
             <SelectItem value="stopped">已停止</SelectItem>
             <SelectItem value="error">连接错误</SelectItem>
             {Array.from(new Set(connections.data.map((connection) => connection.status)))
-              .filter((value) => !['connected', 'disconnected', 'stopped', 'error'].includes(value))
+              .filter(
+                (value) =>
+                  ![
+                    'connected',
+                    'sleeping',
+                    'waiting_authorization',
+                    'disconnected',
+                    'stopped',
+                    'error',
+                  ].includes(value),
+              )
               .map((value) => (
                 <SelectItem key={value} value={value}>
-                  {value}
+                  {statusText(value)}
                 </SelectItem>
               ))}
           </SelectControl>

@@ -211,7 +211,9 @@ const Spinner = () => (
 const statusLabels: Record<string, string> = {
   connected: '已连接',
   disconnected: '待连接',
+  sleeping: '休眠中',
   stopped: '已停止',
+  uninstalled: '已卸载',
   error: '连接错误',
   succeeded: '成功',
   failed: '失败',

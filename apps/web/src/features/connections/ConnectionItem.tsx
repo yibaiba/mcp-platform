@@ -66,10 +66,15 @@ export function ConnectionItem({
   const [message, setMessage] = useState('');
   const [authorizationOpen, setAuthorizationOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const connected = connection.status === 'connected';
   const preset = connectorPresets.find((preset) => preset.id === connection.presetId);
   const publicService = preset?.authentication.length === 1 && preset.authentication[0] === 'none';
-  const supportsAuthorization = connection.transport !== 'stdio' && !publicService;
+  const supportsAuthorization =
+    connection.transport !== 'stdio' &&
+    !publicService &&
+    connection.source !== 'library' &&
+    (connection.source === 'openapi' || Boolean(connection.url));
   const root = `/connections/${connection.id}`;
   async function run(operation: Operation) {
     setBusy(operation.label);
@@ -261,6 +266,9 @@ export function ConnectionItem({
               <DropdownMenuItem variant="destructive" onClick={() => setStopping(true)}>
                 停止连接
               </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}>
+                删除连接
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -302,6 +310,21 @@ export function ConnectionItem({
         onConfirm={() => {
           setStopping(false);
           perform('stop', '停止连接');
+        }}
+      />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`删除「${connection.name}」？`}
+        description="将永久删除该连接、关联工具、共享与本地凭证，且无法恢复。"
+        confirmLabel="永久删除"
+        danger
+        onConfirm={() => {
+          setDeleting(false);
+          void run({
+            label: '删除连接',
+            action: () => api(root, { method: 'DELETE' }),
+          });
         }}
       />
       <Dialog open={authorizationOpen} onOpenChange={setAuthorizationOpen}>

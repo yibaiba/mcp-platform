@@ -371,6 +371,7 @@ export class ConnectionService {
       deviceOffline: Boolean(row.deviceId && !this.deps.devices.online(row.deviceId)),
       transport: value.transport,
       source: value.source ?? 'mcp',
+      deviceResourceId: value.deviceResourceId,
       registry: value.registry,
       identityMode: value.identityMode ?? 'shared',
       pinToolDefinitions: value.pinToolDefinitions ?? false,

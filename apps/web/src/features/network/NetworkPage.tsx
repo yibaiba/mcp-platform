@@ -1,14 +1,16 @@
 import { PageHeader } from '../../components/shared/PageHeader.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useDraftProtection } from '../../components/shared/useDraftProtection.js';
 import type { NetworkView } from '@platform/contracts';
 import { api, isForbidden, json } from '../../lib/api.js';
 import { Forbidden, QueryError, ListSkeleton } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 import { NetworkEditor } from './NetworkEditor.js';
 export default function NetworkPage() {
   const [dirty, setDirty] = useState(false);
   const protection = useDraftProtection(dirty);
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ['network-settings'],
     queryFn: () => api<NetworkView>('/admin/network-settings'),
@@ -21,9 +23,22 @@ export default function NetworkPage() {
       {query.data ? (
         <section className="panel network-panel p-5 sm:p-6">
           <NetworkEditor
+            key={query.data.revision}
             initial={query.data}
             onDirtyChange={setDirty}
-            save={(value) => api('/admin/network-settings', { method: 'PUT', body: json(value) })}
+            save={async (value) => {
+              const saved = await api<NetworkView>('/admin/network-settings', {
+                method: 'PUT',
+                body: json(value),
+              });
+              queryClient.setQueryData(['network-settings'], saved);
+              void Promise.all([
+                queryClient.invalidateQueries({ queryKey: ['version'] }),
+                queryClient.invalidateQueries({ queryKey: ['package-update'] }),
+              ]);
+              toast.success('网络与安装源设置已保存');
+              return saved;
+            }}
             check={() => api('/admin/network-settings/check', { method: 'POST' })}
           />
         </section>

@@ -31,4 +31,12 @@ export const callPhase = (phase?: string | null) =>
   phase ??
   '未记录';
 export const callEntry = (entry?: string | null) =>
-  ({ dashboard: '管理界面', mcp: '外部 MCP', pi: '内置 Pi' })[entry ?? ''] ?? entry ?? '未记录';
+  ({
+    dashboard: '管理界面',
+    gateway: '外部 MCP',
+    mcp: '外部 MCP',
+    rest: 'REST API',
+    pi: '内置 Pi',
+  })[entry ?? ''] ??
+  entry ??
+  '未记录';

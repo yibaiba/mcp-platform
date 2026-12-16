@@ -71,8 +71,8 @@ export type IncomingShare = {
   name: string;
   credentialMode: 'independent' | 'owner';
   status: string;
-  error?: string;
-  pendingReason?: string;
+  error?: string | null;
+  pendingReason?: string | null;
 };
 export type Connection = {
   /** User-set English tool-name prefix; null/absent uses the name-derived one. */
@@ -112,6 +112,7 @@ export type Connection = {
   transport: string;
   mode: string;
   deviceId: string | null;
+  deviceResourceId?: string;
   /** The connection's device is offline, so its tools cannot run until the connector is back. */
   deviceOffline?: boolean;
   status: string;

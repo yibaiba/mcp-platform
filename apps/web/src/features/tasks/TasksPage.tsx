@@ -31,7 +31,7 @@ type Task = {
   error: string | null;
   createdAt: string;
 };
-const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_authorization']);
+const ACTIVE_TASK_STATUSES = new Set(['queued', 'running', 'waiting_authorization']);
 export default function TasksPage() {
   const { task: selectedTaskId } = useSearch({ from: '/tasks' });
   const me = useMe();
@@ -122,7 +122,7 @@ export default function TasksPage() {
                   <Link className="grow" to="/tasks" search={{ task: task.id }}>
                     {task.prompt}
                   </Link>
-                  {task.status === 'running' ? (
+                  {['running', 'waiting_authorization'].includes(task.status) ? (
                     <Action
                       invalidate={[['tasks'], ['task', task.id]]}
                       action={() => api(`/tasks/${task.id}/cancel`, { method: 'POST' })}

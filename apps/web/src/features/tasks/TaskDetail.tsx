@@ -13,14 +13,14 @@ type Detail = {
   status: string;
   prompt: string;
   output: string;
-  error?: string;
+  error?: string | null;
   calls: Call[];
   artifacts: Artifact[];
   events: unknown[];
   interactions: unknown[];
-  handoffId?: string;
+  handoffId?: string | null;
 };
-const ACTIVE_STATUSES = new Set(['running', 'waiting_authorization']);
+const ACTIVE_STATUSES = new Set(['queued', 'running', 'waiting_authorization']);
 export function TaskDetail({ id }: { id: string }) {
   const query = useQueryClient();
   const task = useQuery({

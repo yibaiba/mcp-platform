@@ -36,10 +36,13 @@ export function ConnectionSettings({
   const advanced = useRef<HTMLDivElement>(null);
   const devices = useQuery({ queryKey: ['devices'], queryFn: () => api<Device[]>('/devices') });
   const deviceById = new Map(devices.data?.map((device) => [device.id, device]));
-  const usesUrl = connection.transport !== 'stdio' && connection.source !== 'openapi';
+  const deviceManaged = Boolean(connection.deviceResourceId);
+  const usesUrl =
+    !deviceManaged && connection.transport !== 'stdio' && connection.source !== 'openapi';
   const usesCommand =
-    connection.transport === 'stdio' ||
-    (connection.adapter === 'device' && connection.mode === 'managed');
+    !deviceManaged &&
+    (connection.transport === 'stdio' ||
+      (connection.adapter === 'device' && connection.mode === 'managed'));
   // Stored keys with masked values; the editors mount only once they are known, and send
   // nothing unless edited, so a failed load cannot change the stored maps.
   const keyValues = useQuery({
@@ -68,6 +71,12 @@ export function ConnectionSettings({
         <p className="break-all text-sm text-muted-foreground">
           {connectionLocation(connection, deviceById)}
         </p>
+        {deviceManaged ? (
+          <p className="text-xs text-muted-foreground">
+            此连接由设备本地配置同步；启动命令、地址与凭证请在对应设备的「管理本机 MCP /
+            Skills」中维护。
+          </p>
+        ) : null}
         {lastAttempt?.error ? (
           <div role="alert" className="attention stacked text-sm">
             <p className="m-0 font-medium">已保存，但没有连上</p>
