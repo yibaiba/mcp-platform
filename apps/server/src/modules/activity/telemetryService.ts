@@ -4,6 +4,7 @@ import type { ConnectionService } from '../mcp/connectionService.js';
 import type { ProfileService } from '../agent-profiles/profileService.js';
 import type { DeviceService } from '../devices/deviceService.js';
 import type { ShareService } from '../shares/shareService.js';
+import type { GuardrailsService } from '../guardrails/guardrailsService.js';
 import { discoveryTools } from '../discovery/tools.js';
 import { codeModeTool } from '../discovery/codeMode.js';
 
@@ -30,6 +31,14 @@ export type OverviewTelemetry = {
     meanDurationMs24h: number | null;
     p95DurationMs24h: number | null;
     activeCallsNow: number;
+  };
+  guardrails?: {
+    approvalEnabled: boolean;
+    dlpEnabled: boolean;
+    activeChannels: number;
+    pendingApprovals: number;
+    blockedCalls24h: number;
+    dlpRedactions24h: number;
   };
   tokens: {
     encoding: 'o200k_base';
@@ -123,6 +132,7 @@ export class OverviewTelemetryService {
       profiles: ProfileService;
       devices: DeviceService;
       shares: ShareService;
+      guardrails?: GuardrailsService;
     },
   ) {}
 
@@ -418,10 +428,14 @@ export class OverviewTelemetryService {
     );
 
     const connectedCount = upstreams.filter((u) => u.status === 'connected').length;
+    const guardrailsSummary = this.deps.guardrails
+      ? await this.deps.guardrails.metricsSummary(ownerId)
+      : undefined;
 
     return {
       generatedAt: new Date(now).toISOString(),
       windowHours: WINDOW_HOURS,
+      ...(guardrailsSummary ? { guardrails: guardrailsSummary } : {}),
       summary: {
         agentsCount: rawProfiles.length,
         optimizedAgentsCount,

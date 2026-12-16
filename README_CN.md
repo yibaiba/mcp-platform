@@ -23,10 +23,11 @@ MCP Platform 将**单容器自托管控制面**与**纯 Go 原生桌面连接器
 - **跨设备本地执行与内置 SFTP**：macOS / Windows / Linux 设备通过主动外连的 HMAC-SHA256 认证 WSS 隧道接入平台（无需暴露内网入站端口），也支持直连远端 Linux 的 **SSH Stdio** 与平台**内置 SFTP 文件传输 MCP**（零外部安装）。本地 stdio MCP、MCPB 扩展包与版本化 **Skills over MCP** 均可安全跨机运行；服务端默认关闭宿主机 stdio（`PLATFORM_STDIO_ENABLED=false`），开启后仅管理员可用并支持 Linux `bubblewrap` 沙箱隔离。
 - **零 Electron 原生桌面端**：无需部署服务端即可离线扫描、开关与管理本机各编辑器的 MCP 和 Skills；需要跨电脑调用或团队共享时，粘贴配对码即可接入。提供 6 架构原生安装包（`.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm`）。
 - **多源统一服务市场**：内置精选预设、官方 **MCP Registry** 与实时 **GitHub 插件市场**（默认接入 `cursor/plugins`，支持添加任意自定义 GitHub 仓库或 Registry 源），支持一键安装与 `cursor://` 深度链接导入。
-- **细粒度权限与防篡改治理**：
-  - 按工具、Prompt、Resource、Skill 版本和文件产物精细授权；支持团队共享连接（可选共享凭据或每人独立凭据）。
-  - 工具安全注解分级（`readOnly` / `additive` / `destructive` / `undeclared`）+ **防 Rug-Pull 工具定义锁定**（检测上游描述/Schema 静默变更，提供字段级 Diff 复核，开启锁定后未确认前阻断调用）。
-  - 用户审批的临时权限（审批与业务执行严格解耦；工具失败、断线与重启绝不隐式重放）。
+- **AI 工具安全防火墙（执行前审批 + 返回值 DLP + 飞书/钉钉/Slack 通知）**：
+  - **高危工具执行前人工审批防火墙**：命中破坏性/未声明安全等级或自定义通配符（如 `*delete*`、`sftp_write*`）的工具调用会在触达上游前自动暂停，支持概览页横幅与「工具 → 安全防火墙」一键放行/拦截（超时自动拒绝，绝不隐式重放）。
+  - **返回值敏感信息 DLP 自动脱敏**：在工具结果进入大模型上下文或落盘为产物前，自动检测并打码（或阻断）AWS 密钥、各类 API Token、PEM 私钥、JWT、数据库连接串、中国大陆身份证/手机号、Luhn 校验银行卡号及自定义正则；内置实时脱敏演练场。
+  - **多渠道实时告警**：内置飞书交互卡片（含官方签名校验）、钉钉 Markdown（含官方加签）、Slack Block Kit 与通用 Webhook，Webhook URL 与签名密钥均使用 AES-GCM 加密存储，支持页面一键发测试消息。
+  - 按工具、Prompt、Resource、Skill 版本和文件产物精细授权；团队共享连接（共享/独立凭据）；**防 Rug-Pull 工具定义锁定**与字段级 Diff 复核。
 - **完整 MCP 协议与扩展栈**：MCP 2026-07-28 与旧会话双栈、Form/URL Elicitation、沙箱隔离的 **MCP Apps (`AppBridge`)**、**OpenAPI 3.0/3.1 导入**、**MCP → OpenAPI 3.1 / REST** 反向发布（含幂等键与加密结果存储），以及 **14 种主流客户端配置一键导出**。
 
 ---
@@ -41,7 +42,7 @@ MCP Platform 将**单容器自托管控制面**与**纯 Go 原生桌面连接器
 | 跨电脑本地 stdio（WSS 隧道）+ SSH Stdio + 内置 SFTP | 不支持 | 不支持 | 不支持 | 不支持 | **全支持（Go CLI + 桌面端 + SFTP）** |
 | 零 Electron 原生跨平台桌面端 | 无 | 无 | 无 | 无 | **有（纯 Go `CGO_ENABLED=0`）** |
 | 版本化 Skills over MCP + 文件产物库 | 无 | 无 | 无 | 无 | **支持** |
-| 防 Rug-Pull 工具定义锁定与字段级 Diff 复核 | 无 | 无 | 部分 ACL | 无 | **支持** |
+| 防 Rug-Pull 锁定 + **高危工具执行前审批防火墙** + **DLP 脱敏** + 飞书/钉钉/Slack | 无 | 无 | 部分 ACL | 无 | **全支持（AI 安全防火墙）** |
 | 多源服务市场（官方 Registry + `cursor/plugins` + 自定义源） | 无 | 精选 | 无 | 无 | **支持** |
 | MCP Apps (`AppBridge`)、Elicitation 与 MCP ↔ OpenAPI 3.1 | 部分 | 部分 | 无 | 无 | **全支持** |
 | 团队共享（共享/独立凭据）+ 14 种客户端配置导出 | 手动 | 基础 | 商业版 | 基础 | **全支持（开源自托管）** |

@@ -1,5 +1,7 @@
 import type { PresentationService } from '../result-presentation/presentationService.js';
+import type { GuardrailsService } from '../guardrails/guardrailsService.js';
 import type { RuntimeMetrics } from '../activity/runtimeMetrics.js';
+import { toolAnnotations, toolSafety } from '@platform/contracts';
 import type { DiagnosticLogger } from '../activity/systemLogger.js';
 import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { randomUUID } from 'node:crypto';
@@ -48,6 +50,7 @@ export class InvocationService {
       db: Database;
       metrics: RuntimeMetrics;
       presentation: PresentationService;
+      guardrails?: GuardrailsService;
       logger: DiagnosticLogger;
       profiles: ProfileService;
       connections: ConnectionService;
@@ -227,6 +230,50 @@ export class InvocationService {
         assertVisibleArguments(current, input.arguments);
         const definition = parseTool(current.definition);
         validateToolValue({ tool: definition, field: 'inputSchema', value: input.arguments });
+        if (!continuation && this.deps.guardrails) {
+          const profileName = input.profileId
+            ? (await this.deps.profiles.owned(input.ownerId, input.profileId).catch(() => undefined))
+                ?.name
+            : undefined;
+          await this.deps.guardrails.evaluatePreCall({
+            ownerId: input.ownerId,
+            callId: id,
+            toolId: tool.id,
+            toolName: tool.name,
+            exposedName:
+              'exposedName' in current && typeof current.exposedName === 'string'
+                ? current.exposedName
+                : undefined,
+            connectionId: connection.id,
+            connectionName: connection.name,
+            profileId: input.profileId,
+            profileName,
+            safety: toolSafety(toolAnnotations(current.definition)),
+            entry: execution?.entry ?? 'dashboard',
+            arguments: input.arguments,
+            signal,
+            onWaiting: async () => {
+              await this.deps.db
+                .update(calls)
+                .set({
+                  status: 'waiting',
+                  phase: 'approval',
+                  revision: sql`${calls.revision} + 1`,
+                })
+                .where(and(eq(calls.id, id), eq(calls.status, 'running')));
+            },
+            onResumed: async () => {
+              await this.deps.db
+                .update(calls)
+                .set({
+                  status: 'running',
+                  phase: 'upstream',
+                  revision: sql`${calls.revision} + 1`,
+                })
+                .where(and(eq(calls.id, id), eq(calls.status, 'waiting')));
+            },
+          });
+        }
         budget.resume();
         this.deps.metrics.resume(id);
         const network = AbortSignal.any([
@@ -289,7 +336,26 @@ export class InvocationService {
             field: 'outputSchema',
             value: result.structuredContent,
           });
-        const displayed = scopeResult(connection.id, await present(result));
+        const guarded = this.deps.guardrails
+          ? await this.deps.guardrails.evaluatePostCall({
+              ownerId: input.ownerId,
+              callId: id,
+              toolName:
+                'exposedName' in current && typeof current.exposedName === 'string'
+                  ? current.exposedName
+                  : tool.name,
+              connectionName: connection.name,
+              profileName: input.profileId
+                ? (
+                    await this.deps.profiles
+                      .owned(input.ownerId, input.profileId)
+                      .catch(() => undefined)
+                  )?.name
+                : undefined,
+              result,
+            })
+          : result;
+        const displayed = scopeResult(connection.id, await present(guarded));
         const captured =
           execution?.entry === 'rest'
             ? displayed
@@ -304,6 +370,18 @@ export class InvocationService {
         await this.finish(id, result.isError ? 'tool_error' : 'succeeded');
         return captured;
       } catch (error) {
+        if (
+          error instanceof AppError &&
+          [
+            'GUARDRAIL_DENIED',
+            'GUARDRAIL_TIMEOUT',
+            'GUARDRAIL_ABORTED',
+            'GUARDRAIL_DLP_BLOCKED',
+          ].includes(error.code)
+        ) {
+          await this.finish(id, 'failed', `${error.code}: ${error.message}`);
+          throw error;
+        }
         const message =
           context.shareId && context.credentialScope?.ownerId !== input.ownerId
             ? '共享上游调用失败；请联系所有者检查授权或设备'

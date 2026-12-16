@@ -153,6 +153,7 @@ async function shutdown() {
     // Terminate long-lived SSE/MCP streams before draining HTTP server.close().
     services.events.close();
     services.logger.closeStreams();
+    services.guardrails.shutdown();
     await services.gateway.close();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());

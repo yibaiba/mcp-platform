@@ -53,7 +53,16 @@ export const sections: Section[] = [
       { to: '/devices', label: 'SSH 接入', search: { tab: 'ssh' } },
     ],
   },
-  { to: '/tools', label: '工具', icon: Wrench, match: ['/tools'] },
+  {
+    to: '/tools',
+    label: '工具',
+    icon: Wrench,
+    match: ['/tools'],
+    tabs: [
+      { to: '/tools', label: '工具目录' },
+      { to: '/tools', label: '安全防火墙', search: { tab: 'guardrails' } },
+    ],
+  },
   {
     to: '/profiles',
     label: 'Agent',

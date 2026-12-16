@@ -1,5 +1,6 @@
 import type { Connection, Device, Profile, Tool } from '../../lib/api.js';
 export type ToolSearch = {
+  tab?: 'guardrails';
   profileId?: string;
   connectionId?: string;
   deviceId?: string;
@@ -8,6 +9,7 @@ export type ToolSearch = {
 };
 export function parseToolSearch(search: Record<string, unknown>): ToolSearch {
   const result: ToolSearch = {};
+  if (search.tab === 'guardrails') result.tab = 'guardrails';
   for (const key of ['profileId', 'connectionId', 'deviceId', 'toolId', 'q'] as const) {
     const value = search[key];
     if (typeof value === 'string') result[key] = value;

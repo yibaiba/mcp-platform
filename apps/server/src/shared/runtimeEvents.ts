@@ -4,7 +4,7 @@ import { owner, type ApiEnv } from './http.js';
 
 type RuntimeEvent = Readonly<{
   ownerId: string;
-  kind: 'call' | 'task';
+  kind: 'call' | 'task' | 'guardrail_approval';
   id: string;
   status?: string;
   revision?: number;

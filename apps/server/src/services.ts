@@ -10,6 +10,7 @@ import { PackageUpdateService } from './modules/updates/packageService.js';
 import { NetworkService } from './modules/network/service.js';
 import { LocalService } from './modules/local/localService.js';
 import { PresentationService } from './modules/result-presentation/presentationService.js';
+import { GuardrailsService } from './modules/guardrails/guardrailsService.js';
 import { CliAuthService } from './modules/management-auth/cliAuthService.js';
 import { RuntimeMetrics } from './modules/activity/runtimeMetrics.js';
 import { HnswStore } from './modules/discovery/hnswStore.js';
@@ -234,8 +235,16 @@ export function createServices(db: Database, config: Config) {
     changed: (id) => gateway.permissionsChanged(id),
   });
   const interactions = new InteractionService({ db, vault, logger });
+  const guardrails = new GuardrailsService({
+    db,
+    vault,
+    events,
+    publicUrl: config.PUBLIC_URL,
+    fetch,
+  });
   const invocations: InvocationService = new InvocationService({
     presentation: new PresentationService({ artifacts, profiles }),
+    guardrails,
     metrics,
     logger,
     db,
@@ -358,7 +367,23 @@ export function createServices(db: Database, config: Config) {
     vectors: new VectorStore(db),
     hnsw: new HnswStore(db),
   });
-  connections.watchCatalog((ownerId) => manifests.schedule(ownerId));
+  connections.watchCatalog((ownerId) => {
+    manifests.schedule(ownerId);
+    void connections
+      .pendingToolReviews(ownerId)
+      .then((reviews) => {
+        const byConn = new Map<string, string[]>();
+        for (const r of reviews) {
+          const list = byConn.get(r.connectionName) ?? [];
+          list.push(r.name);
+          byConn.set(r.connectionName, list);
+        }
+        for (const [connectionName, toolNames] of byConn) {
+          guardrails.notifyRugPull(ownerId, { connectionName, toolNames });
+        }
+      })
+      .catch(() => {});
+  });
   const rest = new RestService({
     profiles,
     invocations,
@@ -449,6 +474,7 @@ export function createServices(db: Database, config: Config) {
     devices,
     apiOAuth,
     interactions,
+    guardrails,
     apps,
     frameTokens,
     sandboxOrigin,

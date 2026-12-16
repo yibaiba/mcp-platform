@@ -34,6 +34,7 @@ import {
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { SetupChecklist } from '../onboarding/SetupChecklist.js';
 import { TopologyDashboard } from './TopologyDashboard.js';
+import { PendingGuardrailBanner } from '../tools/GuardrailsPanel.js';
 import { brokenConnections, connectionsEmptyGuide } from '../onboarding/setupProgress.js';
 import { ToolDefinitionReview } from '../tools/ToolDefinitionReview.js';
 function StatTile({
@@ -211,6 +212,7 @@ export default function OverviewPage() {
           ])
         }
       />
+      <PendingGuardrailBanner />
       <ToolDefinitionReview />
       {pendingApprovals.length && firstApproval ? (
         <div className="attention" role="status">

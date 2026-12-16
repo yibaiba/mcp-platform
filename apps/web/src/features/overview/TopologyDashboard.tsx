@@ -44,6 +44,14 @@ export type OverviewTelemetry = {
     p95DurationMs24h: number | null;
     activeCallsNow: number;
   };
+  guardrails?: {
+    approvalEnabled: boolean;
+    dlpEnabled: boolean;
+    activeChannels: number;
+    pendingApprovals: number;
+    blockedCalls24h: number;
+    dlpRedactions24h: number;
+  };
   tokens: {
     encoding: 'o200k_base';
     referenceUsdPerMillion: number;
@@ -335,27 +343,44 @@ export function TopologyDashboard() {
 
         <div className="rounded-md border bg-background/60 p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
+            <Link
+              to="/tools"
+              search={{ tab: 'guardrails' }}
+              className="inline-flex items-center gap-1 hover:text-foreground"
+            >
               <ShieldCheck size={13} className="text-primary" aria-hidden="true" />
-              安全与防投毒护盾
-            </span>
-            {summary.pendingDriftCount > 0 ? (
+              安全防火墙与防投毒
+            </Link>
+            {(data.guardrails?.pendingApprovals ?? 0) > 0 ? (
+              <Badge variant="destructive" className="text-[10px]">
+                {data.guardrails?.pendingApprovals} 待审批
+              </Badge>
+            ) : summary.pendingDriftCount > 0 ? (
               <Badge variant="destructive" className="text-[10px]">
                 {summary.pendingDriftCount} 变更待审
               </Badge>
+            ) : data.guardrails?.approvalEnabled || data.guardrails?.dlpEnabled ? (
+              <Badge variant="default" className="text-[10px]">
+                防护中
+              </Badge>
             ) : (
               <Badge variant="secondary" className="text-[10px]">
-                正常
+                就绪
               </Badge>
             )}
           </div>
           <div className="mt-1.5 text-lg font-semibold tabular-nums">
-            {summary.toolsPinnedCount} 个指纹锁定
+            {data.guardrails &&
+            (data.guardrails.blockedCalls24h > 0 || data.guardrails.dlpRedactions24h > 0)
+              ? `拦截 ${data.guardrails.blockedCalls24h} · 脱敏 ${data.guardrails.dlpRedactions24h}`
+              : `${summary.toolsPinnedCount} 个指纹锁定`}
           </div>
           <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
             {summary.pendingDriftCount > 0
               ? '检测到上游工具定义漂移，请及时审核'
-              : '权限隔离 · 无隐式重放 · Rug-Pull 校验就绪'}
+              : data.guardrails
+                ? `审批${data.guardrails.approvalEnabled ? '开' : '关'} · DLP ${data.guardrails.dlpEnabled ? '开' : '关'} · 告警通道 ${data.guardrails.activeChannels}`
+                : '权限隔离 · 无隐式重放 · Rug-Pull 校验就绪'}
           </p>
         </div>
       </div>

@@ -18,10 +18,16 @@ export function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void })
     queryFn: () => api<{ id: string; status: string }[]>('/permission-requests'),
     staleTime: 30_000,
   });
+  const pendingGuardrails = useQuery({
+    queryKey: ['guardrails-approvals'],
+    queryFn: () => api<{ id: string }[]>('/guardrails/approvals'),
+    refetchInterval: 5_000,
+  });
   const reviewCount = pendingReviews.data?.length ?? 0;
+  const guardrailCount = pendingGuardrails.data?.length ?? 0;
   const approvalCount =
     pendingApprovals.data?.filter((item) => item.status === 'pending').length ?? 0;
-  const totalAttention = reviewCount + approvalCount;
+  const totalAttention = reviewCount + approvalCount + guardrailCount;
 
   return (
     <nav
@@ -41,7 +47,11 @@ export function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void })
         const Icon = section.icon;
         const active = current?.to === section.to;
         const count =
-          section.to === '/tools' ? reviewCount : section.to === '/' ? totalAttention : 0;
+          section.to === '/tools'
+            ? reviewCount + guardrailCount
+            : section.to === '/'
+              ? totalAttention
+              : 0;
         return (
           <Link
             key={section.to}

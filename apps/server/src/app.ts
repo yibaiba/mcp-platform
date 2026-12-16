@@ -54,6 +54,7 @@ import { disableUserRuntime } from './modules/users/userRuntime.js';
 import { activityRoutes } from './modules/activity/routes.js';
 import { OverviewTelemetryService } from './modules/activity/telemetryService.js';
 import { overviewTelemetryRoutes } from './modules/activity/telemetryRoutes.js';
+import { guardrailsRoutes } from './modules/guardrails/routes.js';
 import { logRoutes } from './modules/activity/logRoutes.js';
 import { metricsRoutes } from './modules/activity/metrics.js';
 import { requestLogging } from './modules/activity/requestLogging.js';
@@ -311,9 +312,11 @@ export function createApp(deps: {
         profiles: s.profiles,
         devices: s.devices,
         shares: s.shares,
+        guardrails: s.guardrails,
       }),
     ),
   );
+  app.route('/api/v1/guardrails', guardrailsRoutes(s.guardrails));
   app.route('/api/v1/admin/logs', logRoutes({ db, logs: s.logs, logger: s.logger }));
   app.route(
     '/api/v1/connections',

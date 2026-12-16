@@ -11,6 +11,7 @@ import { ContentCatalog } from './ContentCatalog.js';
 import { ToolFilters } from './ToolFilters.js';
 import { ToolRunner } from './ToolRunner.js';
 import { ToolDefinitionReview } from './ToolDefinitionReview.js';
+import { GuardrailsPanel } from './GuardrailsPanel.js';
 import { executionLocation, filterTools, identityLabel, type ToolSearch } from './toolCatalog.js';
 import { useConnectionNames } from '../connections/useConnectionNames.js';
 export default function ToolsPage() {
@@ -72,6 +73,17 @@ export default function ToolsPage() {
   const [view, setView] = useState<'tools' | 'content'>('tools');
   const update = (patch: ToolSearch) =>
     void navigate({ replace: true, search: (previous) => ({ ...previous, ...patch }) });
+  if (filters.tab === 'guardrails') {
+    return (
+      <>
+        <PageHeader
+          title="工具"
+          info="配置高危工具执行前人工审批防火墙、返回值 DLP 敏感信息脱敏与飞书/钉钉/Slack 实时通知。"
+        />
+        <GuardrailsPanel />
+      </>
+    );
+  }
   return (
     <>
       <PageHeader title="工具" info="切换工具或测试身份会取消未完成的请求。" />

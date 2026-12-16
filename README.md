@@ -23,10 +23,11 @@ MCP Platform combines a **single-container self-hosted control plane** with a **
 - **Cross-Device Local Execution & Built-in SFTP**: Pair macOS, Windows, and Linux machines over outbound HMAC-SHA256 authenticated WSS (no inbound firewall ports needed), or connect remote Linux hosts directly via **SSH Stdio** and the **built-in SFTP MCP server** (zero external MCP install needed). Run local stdio MCP servers, MCPB bundles, and versioned **Skills over MCP** while keeping `PLATFORM_STDIO_ENABLED` off by default on the server (with optional Linux `bubblewrap` sandboxing).
 - **Native Go Desktop Connector**: Works offline out of the box to scan and manage local MCP servers, Skills, and config sources across editors; pair with your server anytime for remote routing and team sync. Native `.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm` installers for 6 targets (`darwin`/`linux`/`windows` × `amd64`/`arm64`).
 - **Unified Multi-Source Marketplace**: Browse curated presets, the official **MCP Registry**, and live **GitHub Plugin Marketplaces** (including `cursor/plugins` out of the box, plus any custom GitHub repo or Registry URL) with one-click install and `cursor://` deeplink import.
-- **Security & Governance Built In**:
-  - Per-tool, Prompt, Resource, Skill-version, and Artifact authorization; team connection sharing with shared or per-member independent credentials.
-  - Tool safety classification (`readOnly` / `additive` / `destructive` / `undeclared`) + **Anti-Rug-Pull tool definition pinning** with field-level diff review.
-  - User-approved temporary permissions (approval strictly decoupled from execution; never silently replays failed or disconnected tool calls).
+- **AI Tool Security Guardrails (Firewall + DLP + Webhooks)**:
+  - **Pre-execution human approval firewall**: Pause destructive, undeclared, or wildcard-matched tool calls *before* they reach any upstream MCP server; approve or deny in 1 click from the Overview banner or `/tools?tab=guardrails` (with strict timeout & zero silent replay).
+  - **Response DLP auto-redaction**: Automatically scan and mask (or block) AWS keys, API tokens, PEM private keys, JWTs, DB URIs, phone/ID numbers, Luhn-verified payment cards, and custom regexes in tool outputs before they reach the LLM or artifact vault.
+  - **Feishu / DingTalk / Slack / Custom Webhook alerts**: Signed real-time interactive cards (Feishu HMAC, DingTalk timestamp+sign, Slack Block Kit) stored encrypted with AES-GCM at rest.
+  - Per-tool, Prompt, Resource, Skill-version, and Artifact authorization; team connection sharing with shared or per-member independent credentials; **Anti-Rug-Pull tool definition pinning** with field-level diff review.
 - **Full MCP Protocol Stack**: Dual-stack MCP (`2026-07-28` + legacy), Form/URL Elicitation, sandboxed **MCP Apps (`AppBridge`)**, **OpenAPI 3.0/3.1 import**, **MCP → OpenAPI 3.1 / REST** export with idempotency, and **14 client config presets**.
 
 ---
@@ -41,7 +42,7 @@ MCP Platform combines a **single-container self-hosted control plane** with a **
 | Cross-device local stdio via WSS tunnel + SSH Stdio + built-in SFTP | No | No | No | No | **Yes (Go CLI + Native Desktop + SFTP)** |
 | Zero-Electron native desktop manager | No | No | No | No | **Yes (`CGO_ENABLED=0` Go)** |
 | Versioned Skills over MCP + Artifact Vault | No | No | No | No | **Yes** |
-| Anti-Rug-Pull tool definition pinning & field-level diff review | No | No | Partial ACL | No | **Yes** |
+| Anti-Rug-Pull pinning, **Pre-call Approval Firewall**, **Response DLP** & Feishu/DingTalk/Slack | No | No | Partial ACL | No | **Yes (Full Guardrails)** |
 | Multi-source Market (Official Registry + `cursor/plugins` + custom GitHub) | No | Curated | No | No | **Yes** |
 | MCP Apps (`AppBridge`), Elicitation & MCP ↔ OpenAPI 3.1 | Partial | Partial | No | No | **Yes** |
 | Team sharing (shared & independent credentials) + 14 client presets | Manual | Basic | Enterprise | Basic | **Yes (Open-source)** |
