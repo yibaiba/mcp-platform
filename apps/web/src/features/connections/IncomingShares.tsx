@@ -40,13 +40,17 @@ export function IncomingShares({ devices }: { devices: Device[] }) {
             <strong className="grow">{share.name}</strong>
             {share.status === 'pending' ? (
               <span role="status">待配置</span>
+            ) : share.credentialMode === 'owner' && share.status === 'disconnected' ? (
+              <Status value="disconnected" label="待同步目录" />
             ) : (
               <Status value={share.status} />
             )}
           </div>
           <p>
             {share.credentialMode === 'owner'
-              ? '所有者已允许使用其凭证或设备服务。'
+              ? share.status === 'disconnected'
+                ? '所有者已允许使用其凭证或设备服务，点击「同步工具列表」即可使用所有者已建立的连接。'
+                : '所有者已允许使用其凭证或设备服务。'
               : '使用你自己的凭证和运行位置。'}{' '}
             仅能使用所有者授权的工具和内容。
             {share.teamShareId ? ' 来自全员共享。' : ''}
@@ -113,10 +117,11 @@ export function IncomingShares({ devices }: { devices: Device[] }) {
                   )
                 }
               >
-                连接 / 刷新工具列表
+                {share.credentialMode === 'owner' ? '同步工具列表' : '连接 / 刷新工具列表'}
               </Action>
               {share.credentialMode === 'independent' &&
                 share.transport !== 'stdio' &&
+                share.transport !== 'ssh-stdio' &&
                 share.source !== 'openapi' && (
                   <Action
                     action={async () =>
@@ -134,7 +139,8 @@ export function IncomingShares({ devices }: { devices: Device[] }) {
           )}
           {share.credentialMode === 'independent' &&
             share.status !== 'pending' &&
-            share.transport !== 'stdio' && (
+            share.transport !== 'stdio' &&
+            share.transport !== 'ssh-stdio' && (
               <AuthorizationBindings
                 connectionId={share.connectionId}
                 source={share.source ?? 'mcp'}

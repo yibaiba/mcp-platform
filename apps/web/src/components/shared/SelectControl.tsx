@@ -12,6 +12,7 @@ type SelectControlProps = {
   children: ReactNode;
   'aria-describedby'?: string;
   'aria-label'?: string;
+  'aria-labelledby'?: string;
   className?: string;
 };
 export function SelectControl({
@@ -20,6 +21,7 @@ export function SelectControl({
   onValueChange,
   'aria-describedby': description,
   'aria-label': label,
+  'aria-labelledby': labelledBy,
   className,
   ...props
 }: SelectControlProps) {
@@ -40,6 +42,7 @@ export function SelectControl({
         id={id}
         aria-describedby={description}
         aria-label={label}
+        aria-labelledby={label ? undefined : labelledBy}
         className={className ?? 'w-full'}
       >
         <SelectValue>

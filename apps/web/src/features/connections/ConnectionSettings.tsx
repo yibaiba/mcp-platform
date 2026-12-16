@@ -4,6 +4,7 @@ import type { Connection } from '../../lib/api.js';
 import { api, json } from '../../lib/api.js';
 import { Feedback, Field, Form, Status, value } from '../../components/shared/Controls.js';
 import { Input } from '../../components/ui/input.js';
+import { Textarea } from '../../components/ui/textarea.js';
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { CheckChoice } from '../../components/shared/CheckChoice.js';
@@ -18,6 +19,7 @@ import { connectionLocation, connectionNextStep } from './connectionHints.js';
 import { parseJsonObject } from './jsonField.js';
 import { ToolPrefixField } from './ToolPrefixField.js';
 import { KeyValueEditor, readKeyValues } from './KeyValueEditor.js';
+import { SshStdioRiskBanner } from './SshStdioRiskBanner.js';
 export function ConnectionSettings({
   connection,
   onSaved,
@@ -37,11 +39,16 @@ export function ConnectionSettings({
   const devices = useQuery({ queryKey: ['devices'], queryFn: () => api<Device[]>('/devices') });
   const deviceById = new Map(devices.data?.map((device) => [device.id, device]));
   const deviceManaged = Boolean(connection.deviceResourceId);
+  const isSshStdio = connection.transport === 'ssh-stdio';
   const usesUrl =
-    !deviceManaged && connection.transport !== 'stdio' && connection.source !== 'openapi';
+    !deviceManaged &&
+    connection.transport !== 'stdio' &&
+    !isSshStdio &&
+    connection.source !== 'openapi';
   const usesCommand =
     !deviceManaged &&
     (connection.transport === 'stdio' ||
+      isSshStdio ||
       (connection.adapter === 'device' && connection.mode === 'managed'));
   // Stored keys with masked values; the editors mount only once they are known, and send
   // nothing unless edited, so a failed load cannot change the stored maps.
@@ -115,6 +122,21 @@ export function ConnectionSettings({
               target.args = parseArgumentLines(value(data, 'args'));
             if (value(data, 'cwd') && value(data, 'cwd') !== (connection.cwd ?? ''))
               target.cwd = value(data, 'cwd');
+          }
+          if (isSshStdio) {
+            const knownHost = value(data, 'sshKnownHost').trim();
+            const trustFirstUse = data.has('sshTrustFirstUse');
+            if (!knownHost && !trustFirstUse)
+              throw new Error('请填写远端主机公钥指纹（known_hosts），或勾选首次连接自动信任（TOFU）');
+            const newPrivateKey = value(data, 'sshPrivateKey').trim();
+            target.ssh = {
+              host: value(data, 'sshHost').trim(),
+              port: Number(value(data, 'sshPort') || '22'),
+              username: value(data, 'sshUsername').trim(),
+              ...(newPrivateKey ? { privateKey: newPrivateKey } : {}),
+              ...(knownHost ? { knownHost } : {}),
+              trustFirstUse,
+            };
           }
           // Untouched editors send nothing, so the stored maps stay exactly as they were.
           const env = usesCommand ? readKeyValues(data, 'env') : undefined;
@@ -194,14 +216,75 @@ export function ConnectionSettings({
             <Input name="url" type="url" defaultValue={connection.url} required />
           </Field>
         ) : null}
+        {isSshStdio ? (
+          <>
+            <SshStdioRiskBanner compact />
+            <Field label="SSH 主机">
+              <Input name="sshHost" defaultValue={connection.ssh?.host} required autoComplete="off" />
+            </Field>
+            <Field label="SSH 端口">
+              <Input
+                name="sshPort"
+                type="number"
+                min={1}
+                max={65535}
+                defaultValue={connection.ssh?.port ?? 22}
+                required
+              />
+            </Field>
+            <Field label="SSH 用户名">
+              <Input
+                name="sshUsername"
+                defaultValue={connection.ssh?.username}
+                required
+                autoComplete="off"
+              />
+            </Field>
+            <Field
+              label="替换 SSH 私钥（可选）"
+              hint={
+                connection.ssh?.hasPrivateKey
+                  ? '已加密保存 SSH 私钥（不再明文回显）；留空保留原私钥，填写新私钥将整体替换。'
+                  : '请填写 PEM / OpenSSH 私钥。'
+              }
+            >
+              <Textarea
+                name="sshPrivateKey"
+                rows={4}
+                spellCheck={false}
+                placeholder="留空保留已加密保存的原 SSH 私钥"
+              />
+            </Field>
+            <Field
+              label="远端主机公钥指纹（known_hosts）"
+              hint="留空时必须勾选下方「首次连接自动信任（TOFU）」。"
+            >
+              <Input
+                name="sshKnownHost"
+                defaultValue={connection.ssh?.knownHost ?? ''}
+                placeholder="例如：10.0.0.15 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..."
+                autoComplete="off"
+              />
+            </Field>
+            <CheckChoice
+              name="sshTrustFirstUse"
+              value="true"
+              defaultChecked={connection.ssh?.trustFirstUse}
+            >
+              未填写 known_hosts 时，首次连接自动信任主机指纹（TOFU，不推荐用于公网）
+            </CheckChoice>
+          </>
+        ) : null}
         {usesCommand ? (
           <>
             <Field
               label="启动命令"
               hint={
-                connection.adapter === 'device'
-                  ? '命令在所选设备上运行；该设备必须已安装程序。'
-                  : '命令在平台服务器上运行。'
+                isSshStdio
+                  ? '命令通过 SSH 在目标远端主机上运行；该主机必须已安装对应程序。'
+                  : connection.adapter === 'device'
+                    ? '命令在所选设备上运行；该设备必须已安装程序。'
+                    : '命令在平台服务器上运行。'
               }
             >
               <Input name="command" defaultValue={connection.command} required />

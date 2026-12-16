@@ -55,9 +55,10 @@ export class ManagedStdioTransport implements Transport {
   async start() {
     if (this.child) throw new Error('托管进程已启动');
     const windows = process.platform === 'win32';
+    const goArch = process.arch === 'x64' ? 'amd64' : process.arch;
     const host =
       process.env.MCP_PROCESS_HOST ??
-      resolve('connector/bin', `connector-windows-${process.arch}.exe`);
+      resolve('connector/bin', `connector-windows-${goArch}.exe`);
     const command = windows ? host : this.options.command;
     const args = windows
       ? [

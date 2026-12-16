@@ -72,6 +72,7 @@ export function ConnectionItem({
   const publicService = preset?.authentication.length === 1 && preset.authentication[0] === 'none';
   const supportsAuthorization =
     connection.transport !== 'stdio' &&
+    connection.transport !== 'ssh-stdio' &&
     !publicService &&
     connection.source !== 'library' &&
     (connection.source === 'openapi' || Boolean(connection.url));

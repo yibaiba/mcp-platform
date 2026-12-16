@@ -25,7 +25,8 @@ export default function SshAccesses() {
         c.adapter === 'direct' &&
         c.source === 'mcp' &&
         c.mode === 'existing' &&
-        c.transport !== 'stdio',
+        c.transport !== 'stdio' &&
+        c.transport !== 'ssh-stdio',
     ) ?? [];
   return (
     <Card className="panel padded">

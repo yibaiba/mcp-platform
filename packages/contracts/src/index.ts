@@ -111,7 +111,7 @@ export const connectionInput = z
       .string()
       .regex(/^[0-9a-f]{64}$/)
       .optional(),
-    transport: z.enum(['http', 'sse', 'stdio']),
+    transport: z.enum(['http', 'sse', 'stdio', 'ssh-stdio']),
     mode: z.enum(['existing', 'managed']),
     url: httpUrl.optional(),
     command: z.string().min(1).optional(),
@@ -120,6 +120,43 @@ export const connectionInput = z
     env: z.record(z.string(), z.string()).default({}),
     headers: z.record(z.string(), z.string()).default({}),
     cwd: z.string().optional(),
+    ssh: z
+      .object({
+        host: z
+          .string()
+          .trim()
+          .min(1, 'SSH 主机不能为空')
+          .max(255, 'SSH 主机过长')
+          .regex(/^[A-Za-z0-9._:\[\]-]+$/, 'SSH 主机格式不合法')
+          .refine((host) => !host.startsWith('-'), 'SSH 主机不能以 - 开头'),
+        port: z.number().int().min(1).max(65535).default(22),
+        username: z
+          .string()
+          .trim()
+          .min(1, 'SSH 用户名不能为空')
+          .max(128, 'SSH 用户名过长')
+          .regex(/^[A-Za-z0-9._-]+$/, 'SSH 用户名格式不合法')
+          .refine((name) => !name.startsWith('-'), 'SSH 用户名不能以 - 开头'),
+        privateKey: z
+          .string()
+          .trim()
+          .min(1, 'SSH 私钥不能为空')
+          .max(32_768, 'SSH 私钥过长')
+          .refine(
+            (key) => key.includes('-----BEGIN ') && key.includes('PRIVATE KEY-----'),
+            'SSH 私钥必须是 PEM / OpenSSH 私钥格式',
+          ),
+        knownHost: z
+          .string()
+          .trim()
+          .max(4096, 'known_hosts 条目过长')
+          .refine((val) => !/[\r\n]/.test(val), 'known_hosts 条目不能包含换行')
+          .optional()
+          .transform((val) => (val ? val : undefined)),
+        trustFirstUse: z.boolean().default(false),
+      })
+      .strict()
+      .optional(),
     credentialEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
     credentialHeaders: z.array(z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/)).default([]),
     identityMode: z.enum(['shared', 'independent']).default('shared'),
@@ -185,6 +222,7 @@ export const connectionInput = z
         v.deviceId ||
         v.oauth ||
         v.openapi ||
+        v.ssh ||
         v.args.length ||
         Object.keys(v.env).length ||
         Object.keys(v.headers).length ||
@@ -198,8 +236,8 @@ export const connectionInput = z
     if (v.library) fail('只有内容库来源可以声明本地内容');
     if (v.source === 'openapi') {
       if (v.adapter !== 'direct' || !v.openapi) fail('OpenAPI 来源必须配置文档并在平台执行');
-      if (v.transport !== 'http' || v.mode !== 'existing')
-        fail('OpenAPI 来源不使用 MCP 传输或托管进程');
+      if (v.transport !== 'http' || v.mode !== 'existing' || v.ssh)
+        fail('OpenAPI 来源不使用 MCP 传输、SSH 密钥或托管进程');
       return;
     }
     if (v.adapter === 'device' && !v.deviceId) fail('设备连接必须选择设备');
@@ -211,14 +249,27 @@ export const connectionInput = z
         v.args.length ||
         Object.keys(v.env).length ||
         Object.keys(v.headers).length ||
-        v.oauth
+        v.oauth ||
+        v.ssh
       )
         fail('本地资源由设备解析，平台不得保存其命令或凭证');
       return;
     }
     if (v.adapter !== 'device' && v.deviceId) fail('平台执行的连接不能关联设备');
+    if (v.transport === 'ssh-stdio') {
+      if (v.adapter !== 'direct') fail('SSH 密钥远端命令模式仅支持在平台侧执行');
+      if (v.mode !== 'managed') fail('ssh-stdio 必须托管启动远端进程');
+      if (!v.command) fail('ssh-stdio 必须填写远端启动命令');
+      if (!v.ssh) fail('ssh-stdio 必须填写 SSH 连接配置');
+      if (v.url || v.oauth || v.deviceId)
+        fail('ssh-stdio 不使用 HTTP 地址、上游 OAuth 或设备连接器');
+      if (v.ssh && !v.ssh.knownHost && !v.ssh.trustFirstUse)
+        fail('请提供远端主机公钥指纹（known_hosts），或显式勾选首次连接自动信任（TOFU）');
+      return;
+    }
+    if (v.ssh) fail('只有 ssh-stdio 连接可以配置 SSH 密钥参数');
     if (v.adapter !== 'device' && v.mode === 'managed' && v.transport !== 'stdio')
-      fail('HTTP/SSE 托管启动请选择设备连接器；平台支持托管 stdio 进程');
+      fail('HTTP/SSE 托管启动请选择设备连接器；平台支持托管 stdio / ssh-stdio 进程');
     if (v.transport !== 'stdio' && !v.url) fail('HTTP/SSE 必须填写 URL');
     if (v.mode === 'managed' && !v.command) fail('托管启动必须填写命令');
     if (v.transport === 'stdio' && v.mode !== 'managed') fail('stdio 必须托管启动进程');

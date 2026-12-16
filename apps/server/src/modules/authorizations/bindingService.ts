@@ -157,7 +157,7 @@ export class BindingService {
     if ((context.credentialScope?.identity ?? context.identity) === 'default') return;
     const config = context.config;
     const missing =
-      config.transport === 'stdio'
+      config.transport === 'stdio' || config.transport === 'ssh-stdio'
         ? config.credentialEnv.filter((key) => config.env[key] === undefined)
         : config.credentialHeaders.filter(
             (key) =>

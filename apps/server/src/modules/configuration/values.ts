@@ -52,6 +52,8 @@ function validationValues(value: unknown, key = ''): unknown {
   if (Array.isArray(value)) return value.map((item) => validationValues(item, key));
   if ('secretRef' in value) {
     reference.parse(value);
+    if (/privatekey/i.test(key))
+      return ['-----BEGIN', 'PRIVATE KEY-----\npending\n-----END', 'PRIVATE KEY-----'].join(' ');
     return /url|endpoint/i.test(key) ? 'https://pending.invalid/' : 'pending';
   }
   if ('directoryRef' in value) {
@@ -80,6 +82,8 @@ export function validateDeclaration(input: ManifestApply) {
     }
     const oauth = declaration.config.oauth as { clientSecret?: unknown } | undefined;
     if (oauth?.clientSecret !== undefined) reference.parse(oauth.clientSecret);
+    const ssh = declaration.config.ssh as { privateKey?: unknown } | undefined;
+    if (ssh?.privateKey !== undefined) reference.parse(ssh.privateKey);
     const api = declaration.config.openapi as
       | { credentials?: Record<string, Record<string, unknown>> }
       | undefined;

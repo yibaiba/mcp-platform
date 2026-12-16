@@ -202,6 +202,14 @@ export class ConfigExportService {
             },
           }
         : {}),
+      ...(config.ssh
+        ? {
+            ssh: {
+              ...config.ssh,
+              privateKey: secret('ssh.privateKey'),
+            },
+          }
+        : {}),
       ...(config.openapi
         ? {
             openapi: {

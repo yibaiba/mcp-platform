@@ -20,6 +20,7 @@ import type { ConnectionAdapter, ConnectionContext } from './adapter.js';
 import { observeStdioStderr } from './stdioDiagnostics.js';
 import { redactConnectionText } from './connectionDiagnostics.js';
 import { awaitConnection } from './awaitConnection.js';
+import { SshStdioTransport } from './sshStdioTransport.js';
 import { toolDispatchFetch } from '@platform/mcp';
 
 type DirectEffects = {
@@ -44,6 +45,7 @@ function createTransport(input: {
       cwd: config.cwd,
       shutdownGraceMs: config.lifecycle.shutdownGraceMs,
     });
+  if (config.transport === 'ssh-stdio') return new SshStdioTransport(config);
   const options = {
     requestInit: { headers: config.headers },
     authProvider,
@@ -80,7 +82,8 @@ function createSession(input: {
     Boolean(input.context.capabilities?.elicitation),
   );
   const diagnose =
-    transport instanceof ManagedStdioTransport && transport.stderr
+    (transport instanceof ManagedStdioTransport || transport instanceof SshStdioTransport) &&
+    transport.stderr
       ? observeStdioStderr(transport.stderr, {
           redact: (message) => redactConnectionText(message, config),
           log: input.effects.logStderr,
@@ -171,7 +174,8 @@ export function createDirectAdapter(
     },
     async call(input) {
       input.signal?.throwIfAborted();
-      if (context.config.transport !== 'stdio') await effects.beforeCall?.();
+      if (context.config.transport !== 'stdio' && context.config.transport !== 'ssh-stdio')
+        await effects.beforeCall?.();
       const current = acquire();
       await awaitConnection(current.ready, input.signal);
       input.signal?.throwIfAborted();

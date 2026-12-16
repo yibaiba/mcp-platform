@@ -30,7 +30,12 @@ import { diffToolDefinition, toolDefinitionHash } from './toolPinning.js';
 import { compileDocument } from '../openapi/compile.js';
 import type { ApiDocument } from '../openapi/types.js';
 import { validateOpenApiDocument } from '../openapi/importService.js';
-import { assertHostStdioAllowed, isHostStdio } from './hostStdio.js';
+import {
+  assertHostStdioAllowed,
+  assertSshStdioAllowed,
+  isHostStdio,
+  isSshStdio,
+} from './hostStdio.js';
 export type ConnectionEvent = {
   ownerId: string;
   connectionId: string;
@@ -213,9 +218,14 @@ export class ConnectionService {
   async assertHostStdio(ownerId: string) {
     await assertHostStdioAllowed(this.deps.db, this.deps.hostStdio?.() ?? false, ownerId);
   }
+  /** Outbound SSH-key stdio is admin-only. */
+  async assertSshStdio(ownerId: string) {
+    await assertSshStdioAllowed(this.deps.db, ownerId);
+  }
   async validate(ownerId: string, input: unknown) {
     let config = connectionInput.parse(input);
     if (isHostStdio(config)) await this.assertHostStdio(ownerId);
+    if (isSshStdio(config)) await this.assertSshStdio(ownerId);
     if (config.deviceResourceId)
       await this.deps.devices.assertLocalReference(ownerId, {
         deviceId: config.deviceId!,
@@ -336,6 +346,18 @@ export class ConnectionService {
         throw error;
       }
     }
+    if (isSshStdio(context.config)) {
+      const owner = context.resourceOwnerId ?? context.ownerId;
+      try {
+        await this.assertSshStdio(owner);
+      } catch (error) {
+        this.deps.logger.report(
+          error instanceof AppError ? `${error.code}_BLOCKED` : 'SSH_STDIO_BLOCKED',
+          owner,
+        );
+        throw error;
+      }
+    }
     await this.deps.shares.assertContext(context);
     await this.bindings.assertCredentials(context);
     const adapter = await this.deps.factory(context);
@@ -390,6 +412,16 @@ export class ConnectionService {
       command: value.command,
       args: maskArguments(value.args ?? [], value.sensitiveArguments),
       cwd: value.cwd,
+      ssh: value.ssh
+        ? {
+            host: value.ssh.host,
+            port: value.ssh.port,
+            username: value.ssh.username,
+            hasPrivateKey: Boolean(value.ssh.privateKey),
+            knownHost: value.ssh.knownHost,
+            trustFirstUse: value.ssh.trustFirstUse,
+          }
+        : undefined,
     };
   }
   async get(ownerId: string, id: string) {
@@ -559,7 +591,9 @@ export class ConnectionService {
       // So do sandbox refusals (STDIO_SANDBOX_UNAVAILABLE): the process was never started.
       if (
         error instanceof AppError &&
-        (error.code.startsWith('HOST_STDIO_') || error.code === 'STDIO_SANDBOX_UNAVAILABLE')
+        (error.code.startsWith('HOST_STDIO_') ||
+          error.code.startsWith('SSH_STDIO_') ||
+          error.code === 'STDIO_SANDBOX_UNAVAILABLE')
       )
         throw error;
       if (offline) throw new AppError('DEVICE_OFFLINE', message, 503);
@@ -719,6 +753,14 @@ export class ConnectionService {
       } catch (error) {
         throw new AppError('VALIDATION', errorMessage(error));
       }
+    }
+    if (patch.ssh && typeof patch.ssh === 'object' && !Array.isArray(patch.ssh)) {
+      const nextSsh = { ...(patch.ssh as Record<string, unknown>) };
+      const key = typeof nextSsh.privateKey === 'string' ? nextSsh.privateKey.trim() : '';
+      if ((!key || key === '[configured]') && old.ssh?.privateKey) {
+        nextSsh.privateKey = old.ssh.privateKey;
+      }
+      patch.ssh = nextSsh;
     }
     const config = await this.validate(ownerId, replace ? patch : { ...old, ...patch });
     await this.close(ownerId, id);

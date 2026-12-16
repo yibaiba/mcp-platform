@@ -1,6 +1,6 @@
 import type { Connection, Device } from '../../lib/api.js';
 
-type Target = Pick<Connection, 'adapter' | 'transport' | 'mode' | 'deviceId'> & {
+type Target = Pick<Connection, 'adapter' | 'transport' | 'mode' | 'deviceId' | 'ssh'> & {
   deviceOffline?: boolean;
   status?: string;
 };
@@ -10,6 +10,11 @@ export function connectionLocation(
   connection: Target & { url?: string },
   devices: ReadonlyMap<string, Device>,
 ) {
+  if (connection.transport === 'ssh-stdio') {
+    return connection.ssh
+      ? `ssh-stdio · ${connection.ssh.username}@${connection.ssh.host}:${connection.ssh.port}`
+      : 'ssh-stdio · 远端主机';
+  }
   const device = connection.deviceId ? devices.get(connection.deviceId) : undefined;
   const where =
     connection.adapter === 'device'
@@ -60,6 +65,15 @@ export function connectionNextStep(connection: Target, error?: string | null, co
         : '平台访问不到这个地址：检查地址和端口是否正确、服务是否已启动。';
   if (/timeout|timed out|超时/i.test(text))
     return '上游没有在规定时间内响应：确认服务正常运行，必要时在高级设置里调大超时。';
+  if (connection.transport === 'ssh-stdio') {
+    if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(text))
+      return '远端 SSH 主机指纹校验失败：请核对 known_hosts 公钥是否与目标主机一致，确认无中间人篡改后再更新。';
+    if (/Permission denied|publickey|invalid format|Load key/i.test(text))
+      return 'SSH 密钥认证被拒绝或私钥格式无效：确认私钥与目标机 authorized_keys 匹配、账号允许 SSH 登录。';
+    if (/timed out|refused|No route|Could not resolve/i.test(text))
+      return '平台服务器连不上目标 SSH 主机：确认内网/防火墙放行了平台出口 IP，且 SSH 主机和端口正确。';
+    return '检查 SSH 主机、私钥权限、known_hosts 指纹和远端启动命令；可先从平台宿主机验证 SSH 连通性。';
+  }
   if (connection.transport === 'stdio')
     return '检查启动命令和参数；可以先在那台电脑上手动运行一次确认能启动。';
   return '检查服务地址、网络和凭据；修改配置后可手动重试连接。';

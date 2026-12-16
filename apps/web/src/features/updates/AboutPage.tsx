@@ -2,6 +2,7 @@ import { PageHeader } from '../../components/shared/PageHeader.js';
 import { useQuery } from '@tanstack/react-query';
 import { api, json } from '../../lib/api.js';
 import { Action, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
+import { ClientDownloads } from '../devices/ClientDownloads.js';
 export type VersionStatus = {
   build: { version: string; commit: string; builtAt: string | null; release: boolean };
   scheduled: boolean;
@@ -110,6 +111,10 @@ export default function AboutPage() {
       ) : version.isPending ? (
         <ListSkeleton rows={2} />
       ) : null}
+      <section className="panel mt-4 space-y-4 p-5 sm:p-6">
+        <h2>客户端下载</h2>
+        <ClientDownloads />
+      </section>
       <section className="panel mt-4 space-y-3 p-5 sm:p-6">
         <h2>设备连接器版本</h2>
         {devices.data?.length ? (

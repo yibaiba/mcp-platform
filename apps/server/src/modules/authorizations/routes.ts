@@ -46,10 +46,12 @@ export function authorizationRoutes(
   async function httpContext(ownerId: string, connectionId: string) {
     const context = await deps.connections.context(ownerId, connectionId);
     assertCredentialManager(context);
-    if (context.config.transport === 'stdio')
+    if (context.config.transport === 'stdio' || context.config.transport === 'ssh-stdio')
       throw new AppError(
         'OAUTH_NOT_APPLICABLE',
-        'stdio 不使用上游 HTTP OAuth；请通过进程环境变量配置凭证',
+        context.config.transport === 'ssh-stdio'
+          ? 'ssh-stdio 使用 SSH 密钥与远端环境变量认证，不使用上游 HTTP OAuth'
+          : 'stdio 不使用上游 HTTP OAuth；请通过进程环境变量配置凭证',
       );
     if (context.config.source === 'library')
       throw new AppError('OAUTH_NOT_APPLICABLE', '内容库连接不使用上游 HTTP OAuth');

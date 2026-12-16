@@ -124,6 +124,14 @@ export type Connection = {
   /** Sensitive arguments come back as `hiddenArgument`; saving the placeholder keeps the value. */
   args?: string[];
   cwd?: string;
+  ssh?: {
+    host: string;
+    port: number;
+    username: string;
+    hasPrivateKey: boolean;
+    knownHost?: string;
+    trustFirstUse: boolean;
+  };
   protocolVersion?: string | null;
   capabilities?: Record<string, unknown>;
 };

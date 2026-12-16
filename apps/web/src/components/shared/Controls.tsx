@@ -30,13 +30,27 @@ export function Field({
   hint?: string;
 }) {
   const id = useId();
+  const labelId = `${id}-label`;
   const descriptionId = hint ? `${id}-hint` : undefined;
-  const control = isValidElement<{ id?: string; 'aria-describedby'?: string }>(children)
-    ? cloneElement(children, { id, 'aria-describedby': descriptionId })
+  const control = isValidElement<{
+    id?: string;
+    'aria-describedby'?: string;
+    'aria-labelledby'?: string;
+    'aria-label'?: string;
+  }>(children)
+    ? cloneElement(children, {
+        id,
+        'aria-describedby': descriptionId,
+        ...(children.props['aria-label'] || children.props['aria-labelledby']
+          ? {}
+          : { 'aria-labelledby': labelId }),
+      })
     : children;
   return (
     <FieldContainer className="field">
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel id={labelId} htmlFor={id}>
+        {label}
+      </FieldLabel>
       {control}
       {hint ? <FieldDescription id={descriptionId}>{hint}</FieldDescription> : null}
     </FieldContainer>

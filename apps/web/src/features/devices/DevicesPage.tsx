@@ -5,9 +5,10 @@ import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { ArrowLeft, Monitor, MoreHorizontal, Plus } from 'lucide-react';
+import { ArrowLeft, Download, Monitor, MoreHorizontal, Plus } from 'lucide-react';
 import { api, type Connection, type Device } from '../../lib/api.js';
 import { toast } from '../../components/shared/Toast.js';
+import { ClientDownloads } from './ClientDownloads.js';
 import { DevicePairing } from './DevicePairing.js';
 import { DeviceToolsDialog } from './DeviceToolsDialog.js';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog.js';
@@ -60,6 +61,7 @@ export default function DevicesPage() {
   const navigate = useNavigate({ from: '/devices' });
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [pending, setPending] = useState<Pending>();
   const [actionError, setActionError] = useState<Error | null>(null);
   const platform = useQuery({
@@ -116,10 +118,16 @@ export default function DevicesPage() {
         title="设备"
         info="连接器主动连接平台，设备无需开放公网端口。"
         actions={
-          <Button onClick={() => setAdding(true)}>
-            <Plus aria-hidden="true" />
-            添加设备
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => setDownloading(true)}>
+              <Download aria-hidden="true" />
+              下载客户端
+            </Button>
+            <Button onClick={() => setAdding(true)}>
+              <Plus aria-hidden="true" />
+              添加设备
+            </Button>
+          </div>
         }
       />
       <Feedback error={devices.error ?? platform.error ?? actionError} />
@@ -210,6 +218,22 @@ export default function DevicesPage() {
           </Empty>
         ) : null}
       </Card>
+      <Sheet open={downloading} onOpenChange={setDownloading}>
+        <SheetContent size="wide">
+          <SheetHeader>
+            <SheetTitle>下载客户端</SheetTitle>
+            <SheetDescription>
+              直接从当前平台下载原生桌面端或终端 CLI 连接器（支持局域网离线下载）。
+            </SheetDescription>
+          </SheetHeader>
+          <ClientDownloads
+            onStartPairing={() => {
+              setDownloading(false);
+              setAdding(true);
+            }}
+          />
+        </SheetContent>
+      </Sheet>
       <Sheet open={adding} onOpenChange={setAdding}>
         <SheetContent size="wide">
           <SheetHeader>

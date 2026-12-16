@@ -41,6 +41,7 @@ export default function AuthorizationsPage() {
         c.source !== 'library' &&
         c.source !== 'openapi' &&
         c.transport !== 'stdio' &&
+        c.transport !== 'ssh-stdio' &&
         Boolean(c.url),
     ) ?? [];
   const profileNames = new Map(profiles.data?.map((profile) => [profile.id, profile.name]));

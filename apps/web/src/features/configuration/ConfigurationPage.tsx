@@ -1,7 +1,10 @@
 import { PageHeader } from '../../components/shared/PageHeader.js';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Copy, Download } from 'lucide-react';
 import { api, json } from '../../lib/api.js';
+import { copyToClipboard } from '../../lib/clipboard.js';
+import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { Input } from '../../components/ui/input.js';
@@ -39,6 +42,36 @@ export default function ConfigurationPage() {
   const [text, setText] = useState(initial);
   const [preview, setPreview] = useState<unknown>();
   const [exported, setExported] = useState<unknown>();
+  const [exportVersion, setExportVersion] = useState(0);
+  const [copyError, setCopyError] = useState<Error | null>(null);
+  const exportedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!exportVersion) return;
+    exportedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [exportVersion]);
+  function downloadExported() {
+    if (exported === undefined) return;
+    const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'mcp-platform-config.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.success('已下载配置文件 mcp-platform-config.json');
+  }
+  async function copyExported() {
+    if (exported === undefined) return;
+    setCopyError(null);
+    try {
+      await copyToClipboard(JSON.stringify(exported, null, 2));
+      toast.success('已复制导出的 JSON 配置');
+    } catch (error) {
+      setCopyError(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
   const manifests = useQuery({
     queryKey: ['manifests'],
     queryFn: () => api<Manifest[]>('/config/manifests'),
@@ -113,6 +146,7 @@ export default function ConfigurationPage() {
               invalidate={false}
               action={async () => {
                 setExported(await api('/config/export'));
+                setExportVersion((n) => n + 1);
                 toast.success('已导出当前配置');
               }}
             >
@@ -121,10 +155,25 @@ export default function ConfigurationPage() {
           </div>
           {preview ? <Code value={preview} /> : null}
           {exported ? (
-            <>
-              <p>导出不包含密钥和授权会话；在目标环境补齐 secretRef 及外部映射。</p>
+            <div ref={exportedRef} className="mt-4 space-y-2 border-t border-border pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="m-0 text-sm text-muted-foreground">
+                  导出不包含密钥、SSH 私钥和授权会话；在目标环境补齐 secretRef 及外部映射。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => void copyExported()}>
+                    <Copy size={14} aria-hidden="true" />
+                    复制 JSON
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={downloadExported}>
+                    <Download size={14} aria-hidden="true" />
+                    下载 JSON
+                  </Button>
+                </div>
+              </div>
+              <Feedback error={copyError} />
               <Code value={exported} />
-            </>
+            </div>
           ) : null}
         </Card>
         <Card className="panel padded">
