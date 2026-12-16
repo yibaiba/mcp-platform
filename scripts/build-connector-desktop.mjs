@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { readMetadata } from './connector-packaging/metadata.mjs';
 
-execFileSync(
-  process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
-  ['--filter', 'web', 'build:local'],
-  { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'inherit', timeout: 60_000 },
-);
+if (!process.argv.includes('--assets-built'))
+  execFileSync(
+    process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+    ['--filter', 'web', 'build:local'],
+    { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'inherit', timeout: 60_000 },
+  );
 const root = fileURLToPath(new URL('../connector/', import.meta.url));
 readFileSync(join(root, 'internal/localhttp/assets/index.html'));
 const destination = join(root, 'bin', 'desktop');
@@ -32,6 +33,7 @@ for (const GOOS of ['darwin', 'linux', 'windows']) {
     const ldflags = [
       `-X github.com/egoist/mygo.packageIdentifier=${identifier}`,
       `-X github.com/egoist/mygo.packageVersion=${version}`,
+      `-X mcplatform/connector/internal/agent.Version=${version}`,
     ];
     if (GOOS === 'windows') ldflags.push('-H=windowsgui');
     const args = ['build', '-trimpath', `-ldflags=${ldflags.join(' ')}`, '-o', output];

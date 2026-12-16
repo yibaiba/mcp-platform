@@ -46,7 +46,7 @@ func (a *App) skillEditor(c *ui.Context, readOnly bool) {
 				if ui.Button(c, "导入或替换文件…").Disabled(a.busy).Clicked() {
 					a.importSkillFiles()
 				}
-				if ui.Button(c, "从草稿移除此文件").Disabled(a.busy || a.editor.File == "").Clicked() {
+				if ui.Button(c, "从草稿移除此文件").Disabled(a.busy || a.editor.File == "" || a.editor.File == "SKILL.md").Clicked() {
 					delete(a.editor.Files, a.editor.File)
 					a.editor.File = "SKILL.md"
 				}

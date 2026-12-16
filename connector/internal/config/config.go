@@ -3,11 +3,24 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+func isLocalOrPrivateHost(host string) bool {
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".local") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
+}
 
 type Config struct {
 	LocalDataDir      string            `json:"localDataDir,omitempty"`
@@ -30,7 +43,7 @@ func ValidateServer(raw string) (*url.URL, error) {
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, fmt.Errorf("server must be an origin URL")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (strings.EqualFold(u.Hostname(), "localhost") || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) {
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLocalOrPrivateHost(u.Hostname())) {
 		return nil, fmt.Errorf("remote servers require HTTPS")
 	}
 	return u, nil

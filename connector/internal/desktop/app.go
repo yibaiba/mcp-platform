@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mcplatform/connector/internal/agent"
@@ -133,7 +134,7 @@ func (a *App) work(task func(*worker) error) {
 }
 
 func (a *App) report(err error) {
-	if err == nil {
+	if err == nil || a.closing || errors.Is(err, context.Canceled) {
 		return
 	}
 	fmt.Fprintln(a.diagnostics, err)

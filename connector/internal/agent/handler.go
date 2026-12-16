@@ -92,11 +92,11 @@ func (d *Dispatch) SetLocalNotifier(notify func()) {
 
 func (d *Dispatch) Capabilities() []string {
 	values := []string{"sessions", "health", "oauth", "elicitation", "apps"}
-	if d.PackageCheck != nil {
+	if d.PackageCheck != nil || d.Local != nil {
 		values = append(values, "package-updates")
 	}
 	if d.Local != nil {
-		values = append(values, "local-management", "local-sync", "package-updates", "mcpb", "mcpb-runtime")
+		values = append(values, "local-management", "local-sync", "mcpb", "mcpb-runtime")
 	}
 	return values
 }

@@ -230,5 +230,8 @@ func (s *Service) writeSkill(resource model.Resource, content json.RawMessage, r
 			return err
 		}
 	}
+	if !resource.Deleted {
+		_ = os.RemoveAll(stage + ".previous")
+	}
 	return nil
 }

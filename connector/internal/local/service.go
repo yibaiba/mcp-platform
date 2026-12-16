@@ -135,7 +135,10 @@ type pendingInvalidation struct {
 }
 func (s *Service) runInvalidations(items []pendingInvalidation) {
 	for _, item := range items {
-		if err := s.invalidate(item.id); err != nil {
+		s.mu.Lock()
+		cancel := s.active[item.id]
+		s.mu.Unlock()
+		if err := s.invalidateWithCancel(item.id, cancel); err != nil {
 			s.options.Error(err)
 			s.mu.Lock()
 			if current, ok := s.state.Resources[item.id]; ok {
@@ -379,7 +382,11 @@ func (s *Service) resourceIssues(resource model.Resource, issues []string) []str
 }
 
 func (s *Service) invalidate(id string) error {
-	if cancel := s.active[id]; cancel != nil {
+	return s.invalidateWithCancel(id, s.active[id])
+}
+
+func (s *Service) invalidateWithCancel(id string, cancel context.CancelFunc) error {
+	if cancel != nil {
 		cancel()
 	}
 	result := s.options.Runtime.Close(runtimeID(id))

@@ -115,7 +115,7 @@ func (a *App) pairingPanel(c *ui.Context) {
 func (a *App) pairingFields(c *ui.Context) {
 	ui.Column(c).Gap(20).Disabled(a.busy).Children(func() {
 		ui.Field(c.Key("platform-address"), "平台地址", func() {
-			ui.TextInput(c, &a.server).Height(40).Padding(10, 12).Placeholder("https://your-platform.example.com")
+			ui.TextInput(c, &a.server).Height(40).Padding(10, 12).Placeholder("https://平台地址 或 http://192.168.x.x:4300")
 		}).FontSize(13)
 		ui.Field(c.Key("pair-code"), "配对码", func() {
 			ui.TextInput(c, &a.code).Password().Height(40).Padding(10, 12).Placeholder("输入一次性配对码")

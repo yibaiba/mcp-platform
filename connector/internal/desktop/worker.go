@@ -9,6 +9,8 @@ import (
 	"mcplatform/connector/internal/localhttp"
 	"mcplatform/connector/internal/pairing"
 	"mcplatform/connector/internal/platformclient"
+	"net/http"
+	"strings"
 	"time"
 )
 
@@ -149,18 +151,34 @@ func (a *App) disconnect() {
 }
 
 func (a *App) pair(repair bool) {
-	input := pairing.Options{Action: "pair", Server: a.server, DeviceID: a.repairID, Code: a.code}
+	server := strings.TrimRight(strings.TrimSpace(a.server), "/")
+	input := pairing.Options{
+		Action:   "pair",
+		Server:   server,
+		DeviceID: strings.TrimSpace(a.repairID),
+		Code:     strings.TrimSpace(a.code),
+	}
 	if repair {
 		input.Action = "re-pair"
 	}
 	a.work(func(w *worker) error {
-		client, err := platformclient.New(w.preferences.CAPath)
-		if err != nil {
-			return err
+		if input.Code == "" {
+			return fmt.Errorf("请输入配对码")
 		}
+		if input.Server != "" {
+			if _, err := config.ValidateServer(input.Server); err != nil {
+				return err
+			}
+		} else if !repair {
+			return fmt.Errorf("请输入平台地址")
+		}
+		var client *http.Client
 		if w.session != nil {
 			client = w.session.Runtime.Client()
-			if err := w.session.Runtime.Disconnect(); err != nil {
+		} else {
+			var err error
+			client, err = platformclient.New(w.preferences.CAPath)
+			if err != nil {
 				return err
 			}
 		}
@@ -169,6 +187,9 @@ func (a *App) pair(repair bool) {
 		defer cancel()
 		if _, err := pairing.Save(ctx, client, input); err != nil {
 			return err
+		}
+		if w.session != nil {
+			_ = w.session.Runtime.Disconnect()
 		}
 		return w.open(w.preferences)
 	})
@@ -186,7 +207,11 @@ func (a *App) applySettings() {
 		if err := next.Save(a.home); err != nil {
 			return err
 		}
-		a.win.Update(func() { a.preferences = next; a.editor = editorState{} })
+		a.win.Update(func() {
+			a.preferences = next
+			a.editor = editorState{}
+			a.drafts = map[string]editorState{}
+		})
 		return nil
 	})
 }

@@ -10,8 +10,8 @@ validate_server() {
   authority=${server#*://}
   case "$authority" in ''|*/*|*\?*|*\#*|*@*) fail 'Server must be an origin URL.' ;; esac
   case "$server" in
-    https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*|http://\[::1\]|http://\[::1\]:*) ;;
-    *) fail 'Remote platforms require HTTPS; HTTP is allowed only for loopback development.' ;;
+    https://*|http://localhost|http://localhost:*|http://*.local|http://*.local:*|http://127.*|http://10.*|http://192.168.*|http://169.254.*|http://172.1[6-9].*|http://172.2[0-9].*|http://172.3[0-1].*|http://\[::1\]|http://\[::1\]:*) ;;
+    *) fail 'Public remote platforms require HTTPS; HTTP is allowed only for loopback or private LAN hosts.' ;;
   esac
 }
 
@@ -76,7 +76,7 @@ main() {
   install_connector
   if [ "$install_only" = true ]; then return; fi
   printf 'Connecting to %s. Paste the pairing code when prompted.\n' "$server"
-  exec "$install_dir/connector" connect --server "$server" --config "$install_dir/connector.json"
+  exec "$install_dir/connector" connect --server "$server" --config "$install_dir/connector.json" --data-dir "$install_dir/local"
 }
 
 main "$@"

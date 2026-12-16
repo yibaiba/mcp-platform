@@ -46,7 +46,7 @@ func (s *Service) mutate(ctx context.Context, input mutation) (any, error) {
 			return nil, err
 		}
 		source := *r.Source
-		source.ID = sources.ID(source.Client, source.Kind, source.Path, documents.Pointer(source.Pointer))
+		source.ID = sources.ID(source.Client, source.Kind, source.Path, "", documents.Pointer(source.Pointer))
 		s.addSources([]model.Source{source})
 		return source, nil
 	case "source.remove":

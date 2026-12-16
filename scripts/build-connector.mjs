@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { connectorTargets } from '../packages/contracts/src/connectorDistribution.ts';
+import { readMetadata } from './connector-packaging/metadata.mjs';
 const execFileAsync = promisify(execFile);
+const { version } = readMetadata();
 if (!process.argv.includes('--assets-built'))
   execFileSync(
     process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
@@ -25,11 +27,22 @@ async function worker() {
     if (index >= connectorTargets.length) return;
     const { os: GOOS, arch: GOARCH, filename: name } = connectorTargets[index];
     const output = join(root, 'bin', name);
-    await execFileAsync('go', ['build', '-trimpath', '-o', output, './cmd/connector'], {
-      cwd: root,
-      env: { ...process.env, GOOS, GOARCH, CGO_ENABLED: '0' },
-      timeout: 180_000,
-    });
+    await execFileAsync(
+      'go',
+      [
+        'build',
+        '-trimpath',
+        `-ldflags=-X mcplatform/connector/internal/agent.Version=${version}`,
+        '-o',
+        output,
+        './cmd/connector',
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, GOOS, GOARCH, CGO_ENABLED: '0' },
+        timeout: 180_000,
+      },
+    );
     sums[index] = `${createHash('sha256').update(readFileSync(output)).digest('hex')}  ${name}`;
     console.log(`Built ${name}`);
   }

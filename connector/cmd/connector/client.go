@@ -20,9 +20,13 @@ func pairingHTTPClient(base *http.Client, paths runtimeOptions) (*http.Client, e
 	}
 	cfg := config.Config{}
 	if _, err := os.Stat(paths.ConfigPath); err == nil {
-		cfg, err = config.Load(paths.ConfigPath)
-		if err != nil {
-			return nil, err
+		loaded, loadErr := config.Load(paths.ConfigPath)
+		if loadErr == nil {
+			cfg = loaded
+		} else if existing, _, readErr := config.ReadForRePair(paths.ConfigPath); readErr == nil {
+			cfg = existing
+		} else {
+			return nil, loadErr
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
