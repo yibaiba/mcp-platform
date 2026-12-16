@@ -39,11 +39,14 @@ export class EncryptedResultStore implements ResultStore {
     }
     try {
       await rename(temporary, path);
-      const directory = await open(this.directory, 'r');
-      try {
-        await directory.sync();
-      } finally {
-        await directory.close();
+      // POSIX supports fsyncing a directory fd for rename durability; Windows rejects open(dir, 'r').
+      if (process.platform !== 'win32') {
+        const directory = await open(this.directory, 'r');
+        try {
+          await directory.sync();
+        } finally {
+          await directory.close();
+        }
       }
     } catch (error) {
       await unlink(temporary).catch((cleanup) => {
