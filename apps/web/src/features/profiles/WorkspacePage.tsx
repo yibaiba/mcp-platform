@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
   api,
+  ApiError,
   type ContextFootprint,
   type Profile,
   type Tool,
@@ -60,6 +61,7 @@ export function WorkspacePage({
     queryKey: ['tools', profileId],
     queryFn: () =>
       api<{ tools: Tool[] }>(`/profiles/${profileId}/agent/catalog`).then((c) => c.tools),
+    enabled: Boolean(current),
   });
   // Secondary catalogs load lazily only when the Agent grants them or when 高级 is expanded.
   const tools = useQuery({
@@ -99,6 +101,7 @@ export function WorkspacePage({
     skills: skills.data?.filter((skill) => current?.skillVersionIds.includes(skill.id)) ?? [],
     files: artifacts.data?.filter((artifact) => current?.artifactIds.includes(artifact.id)) ?? [],
   };
+  const notFound = profile.error instanceof ApiError && profile.error.status === 404;
   return (
     <>
       <PageHeader
@@ -138,17 +141,32 @@ export function WorkspacePage({
           </Button>
         }
       />
-      <Feedback
-        error={
-          profile.error ??
-          agentTools.error ??
-          connections.error ??
-          names.error ??
-          content.error ??
-          artifacts.error ??
-          skills.error
-        }
-      />
+      {notFound ? (
+        <Card className="panel">
+          <Empty
+            title="找不到这个 Agent"
+            action={
+              <Button variant="outline" onClick={onBack}>
+                返回 Agent 列表
+              </Button>
+            }
+          >
+            该 Agent 可能已被删除，或当前浏览器地址仍停留在旧账号/旧测试记录的链接上。
+          </Empty>
+        </Card>
+      ) : (
+        <Feedback
+          error={
+            profile.error ??
+            agentTools.error ??
+            connections.error ??
+            names.error ??
+            content.error ??
+            artifacts.error ??
+            skills.error
+          }
+        />
+      )}
       {current ? (
         <div className="space-y-5">
           <Card className="panel padded" aria-labelledby="agent-tools-title">
