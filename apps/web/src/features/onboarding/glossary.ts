@@ -11,7 +11,36 @@ export const glossary = [
     meaning: '平台服务器，或我的设备（通过设备连接器）；Pi 桥接是高级选项',
     was: '执行适配器、平台直连、平台主机',
   },
-  { term: '连接方式', meaning: '远程地址（HTTP）或本地命令（stdio）', was: '传输协议、进程模式' },
+  {
+    term: '连接方式',
+    meaning: '远程地址（HTTP/SSE）、本地命令（stdio）、SSH 密钥远端命令（ssh-stdio）或内置 SFTP 文件传输',
+    was: '传输协议、进程模式',
+  },
+  {
+    term: '原生桌面端 / 设备连接器',
+    meaning: '安装在个人电脑或服务器上的轻量 Go 客户端，主动外连平台（无需公网端口），支持扫描管理本机 17 款 IDE 的 MCP 与 Skills',
+    was: 'Connector、设备代理',
+  },
+  {
+    term: '内置 SFTP 文件传输',
+    meaning: '平台内置的 SSH/SFTP MCP 服务（仅管理员可用），不执行远端 Shell，强制根目录白名单与默认只读，下载文件自动进入产物库',
+    was: 'SSH 文件隧道',
+  },
+  {
+    term: '智能发现 / Code Mode',
+    meaning: '按需搜索工具以节省上下文 Token；Code Mode 额外允许模型在隔离 JS 沙箱中一次编排调用多个已授权工具并汇总结果',
+    was: 'Smart Routing、渐进披露',
+  },
+  {
+    term: 'Skills over MCP',
+    meaning: '在 Agent 中勾选平台托管的 Skill 版本后，自动向外部 MCP 客户端暴露读取指南与附件的工具，无需本地安装',
+    was: 'Skill 暴露',
+  },
+  {
+    term: '锁定工具定义（防 Rug-Pull）',
+    meaning: '记录已确认工具定义的哈希；若上游服务静默篡改描述或参数，自动拦截调用等待人工复核',
+    was: 'Tool Pinning',
+  },
   {
     term: '英文标识',
     meaning: '客户端里工具名的前缀：英文标识__工具名',

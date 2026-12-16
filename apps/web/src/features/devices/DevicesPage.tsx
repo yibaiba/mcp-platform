@@ -1,10 +1,10 @@
 import { PageHeader } from '../../components/shared/PageHeader.js';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { RePairDevice } from './RePairDevice.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, Download, Monitor, MoreHorizontal, Plus } from 'lucide-react';
 import { api, type Connection, type Device } from '../../lib/api.js';
 import { toast } from '../../components/shared/Toast.js';
@@ -58,12 +58,18 @@ const deviceStatus = (device: Device) =>
 
 export default function DevicesPage() {
   const { tab, device: deviceId } = useSearch({ from: '/devices' });
+  const hash = useLocation({ select: (location) => location.hash });
   const navigate = useNavigate({ from: '/devices' });
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [pending, setPending] = useState<Pending>();
   const [actionError, setActionError] = useState<Error | null>(null);
+  useEffect(() => {
+    if (hash !== 'download-client') return;
+    setDownloading(true);
+    void navigate({ hash: '', replace: true });
+  }, [hash, navigate]);
   const platform = useQuery({
     queryKey: ['me'],
     queryFn: () => api<{ platformOrigin: string }>('/me'),

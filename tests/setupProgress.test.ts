@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   connectionsEmptyGuide,
+  hasPendingSharedConnection,
   setupProgress,
 } from '../apps/web/src/features/onboarding/setupProgress.js';
 
@@ -102,4 +103,11 @@ test('active browser OAuth grants complete step 3 while revoked or expired grant
       now,
     }),
   ).toEqual([true, true, true]);
+});
+
+test('hasPendingSharedConnection detects incoming shares that need syncing or setup', () => {
+  expect(hasPendingSharedConnection([])).toBe(false);
+  expect(hasPendingSharedConnection([{ status: 'connected' }])).toBe(false);
+  expect(hasPendingSharedConnection([{ status: 'disconnected' }])).toBe(true);
+  expect(hasPendingSharedConnection([{ status: 'pending' }])).toBe(true);
 });

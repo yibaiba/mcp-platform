@@ -59,25 +59,41 @@ import { ToolDefinitionReview } from '../tools/ToolDefinitionReview.js';
 type AddTab = 'catalog' | 'custom' | 'sftp' | 'import';
 
 /** One line when someone shared connections with you; the details open in a drawer. */
-function SharedWithMe({ devices }: { devices: Device[] }) {
-  const [open, setOpen] = useState(false);
+function SharedWithMe({
+  devices,
+  openExternal,
+  onOpenExternalChange,
+}: {
+  devices: Device[];
+  openExternal?: boolean;
+  onOpenExternalChange?: (open: boolean) => void;
+}) {
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = openExternal ?? localOpen;
+  const setOpen = (next: boolean) => {
+    setLocalOpen(next);
+    onOpenExternalChange?.(next);
+  };
   const shares = useQuery({
     queryKey: ['incoming-shares'],
     queryFn: () => api<{ id: string; status: string }[]>('/shares'),
   });
-  if (!shares.data?.length) return null;
-  const pending = shares.data.filter((share) => share.status === 'pending').length;
+  const items = shares.data ?? [];
+  if (!items.length && !open) return null;
+  const pending = items.filter((share) => share.status === 'pending').length;
   return (
     <>
-      <div className="shares-hint" role="status">
-        <Inbox size={16} aria-hidden="true" />
-        <span className="grow">
-          {shares.data.length} 个共享给我的连接{pending ? `，${pending} 个待配置` : ''}
-        </span>
-        <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-          查看
-        </Button>
-      </div>
+      {items.length ? (
+        <div className="shares-hint" role="status">
+          <Inbox size={16} aria-hidden="true" />
+          <span className="grow">
+            {items.length} 个共享给我的连接{pending ? `，${pending} 个待配置` : ''}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+            查看
+          </Button>
+        </div>
+      ) : null}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent>
           <SheetHeader>
@@ -109,6 +125,7 @@ export default function ConnectionsPage() {
   };
   const [sharing, setSharing] = useState<Connection>();
   const [show, setShow] = useState(false);
+  const [sharesOpen, setSharesOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>('catalog');
   const [preset, setPreset] = useState<ConnectorPreset>();
   const [notice, setNotice] = useState<ConnectionNotice>();
@@ -121,13 +138,26 @@ export default function ConnectionsPage() {
     setShow(true);
   };
   useEffect(() => {
-    // Onboarding links to #connector-catalog; open the add drawer instead of scrolling.
-    if (hash !== 'connector-catalog') return;
-    setPreset(undefined);
-    setAddTab('catalog');
-    setShow(true);
-    void navigate({ hash: '', replace: true });
-  }, [hash, navigate]);
+    // Onboarding links to #connector-catalog, #sftp, or #shares; open the matching drawer.
+    if (hash === 'connector-catalog') {
+      setPreset(undefined);
+      setAddTab('catalog');
+      setShow(true);
+      void navigate({ hash: '', replace: true });
+      return;
+    }
+    if (hash === 'sftp') {
+      setPreset(undefined);
+      setAddTab(isAdmin ? 'sftp' : 'catalog');
+      setShow(true);
+      void navigate({ hash: '', replace: true });
+      return;
+    }
+    if (hash === 'shares') {
+      setSharesOpen(true);
+      void navigate({ hash: '', replace: true });
+    }
+  }, [hash, isAdmin, navigate]);
   async function connectCreated(created: { id: string }, authentication: ConnectorAuthentication) {
     setShow(false);
     const say = (message: string, error: Error | null = null) =>
@@ -202,7 +232,11 @@ export default function ConnectionsPage() {
         }
       />
       <Feedback error={connections.error ?? devices.error} />
-      <SharedWithMe devices={devices.data ?? []} />
+      <SharedWithMe
+        devices={devices.data ?? []}
+        openExternal={sharesOpen}
+        onOpenExternalChange={setSharesOpen}
+      />
       <ToolDefinitionReview />
       {connections.data?.length ? (
         <div className="connection-filters" role="search" aria-label="筛选连接">

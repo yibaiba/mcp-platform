@@ -74,3 +74,10 @@ export function connectionsEmptyGuide(input: {
   if (input.own || input.shared) return 'none';
   return input.role === 'member' ? 'member-none' : 'admin-first';
 }
+
+/** True when a user has incoming shared connections that only need syncing or configuration. */
+export function hasPendingSharedConnection(shared?: readonly { status: string }[]): boolean {
+  return Boolean(
+    shared?.some((share) => share.status === 'pending' || share.status === 'disconnected'),
+  );
+}
