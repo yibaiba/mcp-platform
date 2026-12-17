@@ -1,0 +1,70 @@
+groups:
+  - name: mcp_platform_security_and_sla
+    interval: 30s
+    rules:
+      - alert: McpRugPullDriftPending
+        expr: platform_tools_pending_reviews > 0
+        for: 1m
+        labels:
+          severity: critical
+          category: security
+        annotations:
+          summary: "MCP 工具定义发生未复核漂移（疑似 Rug-Pull）"
+          description: "当前有 {{ $value }} 个已锁定工具的上游定义发生变更，请立即前往「工具」页核对字段级 Diff 并确认是否放行。"
+
+      - alert: McpGuardrailsApprovalBacklog
+        expr: platform_guardrails_pending_approvals > 0
+        for: 2m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "高危工具调用审批积压超过 2 分钟"
+          description: "当前有 {{ $value }} 个高危工具调用正在等待人工审批，超时将自动拒绝执行。"
+
+      - alert: McpCircuitBreakerOpen
+        expr: platform_guardrails_open_circuits > 0
+        for: 30s
+        labels:
+          severity: warning
+          category: reliability
+        annotations:
+          summary: "上游 MCP 工具触发自动熔断"
+          description: "当前有 {{ $value }} 个工具处于自动熔断/半开探测状态，请前往「工具 → 安全防火墙 → 配额与熔断」排查上游错误或手动复位。"
+
+      - alert: McpDlpBlockedCalls
+        expr: platform_guardrails_events_24h{kind="dlp_blocked"} > 0
+        for: 1m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "DLP 敏感信息阻断规则被触发"
+          description: "过去 24 小时内共有 {{ $value }} 次工具返回结果因包含敏感信息被 DLP 阻断，请核查上游接口权限与审计日志。"
+
+      - alert: McpHighCallErrorRate
+        expr: |
+          sum(rate(platform_calls_total{status=~"failed|unknown"}[5m]))
+            / clamp_min(sum(rate(platform_calls_total[5m])), 1e-9) > 0.1
+          and sum(rate(platform_calls_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          category: reliability
+        annotations:
+          summary: "MCP 网关调用失败率超过 10%"
+          description: "过去 5 分钟内系统级失败/未知终态占比达到 {{ $value | humanizePercentage }}，请检查上游连接状态与设备连接器在线情况。"
+
+      - alert: McpHighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(platform_call_total_duration_seconds_bucket[5m]))
+          ) > 15
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "MCP 工具调用端到端 P95 延迟超过 15 秒"
+          description: "过去 5 分钟端到端 P95 延迟为 {{ $value | printf \"%.2f\" }}s，请关注慢上游或长审批阻塞。"

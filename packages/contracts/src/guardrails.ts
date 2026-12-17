@@ -79,6 +79,8 @@ export const notificationEventTypeSchema = z.enum([
   'approval_required',
   'dlp_triggered',
   'rug_pull_detected',
+  'quota_exceeded',
+  'circuit_opened',
 ]);
 export type NotificationEventType = z.infer<typeof notificationEventTypeSchema>;
 
@@ -147,6 +149,58 @@ export const dlpPolicySchema = z
   .strict();
 export type DlpPolicy = z.infer<typeof dlpPolicySchema>;
 
+export const quotaScopeSchema = z.enum(['agent', 'tool']);
+export type QuotaScope = z.infer<typeof quotaScopeSchema>;
+
+export const quotaRuleSchema = z
+  .object({
+    id: z.string().trim().min(1).max(64),
+    name: z.string().trim().min(1).max(80),
+    enabled: z.boolean().default(true),
+    scope: quotaScopeSchema,
+    /** For 'agent': profileId or '*'; for 'tool': exact tool name or glob pattern (e.g. 'sftp_write*'). */
+    target: z.string().trim().min(1).max(160),
+    rpmLimit: z.number().int().min(1).max(10_000).optional(),
+    dailyLimit: z.number().int().min(1).max(1_000_000).optional(),
+  })
+  .strict()
+  .refine((r) => r.rpmLimit !== undefined || r.dailyLimit !== undefined, {
+    message: '每条配额规则至少需要设置每分钟上限或每日上限之一',
+  });
+export type QuotaRule = z.infer<typeof quotaRuleSchema>;
+
+export const quotaPolicySchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    rules: z.array(quotaRuleSchema).max(50).default([]),
+  })
+  .strict();
+export type QuotaPolicy = z.infer<typeof quotaPolicySchema>;
+
+export const circuitBreakerPolicySchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    failureThreshold: z.number().int().min(2).max(50).default(5),
+    cooldownSeconds: z.number().int().min(10).max(3600).default(60),
+    countToolErrors: z.boolean().default(true),
+    ignoreToolPatterns: z.array(z.string().trim().min(1).max(120)).max(50).default([]),
+  })
+  .strict();
+export type CircuitBreakerPolicy = z.infer<typeof circuitBreakerPolicySchema>;
+
+export const DEFAULT_QUOTA_POLICY: QuotaPolicy = {
+  enabled: false,
+  rules: [],
+};
+
+export const DEFAULT_CIRCUIT_BREAKER_POLICY: CircuitBreakerPolicy = {
+  enabled: false,
+  failureThreshold: 5,
+  cooldownSeconds: 60,
+  countToolErrors: true,
+  ignoreToolPatterns: [],
+};
+
 export const guardrailsPolicyInputSchema = z
   .object({
     approval: approvalPolicySchema.default({
@@ -169,6 +223,8 @@ export const guardrailsPolicyInputSchema = z
       ],
       customPatterns: [],
     }),
+    quotas: quotaPolicySchema.default(DEFAULT_QUOTA_POLICY),
+    circuitBreaker: circuitBreakerPolicySchema.default(DEFAULT_CIRCUIT_BREAKER_POLICY),
     channels: z.array(notificationChannelInputSchema).max(20).default([]),
   })
   .strict();
@@ -178,6 +234,8 @@ export const storedGuardrailsPolicySchema = z
   .object({
     approval: approvalPolicySchema,
     dlp: dlpPolicySchema,
+    quotas: quotaPolicySchema.default(DEFAULT_QUOTA_POLICY),
+    circuitBreaker: circuitBreakerPolicySchema.default(DEFAULT_CIRCUIT_BREAKER_POLICY),
     channels: z.array(storedNotificationChannelSchema).max(20).default([]),
   })
   .strict();
@@ -204,6 +262,17 @@ export const DEFAULT_GUARDRAILS_POLICY: StoredGuardrailsPolicy = {
     ],
     customPatterns: [],
   },
+  quotas: {
+    enabled: false,
+    rules: [],
+  },
+  circuitBreaker: {
+    enabled: false,
+    failureThreshold: 5,
+    cooldownSeconds: 60,
+    countToolErrors: true,
+    ignoreToolPatterns: [],
+  },
   channels: [],
 };
 
@@ -221,7 +290,38 @@ export type PublicNotificationChannel = {
 export type PublicGuardrailsPolicy = {
   approval: ApprovalPolicy;
   dlp: DlpPolicy;
+  quotas: QuotaPolicy;
+  circuitBreaker: CircuitBreakerPolicy;
   channels: PublicNotificationChannel[];
+};
+
+export type CircuitBreakerState = {
+  toolId: string;
+  toolName: string;
+  connectionName?: string;
+  state: 'closed' | 'open' | 'half_open';
+  consecutiveFailures: number;
+  openedAt?: string;
+  openedUntil?: string;
+  remainingSeconds: number;
+  lastError?: string;
+};
+
+export type QuotaUsageItem = {
+  ruleId: string;
+  ruleName: string;
+  scope: QuotaScope;
+  target: string;
+  subject: string;
+  rpmUsed: number;
+  rpmLimit?: number;
+  dailyUsed: number;
+  dailyLimit?: number;
+};
+
+export type GuardrailsRuntimeSnapshot = {
+  circuits: CircuitBreakerState[];
+  quotaUsage: QuotaUsageItem[];
 };
 
 export type PendingGuardrailApproval = {
@@ -251,6 +351,9 @@ export type GuardrailAuditEvent = {
     | 'approval_aborted'
     | 'dlp_masked'
     | 'dlp_blocked'
+    | 'quota_exceeded'
+    | 'circuit_opened'
+    | 'circuit_blocked'
     | 'notification_failed';
   callId?: string;
   toolName?: string;

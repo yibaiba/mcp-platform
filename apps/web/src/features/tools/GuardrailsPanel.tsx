@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   EyeOff,
   Flame,
+  Gauge,
   Plus,
+  RotateCcw,
   Send,
   Shield,
   ShieldAlert,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Trash2,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   DLP_DETECTOR_META,
@@ -23,10 +26,13 @@ import {
   type DlpDetectorId,
   type GuardrailAuditEvent,
   type GuardrailSafetyLevel,
+  type GuardrailsRuntimeSnapshot,
   type NotificationEventType,
   type NotificationProvider,
   type PendingGuardrailApproval,
   type PublicGuardrailsPolicy,
+  type QuotaRule,
+  type QuotaScope,
 } from '@platform/contracts';
 import { api, json } from '../../lib/api.js';
 import { Card } from '../../components/ui/card.js';
@@ -41,11 +47,20 @@ type GuardrailsSummary = {
   approvalEnabled: boolean;
   dlpEnabled: boolean;
   dlpMode: 'mask' | 'block';
+  quotasEnabled: boolean;
+  activeQuotaRules: number;
+  circuitBreakerEnabled: boolean;
+  openCircuits: number;
   activeChannels: number;
   pendingApprovals: number;
   approvedCalls24h: number;
   blockedCalls24h: number;
   dlpRedactions24h: number;
+};
+
+type ProfileOption = {
+  id: string;
+  name: string;
 };
 
 type DraftChannel = {
@@ -92,6 +107,8 @@ const EVENT_LABELS: Record<NotificationEventType, string> = {
   approval_required: '高危工具待审批',
   dlp_triggered: 'DLP 敏感信息告警',
   rug_pull_detected: 'Rug-Pull 定义漂移',
+  quota_exceeded: '配额限流触发',
+  circuit_opened: '工具自动熔断',
 };
 
 const SAFETY_LEVEL_OPTIONS: { id: GuardrailSafetyLevel; label: string; desc: string }[] = [
@@ -277,7 +294,9 @@ export function PendingGuardrailBanner() {
 
 export function GuardrailsPanel() {
   const qc = useQueryClient();
-  const [section, setSection] = useState<'approval' | 'dlp' | 'notifications' | 'audit'>('approval');
+  const [section, setSection] = useState<'approval' | 'dlp' | 'quotas' | 'notifications' | 'audit'>(
+    'approval',
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const policyQuery = useQuery({
@@ -288,6 +307,15 @@ export function GuardrailsPanel() {
     queryKey: ['guardrails-summary'],
     queryFn: () => api<GuardrailsSummary>('/guardrails/summary'),
     refetchInterval: 5_000,
+  });
+  const runtimeQuery = useQuery({
+    queryKey: ['guardrails-runtime'],
+    queryFn: () => api<GuardrailsRuntimeSnapshot>('/guardrails/runtime'),
+    refetchInterval: 5_000,
+  });
+  const profilesQuery = useQuery({
+    queryKey: ['profiles'],
+    queryFn: () => api<ProfileOption[]>('/profiles'),
   });
   const approvalsQuery = useQuery({
     queryKey: ['guardrails-approvals'],
@@ -315,6 +343,22 @@ export function GuardrailsPanel() {
   const [customRegex, setCustomRegex] = useState('');
   const [customReplacement, setCustomReplacement] = useState('');
 
+  // Quotas & Circuit Breaker state
+  const [quotasEnabled, setQuotasEnabled] = useState(false);
+  const [quotaRules, setQuotaRules] = useState<QuotaRule[]>([]);
+  const [newRuleName, setNewRuleName] = useState('');
+  const [newRuleScope, setNewRuleScope] = useState<QuotaScope>('agent');
+  const [newRuleTarget, setNewRuleTarget] = useState('*');
+  const [newRuleRpm, setNewRuleRpm] = useState('30');
+  const [newRuleDaily, setNewRuleDaily] = useState('');
+
+  const [circuitEnabled, setCircuitEnabled] = useState(false);
+  const [failureThreshold, setFailureThreshold] = useState(5);
+  const [cooldownSeconds, setCooldownSeconds] = useState(60);
+  const [countToolErrors, setCountToolErrors] = useState(true);
+  const [ignoreToolPatterns, setIgnoreToolPatterns] = useState<string[]>([]);
+  const [newIgnorePattern, setNewIgnorePattern] = useState('');
+
   const [channels, setChannels] = useState<DraftChannel[]>([]);
   const [hydrated, setHydrated] = useState(false);
 
@@ -337,6 +381,13 @@ export function GuardrailsPanel() {
     setDlpMode(p.dlp.mode);
     setDetectors(p.dlp.detectors);
     setCustomPatterns(p.dlp.customPatterns);
+    setQuotasEnabled(p.quotas?.enabled ?? false);
+    setQuotaRules(p.quotas?.rules ?? []);
+    setCircuitEnabled(p.circuitBreaker?.enabled ?? false);
+    setFailureThreshold(p.circuitBreaker?.failureThreshold ?? 5);
+    setCooldownSeconds(p.circuitBreaker?.cooldownSeconds ?? 60);
+    setCountToolErrors(p.circuitBreaker?.countToolErrors ?? true);
+    setIgnoreToolPatterns(p.circuitBreaker?.ignoreToolPatterns ?? []);
     setChannels(
       p.channels.map((c) => ({
         ...c,
@@ -372,6 +423,17 @@ export function GuardrailsPanel() {
             detectors,
             customPatterns,
           },
+          quotas: {
+            enabled: quotasEnabled,
+            rules: quotaRules,
+          },
+          circuitBreaker: {
+            enabled: circuitEnabled,
+            failureThreshold: Math.max(2, Math.min(50, Number(failureThreshold) || 5)),
+            cooldownSeconds: Math.max(10, Math.min(3600, Number(cooldownSeconds) || 60)),
+            countToolErrors,
+            ignoreToolPatterns,
+          },
           channels: channels.map((c) => ({
             id: c.id,
             name: c.name.trim() || '未命名通道',
@@ -398,10 +460,27 @@ export function GuardrailsPanel() {
       );
       void qc.invalidateQueries({ queryKey: ['guardrails-policy'] });
       void qc.invalidateQueries({ queryKey: ['guardrails-summary'] });
+      void qc.invalidateQueries({ queryKey: ['guardrails-runtime'] });
       void qc.invalidateQueries({ queryKey: ['overview-telemetry'] });
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '保存失败');
+    },
+  });
+
+  const resetCircuit = useMutation({
+    mutationFn: (toolId: string) =>
+      api<{ reset: boolean; toolId: string }>(
+        `/guardrails/circuits/${encodeURIComponent(toolId)}/reset`,
+        { method: 'POST' },
+      ),
+    onSuccess: () => {
+      toast.success('已复位工具熔断状态，可立即恢复调用');
+      void qc.invalidateQueries({ queryKey: ['guardrails-runtime'] });
+      void qc.invalidateQueries({ queryKey: ['guardrails-summary'] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '复位熔断失败');
     },
   });
 
@@ -470,6 +549,50 @@ export function GuardrailsPanel() {
     if (!val) return;
     if (!toolPatterns.includes(val)) setToolPatterns((prev) => [...prev, val]);
     setNewPattern('');
+  }
+
+  function addIgnorePattern() {
+    const val = newIgnorePattern.trim();
+    if (!val) return;
+    if (!ignoreToolPatterns.includes(val)) setIgnoreToolPatterns((prev) => [...prev, val]);
+    setNewIgnorePattern('');
+  }
+
+  function addQuotaRule() {
+    const name = newRuleName.trim();
+    const target = newRuleTarget.trim();
+    const rpmVal = newRuleRpm.trim() ? Number(newRuleRpm.trim()) : undefined;
+    const dailyVal = newRuleDaily.trim() ? Number(newRuleDaily.trim()) : undefined;
+    if (!name || !target) {
+      toast.error('请填写规则名称与生效目标');
+      return;
+    }
+    if (
+      (rpmVal !== undefined && (!Number.isInteger(rpmVal) || rpmVal < 1)) ||
+      (dailyVal !== undefined && (!Number.isInteger(dailyVal) || dailyVal < 1))
+    ) {
+      toast.error('每分钟上限与每日上限必须为正整数');
+      return;
+    }
+    if (rpmVal === undefined && dailyVal === undefined) {
+      toast.error('请至少填写每分钟上限或每日上限之一');
+      return;
+    }
+    setQuotaRules((prev) => [
+      ...prev,
+      {
+        id: `quota-${Date.now().toString(36)}`,
+        name,
+        enabled: true,
+        scope: newRuleScope,
+        target,
+        ...(rpmVal !== undefined ? { rpmLimit: rpmVal } : {}),
+        ...(dailyVal !== undefined ? { dailyLimit: dailyVal } : {}),
+      },
+    ]);
+    setNewRuleName('');
+    setNewRuleRpm('30');
+    setNewRuleDaily('');
   }
 
   function addCustomPattern() {
@@ -550,7 +673,7 @@ export function GuardrailsPanel() {
             <div>
               <h2 className="m-0 text-sm font-semibold">AI 工具安全防火墙（Guardrails）</h2>
               <p className="m-0 text-xs text-muted-foreground">
-                高危工具执行前人工审批拦截 · 返回值敏感信息 DLP 自动脱敏 · 飞书 / 钉钉 / Slack 实时通知
+                高危审批拦截 · 返回值 DLP 脱敏 · Agent/工具级配额限流与自动熔断 · 飞书 / 钉钉 / Slack 实时告警
               </p>
             </div>
           </div>
@@ -628,12 +751,30 @@ export function GuardrailsPanel() {
 
           <div className="rounded-md border bg-background/60 p-3">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>零重放安全承诺</span>
-              <ShieldCheck size={14} className="text-emerald-500" aria-hidden="true" />
+              <span>配额限流与自动熔断</span>
+              <Badge
+                variant={
+                  (summary?.openCircuits ?? 0) > 0
+                    ? 'destructive'
+                    : quotasEnabled || circuitEnabled
+                      ? 'default'
+                      : 'secondary'
+                }
+              >
+                {(summary?.openCircuits ?? 0) > 0
+                  ? `${summary?.openCircuits} 个熔断中`
+                  : quotasEnabled || circuitEnabled
+                    ? '运行保护中'
+                    : '未启用'}
+              </Badge>
             </div>
-            <div className="mt-1 text-sm font-semibold">执行前阻断 · 明文不落盘</div>
+            <div className="mt-1 text-lg font-semibold tabular-nums">
+              {quotaRules.filter((r) => r.enabled).length} 条配额
+            </div>
             <p className="m-0 text-[11px] text-muted-foreground">
-              超时/拒绝绝不调用上游；Webhook 密钥 AES-GCM 加密存储
+              {circuitEnabled
+                ? `连续失败 ${failureThreshold} 次自动熔断 ${cooldownSeconds}s`
+                : '自动熔断未开启 · 防止循环调用打爆上游'}
             </p>
           </div>
         </div>
@@ -664,6 +805,11 @@ export function GuardrailsPanel() {
         {[
           { id: 'approval' as const, label: '高危审批防火墙', icon: ShieldAlert },
           { id: 'dlp' as const, label: 'DLP 敏感脱敏与演练', icon: EyeOff },
+          {
+            id: 'quotas' as const,
+            label: `配额与熔断${(runtimeQuery.data?.circuits.length ?? 0) > 0 ? ` (${runtimeQuery.data?.circuits.length})` : ''}`,
+            icon: Gauge,
+          },
           { id: 'notifications' as const, label: `通知通道 (${channels.length})`, icon: Bell },
           {
             id: 'audit' as const,
@@ -1017,7 +1163,409 @@ export function GuardrailsPanel() {
         </div>
       ) : null}
 
-      {/* Tab 3: Feishu / DingTalk / Slack / Custom Webhooks */}
+      {/* Tab 3: Quotas & Automatic Circuit Breaker */}
+      {section === 'quotas' ? (
+        <div className="flex flex-col gap-4">
+          {/* Live Circuit Breaker & Quota Usage Monitor */}
+          {(runtimeQuery.data?.circuits.length ?? 0) > 0 ||
+          (runtimeQuery.data?.quotaUsage.length ?? 0) > 0 ? (
+            <Card className="panel padded flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="m-0 flex items-center gap-1.5 text-sm font-semibold">
+                  <Zap size={15} className="text-amber-500" aria-hidden="true" />
+                  运行态熔断器与配额实时监控
+                </h3>
+                <span className="text-xs text-muted-foreground">每 5 秒自动刷新</span>
+              </div>
+
+              {(runtimeQuery.data?.circuits.length ?? 0) > 0 ? (
+                <div className="flex flex-col gap-2">
+                  <div className="text-xs font-medium text-muted-foreground">工具熔断状态</div>
+                  {runtimeQuery.data!.circuits.map((item) => (
+                    <div
+                      key={item.toolId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-semibold">{item.toolName}</span>
+                          <Badge
+                            variant={item.state === 'open' ? 'destructive' : 'secondary'}
+                            className="text-[10px]"
+                          >
+                            {item.state === 'open'
+                              ? `已熔断 · 剩余 ${item.remainingSeconds}s`
+                              : item.state === 'half_open'
+                                ? '半开探测中'
+                                : `连续失败 ${item.consecutiveFailures} 次`}
+                          </Badge>
+                          {item.connectionName ? (
+                            <span className="text-[11px] text-muted-foreground">
+                              连接：{item.connectionName}
+                            </span>
+                          ) : null}
+                        </div>
+                        {item.lastError ? (
+                          <p className="m-0 mt-1 truncate text-[11px] text-muted-foreground">
+                            最近错误：{item.lastError}
+                          </p>
+                        ) : null}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={resetCircuit.isPending}
+                        onClick={() => resetCircuit.mutate(item.toolId)}
+                      >
+                        <RotateCcw size={13} aria-hidden="true" />
+                        立即复位
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {(runtimeQuery.data?.quotaUsage.length ?? 0) > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="text-xs font-medium text-muted-foreground">当前窗口配额消耗</div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {runtimeQuery.data!.quotaUsage.map((q) => (
+                      <div
+                        key={`${q.ruleId}:${q.subject}`}
+                        className="rounded-md border bg-background/60 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium">{q.ruleName}</span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {q.scope === 'agent' ? 'Agent' : '工具'}
+                          </Badge>
+                        </div>
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                          {q.subject}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-3 text-[11px] tabular-nums">
+                          {q.rpmLimit !== undefined ? (
+                            <span>
+                              近 1 分钟：<strong>{q.rpmUsed}</strong> / {q.rpmLimit}
+                            </span>
+                          ) : null}
+                          {q.dailyLimit !== undefined ? (
+                            <span>
+                              今日：<strong>{q.dailyUsed}</strong> / {q.dailyLimit}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
+
+          {/* Automatic Circuit Breaker Config */}
+          <Card className="panel padded flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="m-0 text-sm font-semibold">工具级自动熔断器（Circuit Breaker）</h3>
+                <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                  当单个工具连续报错达到阈值时自动熔断冷却，避免 Agent 死循环或故障上游拖垮整体服务；冷却到期后放行单次半开探测自动恢复。
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={circuitEnabled}
+                  onChange={(e) => setCircuitEnabled(e.target.checked)}
+                  className="size-4 accent-primary"
+                />
+                启用自动熔断
+              </label>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              <div>
+                <label className="text-xs font-medium" htmlFor="cb-threshold">
+                  连续失败触发阈值（次）
+                </label>
+                <Input
+                  id="cb-threshold"
+                  type="number"
+                  min={2}
+                  max={50}
+                  value={failureThreshold}
+                  onChange={(e) => setFailureThreshold(Number(e.target.value) || 5)}
+                  className="mt-1 h-8 text-xs"
+                />
+                <p className="m-0 mt-1 text-[11px] text-muted-foreground">
+                  范围 2–50，默认连续失败 5 次
+                </p>
+              </div>
+              <div>
+                <label className="text-xs font-medium" htmlFor="cb-cooldown">
+                  熔断冷却时间（秒）
+                </label>
+                <Input
+                  id="cb-cooldown"
+                  type="number"
+                  min={10}
+                  max={3600}
+                  value={cooldownSeconds}
+                  onChange={(e) => setCooldownSeconds(Number(e.target.value) || 60)}
+                  className="mt-1 h-8 text-xs"
+                />
+                <p className="m-0 mt-1 text-[11px] text-muted-foreground">
+                  范围 10–3600，冷却内直接返回 503
+                </p>
+              </div>
+              <div className="flex flex-col justify-center">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+                  <input
+                    type="checkbox"
+                    checked={countToolErrors}
+                    onChange={(e) => setCountToolErrors(e.target.checked)}
+                    className="size-4 accent-primary"
+                  />
+                  将工具业务错误（isError=true）计入失败
+                </label>
+                <p className="m-0 mt-1 text-[11px] text-muted-foreground">
+                  关闭后仅在网络/协议/超时等系统异常时计入熔断
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-medium">免熔断工具白名单（支持 * 通配符，可选）</div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {ignoreToolPatterns.map((pat) => (
+                  <Badge key={pat} variant="secondary" className="gap-1 font-mono text-xs">
+                    {pat}
+                    <button
+                      type="button"
+                      aria-label={`移除免熔断规则 ${pat}`}
+                      onClick={() =>
+                        setIgnoreToolPatterns((prev) => prev.filter((x) => x !== pat))
+                      }
+                      className="ml-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      ×
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+              <div className="mt-2 flex max-w-md gap-2">
+                <Input
+                  value={newIgnorePattern}
+                  onChange={(e) => setNewIgnorePattern(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addIgnorePattern();
+                    }
+                  }}
+                  placeholder="例如：health_* 或 ping"
+                  className="h-8 font-mono text-xs"
+                />
+                <Button type="button" size="sm" variant="outline" onClick={addIgnorePattern}>
+                  <Plus size={13} aria-hidden="true" />
+                  添加
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {/* Per-Agent & Per-Tool Quotas Config */}
+          <Card className="panel padded flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="m-0 text-sm font-semibold">Agent / 工具级配额限流</h3>
+                <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                  为单个 Agent 或昂贵/敏感工具设置滑动 60 秒 RPM 与每日（UTC）调用上限，超限立即返回 429 拦截并推送告警。
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={quotasEnabled}
+                  onChange={(e) => setQuotasEnabled(e.target.checked)}
+                  className="size-4 accent-primary"
+                />
+                启用配额限流
+              </label>
+            </div>
+
+            {quotaRules.length === 0 ? (
+              <p className="m-0 rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
+                暂无配额规则。可在下方为指定 Agent 或高成本工具（如{' '}
+                <code className="font-mono">*search*</code>、
+                <code className="font-mono">sftp_write*</code>）添加限流规则。
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {quotaRules.map((rule) => {
+                  const agentName =
+                    rule.scope === 'agent'
+                      ? rule.target === '*'
+                        ? '全部 Agent（每个独立计数）'
+                        : (profilesQuery.data?.find((p) => p.id === rule.target)?.name ??
+                          rule.target)
+                      : rule.target;
+                  return (
+                    <div
+                      key={rule.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/60 px-3 py-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          aria-label={`启用规则 ${rule.name}`}
+                          onChange={(e) =>
+                            setQuotaRules((prev) =>
+                              prev.map((x) =>
+                                x.id === rule.id ? { ...x, enabled: e.target.checked } : x,
+                              ),
+                            )
+                          }
+                          className="size-4 accent-primary"
+                        />
+                        <span className="text-xs font-medium">{rule.name}</span>
+                        <Badge variant="secondary" className="text-[10px]">
+                          {rule.scope === 'agent' ? 'Agent 级' : '工具级'}
+                        </Badge>
+                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                          {agentName}
+                        </code>
+                        {rule.rpmLimit !== undefined ? (
+                          <Badge variant="outline" className="text-[10px] tabular-nums">
+                            {rule.rpmLimit} 次/分钟
+                          </Badge>
+                        ) : null}
+                        {rule.dailyLimit !== undefined ? (
+                          <Badge variant="outline" className="text-[10px] tabular-nums">
+                            {rule.dailyLimit} 次/天
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`删除配额规则 ${rule.name}`}
+                        onClick={() =>
+                          setQuotaRules((prev) => prev.filter((x) => x.id !== rule.id))
+                        }
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Add new quota rule */}
+            <div className="rounded-md border bg-background/40 p-3">
+              <div className="mb-2 text-xs font-medium">新增配额规则</div>
+              <div className="grid gap-2.5 md:grid-cols-5">
+                <div>
+                  <label className="text-[11px] text-muted-foreground">规则名称</label>
+                  <Input
+                    value={newRuleName}
+                    onChange={(e) => setNewRuleName(e.target.value)}
+                    placeholder="如：研发助手限流"
+                    className="mt-1 h-8 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">生效维度</label>
+                  <select
+                    value={newRuleScope}
+                    onChange={(e) => {
+                      const next = e.target.value as QuotaScope;
+                      setNewRuleScope(next);
+                      setNewRuleTarget(next === 'agent' ? '*' : '');
+                    }}
+                    className="mt-1 h-8 w-full rounded-md border bg-background px-2 text-xs"
+                  >
+                    <option value="agent">Agent 级</option>
+                    <option value="tool">工具级（通配符）</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">
+                    {newRuleScope === 'agent' ? '目标 Agent' : '工具名 / 通配符'}
+                  </label>
+                  {newRuleScope === 'agent' ? (
+                    <select
+                      value={newRuleTarget}
+                      onChange={(e) => setNewRuleTarget(e.target.value)}
+                      className="mt-1 h-8 w-full rounded-md border bg-background px-2 text-xs"
+                    >
+                      <option value="*">全部 Agent（每个独立限流）</option>
+                      {(profilesQuery.data ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Input
+                      value={newRuleTarget}
+                      onChange={(e) => setNewRuleTarget(e.target.value)}
+                      placeholder="例如：*search* 或 sftp_write*"
+                      className="mt-1 h-8 font-mono text-xs"
+                    />
+                  )}
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">每分钟上限 (RPM)</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={newRuleRpm}
+                    onChange={(e) => setNewRuleRpm(e.target.value)}
+                    placeholder="留空不限"
+                    className="mt-1 h-8 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">每日上限 (UTC)</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1000000}
+                    value={newRuleDaily}
+                    onChange={(e) => setNewRuleDaily(e.target.value)}
+                    placeholder="留空不限"
+                    className="mt-1 h-8 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="mt-2.5 flex justify-end">
+                <Button type="button" size="sm" variant="outline" onClick={addQuotaRule}>
+                  <Plus size={13} aria-hidden="true" />
+                  添加配额规则
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t pt-3">
+              <Button
+                size="sm"
+                disabled={savePolicy.isPending}
+                onClick={() => savePolicy.mutate(undefined)}
+              >
+                保存配额与熔断策略
+              </Button>
+            </div>
+          </Card>
+        </div>
+      ) : null}
+
+      {/* Tab 4: Feishu / DingTalk / Slack / Custom Webhooks */}
       {section === 'notifications' ? (
         <Card className="panel padded flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1198,7 +1746,13 @@ export function GuardrailsPanel() {
                                   ? 'DLP 脱敏'
                                   : ev.kind === 'dlp_blocked'
                                     ? 'DLP 阻断'
-                                    : '通知失败'}
+                                    : ev.kind === 'quota_exceeded'
+                                      ? '配额限流'
+                                      : ev.kind === 'circuit_opened'
+                                        ? '触发熔断'
+                                        : ev.kind === 'circuit_blocked'
+                                          ? '熔断拦截'
+                                          : '通知失败'}
                       </Badge>
                       <span className="text-xs font-medium">{ev.summary}</span>
                     </div>

@@ -1,0 +1,21 @@
+# Example Prometheus scrape configuration for MCP Platform
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+rule_files:
+  - prometheus-alerts.yml
+
+scrape_configs:
+  - job_name: mcp-platform
+    metrics_path: /metrics
+    scheme: http # Use https in production behind TLS termination
+    authorization:
+      type: Bearer
+      # Must match METRICS_TOKEN in MCP Platform .env (>= 32 random characters)
+      credentials: "replace-with-your-32-char-metrics-token"
+    static_configs:
+      - targets:
+          - "mcp-platform:4300"
+        labels:
+          service: "mcp-platform"

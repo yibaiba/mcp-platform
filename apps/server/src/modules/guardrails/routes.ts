@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { owner, paramId, type ApiEnv } from '../../shared/http.js';
 import type { GuardrailsService } from './guardrailsService.js';
 
@@ -12,6 +13,14 @@ export function guardrailsRoutes(service: GuardrailsService) {
   );
 
   app.get('/summary', async (c) => c.json(await service.metricsSummary(owner(c))));
+
+  app.get('/runtime', async (c) => c.json(await service.runtimeSnapshot(owner(c))));
+
+  app.post('/circuits/:toolId/reset', (c) =>
+    c.json(
+      service.resetCircuit(owner(c), z.string().trim().min(1).max(200).parse(c.req.param('toolId'))),
+    ),
+  );
 
   app.get('/approvals', (c) => c.json(service.listPendingApprovals(owner(c))));
 

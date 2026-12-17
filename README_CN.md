@@ -4,7 +4,7 @@
 
 **自托管 MCP 网关、跨设备反向连接器与零 Electron 原生桌面中枢**
 
-把 100+ MCP 工具的上下文 Token 压缩最高 90%+ · 一条 WSS 隧道跨电脑调用本地 stdio MCP 与 Skills · 统一管理 14 种 AI 客户端
+把 100+ MCP 工具的上下文 Token 压缩最高 90%+ · 一条 WSS 隧道跨电脑调用本地 stdio MCP 与 Skills · 统一管理 15 种 AI 客户端（含 Dify/FastGPT/n8n Legacy SSE 与一键写入本机 IDE）
 
 [English](README.md) | **简体中文**
 
@@ -21,14 +21,19 @@ MCP Platform 将**单容器自托管控制面**与**纯 Go 原生桌面连接器
 - **实时全景拓扑与 Token 省钱大盘**：概览页内置交互式「Agent → Gateway → 上游 MCP / 跨设备」实时拓扑画布，支持动态脉冲流量连线、点击节点高亮权限边界与真实 `o200k_base` 省 Token / 省钱基准对比，同时展示 24h P95 延迟与防 Rug-Pull 锁定状态。
 - **上下文省 Token 引擎（智能发现 + Code Mode）**：任意 Agent Profile 支持在 `direct`、`search`（免 Embedding 零配置本地 `lexical` 词法检索，或 pgvector `exact` / `hnsw` 语义检索）与 **`code` 代码编排模式**（隔离 `vm` 沙箱单次编排多个 MCP 工具，把 100+ 工具上下文压缩最高 90%+）间自由切换；内置结构化长结果节选（完整原文受控保存为产物）。
 - **跨设备本地执行与内置 SFTP**：macOS / Windows / Linux 设备通过主动外连的 HMAC-SHA256 认证 WSS 隧道接入平台（无需暴露内网入站端口），也支持直连远端 Linux 的 **SSH Stdio** 与平台**内置 SFTP 文件传输 MCP**（零外部安装）。本地 stdio MCP、MCPB 扩展包与版本化 **Skills over MCP** 均可安全跨机运行；服务端默认关闭宿主机 stdio（`PLATFORM_STDIO_ENABLED=false`），开启后仅管理员可用并支持 Linux `bubblewrap` 沙箱隔离。
-- **零 Electron 原生桌面端**：无需部署服务端即可离线扫描、开关与管理本机各编辑器的 MCP 和 Skills；需要跨电脑调用或团队共享时，粘贴配对码即可接入。提供 6 架构原生安装包（`.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm`）。
-- **多源统一服务市场**：内置精选预设、官方 **MCP Registry** 与实时 **GitHub 插件市场**（默认接入 `cursor/plugins`，支持添加任意自定义 GitHub 仓库或 Registry 源），支持一键安装与 `cursor://` 深度链接导入。
-- **AI 工具安全防火墙（执行前审批 + 返回值 DLP + 飞书/钉钉/Slack 通知）**：
+- **原生桌面连接器 & 一键写入本机 IDE 配置**：纯 Go 零 Electron 桌面端，无需部署服务端即可离线扫描、开关与管理本机各编辑器的 MCP 和 Skills；配对接入后，可在 Agent 接入页**一键原子写入 Cursor / Claude Code / Codex / Pi 本机配置文件**（自动备份、保留 JSONC/TOML 注释、同名冲突确认）。提供 6 架构原生安装包（`.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm`）。
+- **Skills Studio、多源市场与安全升级闭环**：
+  - **Skills 全生命周期管理**：内置 `SKILL.md` 在线预览与可视化编辑器、智能 GitHub URL/仓库导入、精选 Skills 市场批量安装、单步授权给 Agent，以及带文件级 Diff 对比的升级、Agent 批量迁移与一键回滚。
+  - **多源 MCP 服务市场 & 国内镜像一键加速**：统一整合精选预设、官方 **MCP Registry**、实时 **GitHub 插件市场**（默认接入 `cursor/plugins`，支持添加任意自定义 GitHub 仓库或 Registry 源）与 `cursor://` 导入；支持 MCP 包更新检查与 Diff 复核，内置 npm / PyPI / GitHub 国内镜像加速预设。
+- **AI 工具安全防火墙（审批 + DLP + 配额熔断 + 实时告警）**：
   - **高危工具执行前人工审批防火墙**：命中破坏性/未声明安全等级或自定义通配符（如 `*delete*`、`sftp_write*`）的工具调用会在触达上游前自动暂停，支持概览页横幅与「工具 → 安全防火墙」一键放行/拦截（超时自动拒绝，绝不隐式重放）。
   - **返回值敏感信息 DLP 自动脱敏**：在工具结果进入大模型上下文或落盘为产物前，自动检测并打码（或阻断）AWS 密钥、各类 API Token、PEM 私钥、JWT、数据库连接串、中国大陆身份证/手机号、Luhn 校验银行卡号及自定义正则；内置实时脱敏演练场。
-  - **多渠道实时告警**：内置飞书交互卡片（含官方签名校验）、钉钉 Markdown（含官方加签）、Slack Block Kit 与通用 Webhook，Webhook URL 与签名密钥均使用 AES-GCM 加密存储，支持页面一键发测试消息。
+  - **Agent / 工具级配额限流与自动熔断器**：支持按单个 Agent 或工具通配符设置滑动 60 秒 RPM 与每日（UTC）调用配额（超限返回 `429`）；单工具连续报错达到阈值自动进入熔断冷却（快速返回 `503` 防止循环打爆上游，冷却到期单次半开探测自愈，支持控制台一键复位）。
+  - **多渠道实时告警**：内置飞书交互卡片（含官方签名校验）、钉钉 Markdown（含官方加签）、Slack Block Kit 与通用 Webhook，覆盖高危审批、DLP 命中、Rug-Pull 漂移、配额超限与自动熔断事件，凭据均使用 AES-GCM 加密存储。
   - 按工具、Prompt、Resource、Skill 版本和文件产物精细授权；团队共享连接（共享/独立凭据）；**防 Rug-Pull 工具定义锁定**与字段级 Diff 复核。
-- **完整 MCP 协议与扩展栈**：MCP 2026-07-28 与旧会话双栈、Form/URL Elicitation、沙箱隔离的 **MCP Apps (`AppBridge`)**、**OpenAPI 3.0/3.1 导入**、**MCP → OpenAPI 3.1 / REST** 反向发布（含幂等键与加密结果存储），以及 **14 种主流客户端配置一键导出**。
+- **全协议生态兼容 & 开箱即用可观测性**：
+  - 支持 **MCP Streamable HTTP（`2026-07-28`）与 Legacy HTTP+SSE（`/mcp/:profileId/sse` + `/messages`）双栈网关**，无缝对接 **Dify / FastGPT / n8n / 旧版客户端**；完整支持 Form/URL Elicitation、沙箱隔离 **MCP Apps (`AppBridge`)**、**OpenAPI 3.0/3.1 导入**、**MCP → OpenAPI 3.1 / REST** 反向发布，以及 **15 种客户端配置导出预设**。
+  - `/metrics` 端点暴露调用吞吐、P95 延迟、`o200k_base` 省 Token、安全审批/DLP/熔断与防 Rug-Pull 全套指标，仓库内置即拷即用的 **Grafana 大盘与 Prometheus 告警模板**（见 [deploy/monitoring](deploy/monitoring/README.md)）。
 
 ---
 
@@ -41,11 +46,12 @@ MCP Platform 将**单容器自托管控制面**与**纯 Go 原生桌面连接器
 | 智能发现（`lexical` / `pgvector`）+ **Code Mode** 沙箱 | 无 | 仅向量 | 无 | 无 | **全支持（`direct` / `search` / `code`）** |
 | 跨电脑本地 stdio（WSS 隧道）+ SSH Stdio + 内置 SFTP | 不支持 | 不支持 | 不支持 | 不支持 | **全支持（Go CLI + 桌面端 + SFTP）** |
 | 零 Electron 原生跨平台桌面端 | 无 | 无 | 无 | 无 | **有（纯 Go `CGO_ENABLED=0`）** |
-| 版本化 Skills over MCP + 文件产物库 | 无 | 无 | 无 | 无 | **支持** |
-| 防 Rug-Pull 锁定 + **高危工具执行前审批防火墙** + **DLP 脱敏** + 飞书/钉钉/Slack | 无 | 无 | 部分 ACL | 无 | **全支持（AI 安全防火墙）** |
-| 多源服务市场（官方 Registry + `cursor/plugins` + 自定义源） | 无 | 精选 | 无 | 无 | **支持** |
+| 版本化 Skills（在线编辑/市场/Diff 升级回滚）+ 文件产物库 | 无 | 无 | 无 | 无 | **全支持（Skills Studio）** |
+| 防 Rug-Pull + **审批防火墙** + **DLP 脱敏** + **配额/自动熔断** + 飞书/钉钉/Slack | 无 | 无 | 部分 ACL | 无 | **全支持（AI 安全防火墙）** |
+| 多源市场（Registry + `cursor/plugins`）+ MCP 安全升级 + **国内镜像加速** | 无 | 精选 | 无 | 无 | **全支持** |
+| Streamable HTTP + **Legacy `/sse`（Dify/FastGPT/n8n）** + **一键写本机 IDE** | 手动 | 支持 SSE | 部分 | 支持 SSE | **双栈 + 一键写入配置** |
 | MCP Apps (`AppBridge`)、Elicitation 与 MCP ↔ OpenAPI 3.1 | 部分 | 部分 | 无 | 无 | **全支持** |
-| 团队共享（共享/独立凭据）+ 14 种客户端配置导出 | 手动 | 基础 | 商业版 | 基础 | **全支持（开源自托管）** |
+| Prometheus `/metrics` + 开箱即用 Grafana 大盘 & 告警规则 | 无 | 基础 | 商业版 | 无 | **全支持（开源自托管）** |
 
 ---
 
@@ -134,7 +140,8 @@ pnpm test:pi                # 真实 Pi SDK 桥接（不调用模型，60 秒硬
 - [服务市场、智能发现与 REST](docs/market-discovery-rest.md) — 官方 Registry、`lexical`/`exact`/`hnsw` 发现、Token 估算、长结果节选与 MCP → OpenAPI/REST
 - [Agent 工作空间、权限与交接](docs/workspaces.md) — 逐连接设备/身份路由、临时权限审批与任务交接
 - [身份、生命周期、OpenAPI、交互与 Apps](docs/capabilities.md) — 多身份会话隔离、进程管理、OpenAPI 导入、Elicitation 与 MCP Apps
-- [客户端配置格式](docs/client-configurations.md) — 14 种 MCP 客户端配置说明
+- [客户端配置格式](docs/client-configurations.md) — 15 种 MCP 客户端配置与 Legacy SSE 说明
+- [Prometheus & Grafana 监控模板](deploy/monitoring/README.md) — 开箱即用的 Grafana 大盘 JSON 与 6 条生产告警规则
 - [内置服务预设](docs/builtin-connectors.md) — Cloudflare / GitHub / Notion / Linear 等官方远程预设
 - [SSH 反向转发接入](docs/ssh-access.md) 与 [独立本机管理页](docs/local-management.md)
 - [连接稳定性](docs/connection-reliability.md)、[用户与可观测性](docs/users-and-observability.md)、[发布核验清单](docs/release-checklist.md) 与 [术语表](docs/glossary.md)

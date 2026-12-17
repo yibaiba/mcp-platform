@@ -4,7 +4,7 @@
 
 **Self-hosted MCP Gateway, Cross-Device Tunnel & Zero-Electron Native Desktop Hub**
 
-Cut MCP tool context tokens by up to 90%+ · Invoke local stdio MCPs & Skills across your machines over WSS · Manage 14 AI clients from one control plane
+Cut MCP tool context tokens by up to 90%+ · Invoke local stdio MCPs & Skills across your machines over WSS · Manage 15 AI clients (including Legacy `/sse` for Dify/FastGPT/n8n & 1-click local IDE config push)
 
 **English** | [简体中文](README_CN.md)
 
@@ -21,14 +21,19 @@ MCP Platform combines a **single-container self-hosted control plane** with a **
 - **Live Topology & Token Savings Dashboard**: Real-time interactive Agent → Gateway → Upstream/Device topology map on the Overview page with animated traffic flows, click-to-highlight permission boundaries, exact `o200k_base` Token Savings & 24h cost-savings telemetry, and P95 latency / Rug-Pull guard status.
 - **Context Token Compression (Search + Code Mode)**: Switch any Agent Profile from `direct` to `search` discovery (zero-config local `lexical` BM25/token matching, or pgvector `exact` / `hnsw` embeddings) or **`code` mode** (isolated `vm` JS sandbox chaining multiple MCP tools in a single call to cut context tokens by up to 90%+), plus structured long-result excerpting (`resultPresentation`) that stores full originals safely as authorized artifacts.
 - **Cross-Device Local Execution & Built-in SFTP**: Pair macOS, Windows, and Linux machines over outbound HMAC-SHA256 authenticated WSS (no inbound firewall ports needed), or connect remote Linux hosts directly via **SSH Stdio** and the **built-in SFTP MCP server** (zero external MCP install needed). Run local stdio MCP servers, MCPB bundles, and versioned **Skills over MCP** while keeping `PLATFORM_STDIO_ENABLED` off by default on the server (with optional Linux `bubblewrap` sandboxing).
-- **Native Go Desktop Connector**: Works offline out of the box to scan and manage local MCP servers, Skills, and config sources across editors; pair with your server anytime for remote routing and team sync. Native `.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm` installers for 6 targets (`darwin`/`linux`/`windows` × `amd64`/`arm64`).
-- **Unified Multi-Source Marketplace**: Browse curated presets, the official **MCP Registry**, and live **GitHub Plugin Marketplaces** (including `cursor/plugins` out of the box, plus any custom GitHub repo or Registry URL) with one-click install and `cursor://` deeplink import.
-- **AI Tool Security Guardrails (Firewall + DLP + Webhooks)**:
+- **Native Go Desktop Connector & 1-Click Local IDE Config Push**: Pure Go (`CGO_ENABLED=0`) desktop app works offline out of the box to scan and manage local MCP servers and Skills; once paired, push Agent gateway configs directly into **Cursor / Claude Code / Codex / Pi** in 1 click (atomic write, automatic backup, JSONC/TOML comment preservation, and conflict confirmation). Native `.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm` installers for 6 targets (`darwin`/`linux`/`windows` × `amd64`/`arm64`).
+- **Skills Studio, Multi-Source Marketplace & Safe Update Loops**:
+  - **Full Skills lifecycle**: Built-in online `SKILL.md` preview/editor, smart GitHub URL/repo import, Skills Marketplace batch import, direct Skill-to-Agent grants, and diff-backed version upgrades with Agent migration & 1-click rollback.
+  - **Unified MCP Market & China Mirror Acceleration**: Browse curated presets, the official **MCP Registry**, and live **GitHub Plugin Marketplaces** (`cursor/plugins` + custom repos/registries) with `cursor://` deeplink import, safe MCP package update checks, and 1-click npm / PyPI / GitHub mirror presets.
+- **AI Tool Security Guardrails (Approval Firewall + DLP + Quotas/Circuit Breaker + Alerts)**:
   - **Pre-execution human approval firewall**: Pause destructive, undeclared, or wildcard-matched tool calls *before* they reach any upstream MCP server; approve or deny in 1 click from the Overview banner or `/tools?tab=guardrails` (with strict timeout & zero silent replay).
   - **Response DLP auto-redaction**: Automatically scan and mask (or block) AWS keys, API tokens, PEM private keys, JWTs, DB URIs, phone/ID numbers, Luhn-verified payment cards, and custom regexes in tool outputs before they reach the LLM or artifact vault.
-  - **Feishu / DingTalk / Slack / Custom Webhook alerts**: Signed real-time interactive cards (Feishu HMAC, DingTalk timestamp+sign, Slack Block Kit) stored encrypted with AES-GCM at rest.
+  - **Per-Agent & Per-Tool Quotas + Automatic Circuit Breaker**: Enforce sliding 60s RPM and daily (UTC) call quotas per Agent or tool wildcard (`429 RATE_LIMIT_EXCEEDED`), and automatically trip per-tool circuit breakers on consecutive upstream failures (`503 CIRCUIT_OPEN`) with half-open auto-recovery and 1-click manual reset.
+  - **Feishu / DingTalk / Slack / Custom Webhook alerts**: Signed real-time interactive cards (Feishu HMAC, DingTalk timestamp+sign, Slack Block Kit) covering approvals, DLP hits, Rug-Pull drift, quota limits, and circuit opens — stored encrypted with AES-GCM at rest.
   - Per-tool, Prompt, Resource, Skill-version, and Artifact authorization; team connection sharing with shared or per-member independent credentials; **Anti-Rug-Pull tool definition pinning** with field-level diff review.
-- **Full MCP Protocol Stack**: Dual-stack MCP (`2026-07-28` + legacy), Form/URL Elicitation, sandboxed **MCP Apps (`AppBridge`)**, **OpenAPI 3.0/3.1 import**, **MCP → OpenAPI 3.1 / REST** export with idempotency, and **14 client config presets**.
+- **Full MCP Ecosystem & Production Observability**:
+  - Dual-stack **MCP Streamable HTTP (`2026-07-28`) + Legacy HTTP+SSE (`/mcp/:profileId/sse` + `/messages`)** gateway for seamless **Dify / FastGPT / n8n** compatibility; Form/URL Elicitation, sandboxed **MCP Apps (`AppBridge`)**, **OpenAPI 3.0/3.1 import**, **MCP → OpenAPI 3.1 / REST** export with idempotency, and **15 client config presets**.
+  - Prometheus `/metrics` exporting throughput, P95 latency, `o200k_base` token savings, Guardrails approvals/DLP/circuits, and Rug-Pull status — paired with ready-to-import **Grafana Dashboard JSON & Prometheus Alerting Rules** in [deploy/monitoring](deploy/monitoring/README.md).
 
 ---
 
@@ -41,11 +46,12 @@ MCP Platform combines a **single-container self-hosted control plane** with a **
 | Smart Discovery (`lexical` / `pgvector`) + **Code Mode** JS sandbox | No | Vector only | No | No | **Yes (`direct` / `search` / `code`)** |
 | Cross-device local stdio via WSS tunnel + SSH Stdio + built-in SFTP | No | No | No | No | **Yes (Go CLI + Native Desktop + SFTP)** |
 | Zero-Electron native desktop manager | No | No | No | No | **Yes (`CGO_ENABLED=0` Go)** |
-| Versioned Skills over MCP + Artifact Vault | No | No | No | No | **Yes** |
-| Anti-Rug-Pull pinning, **Pre-call Approval Firewall**, **Response DLP** & Feishu/DingTalk/Slack | No | No | Partial ACL | No | **Yes (Full Guardrails)** |
-| Multi-source Market (Official Registry + `cursor/plugins` + custom GitHub) | No | Curated | No | No | **Yes** |
+| Versioned Skills Studio (Editor/Market/Diff Rollback) + Artifact Vault | No | No | No | No | **Yes (Full Skills Studio)** |
+| Anti-Rug-Pull + **Approval Firewall** + **DLP** + **Quotas/Circuit Breaker** + Webhooks | No | No | Partial ACL | No | **Yes (Full Guardrails)** |
+| Multi-source Market (Registry + `cursor/plugins`) + Safe Updates + **Mirror Presets** | No | Curated | No | No | **Yes** |
+| Streamable HTTP + **Legacy `/sse` (Dify/FastGPT/n8n)** + **1-Click IDE Config Push** | Manual | SSE | Partial | SSE | **Dual-stack + 1-Click Push** |
 | MCP Apps (`AppBridge`), Elicitation & MCP ↔ OpenAPI 3.1 | Partial | Partial | No | No | **Yes** |
-| Team sharing (shared & independent credentials) + 14 client presets | Manual | Basic | Enterprise | Basic | **Yes (Open-source)** |
+| Prometheus `/metrics` + Ready-to-Import Grafana Dashboard & Alerts | No | Basic | Enterprise | No | **Yes (Open-source)** |
 
 ---
 
@@ -133,7 +139,8 @@ See [docs/testing.md](docs/testing.md) for test boundaries (protocol fixtures, c
 - [Marketplace, Smart Discovery & REST](docs/market-discovery-rest.md) — Official MCP Registry, `lexical`/`exact`/`hnsw` search, token footprint, result excerpting, and MCP → OpenAPI/REST
 - [Agent Workspaces, Permissions & Handoffs](docs/workspaces.md) — Per-connection identity/device routing and temporary approval workflows
 - [Capabilities Overview](docs/capabilities.md) — Identity binding, process lifecycle, OpenAPI import, Elicitation, and MCP Apps
-- [Client Configurations](docs/client-configurations.md) — Supported formats across 14 MCP clients
+- [Client Configurations](docs/client-configurations.md) — Supported formats across 15 MCP clients & Legacy SSE
+- [Prometheus & Grafana Templates](deploy/monitoring/README.md) — Ready-to-import Grafana dashboard JSON & 6 production alerting rules
 - [Users & Observability](docs/users-and-observability.md) — Roles, system logs, and diagnostics
 - [Release Checklist](docs/release-checklist.md) — Pre-tag gates, GHCR images, desktop installers, and Homebrew/Winget templates
 - [Glossary](docs/glossary.md) — UI terminology and API field mapping

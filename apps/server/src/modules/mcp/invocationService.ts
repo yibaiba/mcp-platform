@@ -204,6 +204,9 @@ export class InvocationService {
       inputResponses?: Record<string, unknown>;
     }): Promise<McpToolResult> => {
       let waiting = false;
+      let reachedUpstream = false;
+      let cachedProfileName: string | undefined;
+      let cachedExposedName: string | undefined;
       clearTimeout(deadlineTimer);
       try {
         if (!continuation) {
@@ -230,8 +233,12 @@ export class InvocationService {
         assertVisibleArguments(current, input.arguments);
         const definition = parseTool(current.definition);
         validateToolValue({ tool: definition, field: 'inputSchema', value: input.arguments });
+        cachedExposedName =
+          'exposedName' in current && typeof current.exposedName === 'string'
+            ? current.exposedName
+            : undefined;
         if (!continuation && this.deps.guardrails) {
-          const profileName = input.profileId
+          cachedProfileName = input.profileId
             ? (await this.deps.profiles.owned(input.ownerId, input.profileId).catch(() => undefined))
                 ?.name
             : undefined;
@@ -240,14 +247,11 @@ export class InvocationService {
             callId: id,
             toolId: tool.id,
             toolName: tool.name,
-            exposedName:
-              'exposedName' in current && typeof current.exposedName === 'string'
-                ? current.exposedName
-                : undefined,
+            exposedName: cachedExposedName,
             connectionId: connection.id,
             connectionName: connection.name,
             profileId: input.profileId,
-            profileName,
+            profileName: cachedProfileName,
             safety: toolSafety(toolAnnotations(current.definition)),
             entry: execution?.entry ?? 'dashboard',
             arguments: input.arguments,
@@ -274,6 +278,7 @@ export class InvocationService {
             },
           });
         }
+        reachedUpstream = true;
         budget.resume();
         this.deps.metrics.resume(id);
         const network = AbortSignal.any([
@@ -340,21 +345,37 @@ export class InvocationService {
           ? await this.deps.guardrails.evaluatePostCall({
               ownerId: input.ownerId,
               callId: id,
-              toolName:
-                'exposedName' in current && typeof current.exposedName === 'string'
-                  ? current.exposedName
-                  : tool.name,
+              toolName: cachedExposedName ?? tool.name,
               connectionName: connection.name,
-              profileName: input.profileId
-                ? (
-                    await this.deps.profiles
-                      .owned(input.ownerId, input.profileId)
-                      .catch(() => undefined)
-                  )?.name
-                : undefined,
+              profileName: cachedProfileName,
               result,
             })
           : result;
+        if (this.deps.guardrails) {
+          const firstText = Array.isArray(result.content)
+            ? result.content.find(
+                (item): item is { type: 'text'; text: string } =>
+                  typeof item === 'object' &&
+                  item !== null &&
+                  'type' in item &&
+                  item.type === 'text' &&
+                  'text' in item &&
+                  typeof item.text === 'string',
+              )?.text
+            : undefined;
+          await this.deps.guardrails.recordOutcome({
+            ownerId: input.ownerId,
+            callId: id,
+            toolId: tool.id,
+            toolName: tool.name,
+            exposedName: cachedExposedName,
+            connectionName: connection.name,
+            profileName: cachedProfileName,
+            ok: true,
+            isToolError: Boolean(result.isError),
+            errorMessage: result.isError ? (firstText ?? '上游工具返回 isError') : undefined,
+          });
+        }
         const displayed = scopeResult(connection.id, await present(guarded));
         const captured =
           execution?.entry === 'rest'
@@ -377,8 +398,13 @@ export class InvocationService {
             'GUARDRAIL_TIMEOUT',
             'GUARDRAIL_ABORTED',
             'GUARDRAIL_DLP_BLOCKED',
+            'RATE_LIMIT_EXCEEDED',
+            'CIRCUIT_OPEN',
           ].includes(error.code)
         ) {
+          if (!reachedUpstream && this.deps.guardrails) {
+            this.deps.guardrails.releaseProbe(input.ownerId, tool.id);
+          }
           await this.finish(id, 'failed', `${error.code}: ${error.message}`);
           throw error;
         }
@@ -386,6 +412,24 @@ export class InvocationService {
           context.shareId && context.credentialScope?.ownerId !== input.ownerId
             ? '共享上游调用失败；请联系所有者检查授权或设备'
             : this.deps.connections.redact(error, context.config);
+        if (reachedUpstream && this.deps.guardrails) {
+          await this.deps.guardrails
+            .recordOutcome({
+              ownerId: input.ownerId,
+              callId: id,
+              toolId: tool.id,
+              toolName: tool.name,
+              exposedName: cachedExposedName,
+              connectionName: connection.name,
+              profileName: cachedProfileName,
+              ok: false,
+              isToolError: false,
+              errorMessage: message,
+            })
+            .catch(() => {});
+        } else if (!reachedUpstream && this.deps.guardrails) {
+          this.deps.guardrails.releaseProbe(input.ownerId, tool.id);
+        }
         const unknown =
           signal.aborted ||
           budget.signal.aborted ||

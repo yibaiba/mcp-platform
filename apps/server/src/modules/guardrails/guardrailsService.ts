@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { networkConfiguration, type Database } from '@platform/db';
 import {
+  DEFAULT_CIRCUIT_BREAKER_POLICY,
   DEFAULT_GUARDRAILS_POLICY,
+  DEFAULT_QUOTA_POLICY,
   dlpTestInputSchema,
   guardrailDecisionInputSchema,
   guardrailsPolicyInputSchema,
@@ -11,6 +13,7 @@ import {
   toolSafetyLabels,
   type GuardrailAuditEvent,
   type GuardrailSafetyLevel,
+  type GuardrailsRuntimeSnapshot,
   type NotificationEventType,
   type PendingGuardrailApproval,
   type PublicGuardrailsPolicy,
@@ -34,6 +37,7 @@ import {
   maskWebhookUrl,
   type WebhookNotificationPayload,
 } from './webhookNotifier.js';
+import { QuotaCircuitEngine } from './quotaCircuitEngine.js';
 
 const MAX_EVENTS_PER_OWNER = 120;
 const WINDOW_24H_MS = 24 * 3_600_000;
@@ -69,6 +73,8 @@ function toPublicPolicy(policy: StoredGuardrailsPolicy): PublicGuardrailsPolicy 
   return {
     approval: policy.approval,
     dlp: policy.dlp,
+    quotas: policy.quotas,
+    circuitBreaker: policy.circuitBreaker,
     channels: policy.channels.map((ch) => ({
       id: ch.id,
       name: ch.name,
@@ -87,6 +93,7 @@ export class GuardrailsService {
   private readonly pending = new Map<string, PendingRecord>();
   private readonly events = new Map<string, GuardrailAuditEvent[]>();
   private readonly rugPullAlertedAt = new Map<string, number>();
+  private readonly quotaCircuit = new QuotaCircuitEngine();
 
   constructor(
     private readonly deps: {
@@ -109,6 +116,14 @@ export class GuardrailsService {
         ...DEFAULT_GUARDRAILS_POLICY.dlp,
         detectors: [...DEFAULT_GUARDRAILS_POLICY.dlp.detectors],
         customPatterns: [],
+      },
+      quotas: {
+        ...DEFAULT_QUOTA_POLICY,
+        rules: [],
+      },
+      circuitBreaker: {
+        ...DEFAULT_CIRCUIT_BREAKER_POLICY,
+        ignoreToolPatterns: [],
       },
       channels: [],
     };
@@ -198,6 +213,8 @@ export class GuardrailsService {
     const stored: StoredGuardrailsPolicy = {
       approval: parsed.approval,
       dlp: parsed.dlp,
+      quotas: parsed.quotas,
+      circuitBreaker: parsed.circuitBreaker,
       channels: nextChannels,
     };
 
@@ -294,6 +311,76 @@ export class GuardrailsService {
     onResumed?: () => Promise<void>;
   }): Promise<void> {
     const policy = await this.loadStored(input.ownerId);
+    const displayTool = input.exposedName ?? input.toolName;
+
+    // 1. Per-tool automatic circuit breaker check (fast-fail before approval or upstream)
+    const circuit = this.quotaCircuit.checkCircuit({
+      ownerId: input.ownerId,
+      toolId: input.toolId,
+      toolName: input.toolName,
+      exposedName: input.exposedName,
+      policy: policy.circuitBreaker,
+    });
+    if (!circuit.allowed) {
+      this.pushEvent(input.ownerId, {
+        kind: 'circuit_blocked',
+        callId: input.callId,
+        toolName: displayTool,
+        connectionName: input.connectionName,
+        profileName: input.profileName,
+        summary: `工具 ${displayTool} 处于自动熔断状态（剩余冷却 ${circuit.remainingSeconds}s，已连续失败 ${circuit.consecutiveFailures} 次）`,
+        note: circuit.lastError,
+      });
+      throw new AppError(
+        'CIRCUIT_OPEN',
+        `工具「${displayTool}」因连续失败 ${circuit.consecutiveFailures} 次已触发自动熔断，请在 ${circuit.remainingSeconds} 秒后重试或前往安全防火墙手动复位`,
+        503,
+      );
+    }
+
+    // 2. Per-Agent / Per-Tool sliding-window RPM & UTC-day quota enforcement
+    const quota = this.quotaCircuit.checkAndConsumeQuota({
+      ownerId: input.ownerId,
+      profileId: input.profileId,
+      profileName: input.profileName,
+      toolName: input.toolName,
+      exposedName: input.exposedName,
+      policy: policy.quotas,
+    });
+    if (!quota.allowed) {
+      if (circuit.isProbe) this.quotaCircuit.releaseProbe(input.ownerId, input.toolId);
+      const windowLabel = quota.window === 'rpm' ? '每分钟' : '每日';
+      const scopeLabel = quota.rule.scope === 'agent' ? 'Agent 级' : '工具级';
+      this.pushEvent(input.ownerId, {
+        kind: 'quota_exceeded',
+        callId: input.callId,
+        toolName: displayTool,
+        connectionName: input.connectionName,
+        profileName: input.profileName,
+        summary: `命中${scopeLabel}配额规则「${quota.rule.name}」（${windowLabel}上限 ${quota.limit} 次，预计 ${quota.retryAfterSeconds}s 后恢复）`,
+        rules: [quota.rule.name],
+      });
+      if (quota.shouldNotify) {
+        this.dispatchNotifications(input.ownerId, 'quota_exceeded', {
+          title: `配额限流触发：${quota.rule.name}`,
+          severity: 'warning',
+          summary: `调用工具 ${displayTool} 命中${scopeLabel}${windowLabel}配额上限（${quota.used}/${quota.limit}），已拦截。`,
+          fields: [
+            { label: '规则名称', value: quota.rule.name },
+            { label: '范围 / 目标', value: `${scopeLabel} · ${quota.rule.target}` },
+            { label: '工具 / 连接', value: `${displayTool}（${input.connectionName}）` },
+            ...(input.profileName ? [{ label: 'Agent', value: input.profileName }] : []),
+            { label: '预计恢复', value: `${quota.retryAfterSeconds} 秒后` },
+          ],
+        });
+      }
+      throw new AppError(
+        'RATE_LIMIT_EXCEEDED',
+        `已超出${scopeLabel}配额规则「${quota.rule.name}」的${windowLabel}调用上限（${quota.limit} 次），请在 ${quota.retryAfterSeconds} 秒后重试`,
+        429,
+      );
+    }
+
     if (!policy.approval.enabled) return;
 
     let matchedReason = '';
@@ -582,7 +669,9 @@ export class GuardrailsService {
       if (
         ev.kind === 'approval_denied' ||
         ev.kind === 'approval_timeout' ||
-        ev.kind === 'dlp_blocked'
+        ev.kind === 'dlp_blocked' ||
+        ev.kind === 'quota_exceeded' ||
+        ev.kind === 'circuit_blocked'
       ) {
         blockedCalls24h += 1;
       } else if (ev.kind === 'approval_approved') {
@@ -597,12 +686,87 @@ export class GuardrailsService {
       approvalEnabled: policy.approval.enabled,
       dlpEnabled: policy.dlp.enabled,
       dlpMode: policy.dlp.mode,
+      quotasEnabled: policy.quotas.enabled,
+      activeQuotaRules: policy.quotas.rules.filter((r) => r.enabled).length,
+      circuitBreakerEnabled: policy.circuitBreaker.enabled,
+      openCircuits: this.quotaCircuit.openCircuitCountForOwner(ownerId),
       activeChannels: policy.channels.filter((c) => c.enabled).length,
       pendingApprovals: this.listPendingApprovals(ownerId).length,
       approvedCalls24h,
       blockedCalls24h,
       dlpRedactions24h,
     };
+  }
+
+  /** Records upstream call success/failure to update per-tool automatic circuit breakers. */
+  async recordOutcome(input: {
+    ownerId: string;
+    callId: string;
+    toolId: string;
+    toolName: string;
+    exposedName?: string;
+    connectionName?: string;
+    profileName?: string;
+    ok: boolean;
+    isToolError: boolean;
+    errorMessage?: string;
+  }) {
+    const policy = await this.loadStored(input.ownerId);
+    const outcome = this.quotaCircuit.recordOutcome({
+      ownerId: input.ownerId,
+      toolId: input.toolId,
+      toolName: input.toolName,
+      exposedName: input.exposedName,
+      connectionName: input.connectionName,
+      policy: policy.circuitBreaker,
+      ok: input.ok,
+      isToolError: input.isToolError,
+      errorMessage: input.errorMessage,
+    });
+    if (outcome.openedNow) {
+      const displayTool = input.exposedName ?? input.toolName;
+      this.pushEvent(input.ownerId, {
+        kind: 'circuit_opened',
+        callId: input.callId,
+        toolName: displayTool,
+        connectionName: input.connectionName,
+        profileName: input.profileName,
+        summary: `工具 ${displayTool} 连续失败 ${outcome.consecutiveFailures} 次，已自动熔断 ${outcome.cooldownSeconds} 秒`,
+        note: input.errorMessage?.slice(0, 240),
+      });
+      if (outcome.shouldNotify) {
+        this.dispatchNotifications(input.ownerId, 'circuit_opened', {
+          title: `工具自动熔断触发：${displayTool}`,
+          severity: 'danger',
+          summary: `工具 ${displayTool} 连续失败 ${outcome.consecutiveFailures} 次，已进入熔断冷却（${outcome.cooldownSeconds} 秒）以防止持续冲击上游服务。`,
+          fields: [
+            { label: '工具名称', value: displayTool },
+            ...(input.connectionName ? [{ label: '所属连接', value: input.connectionName }] : []),
+            ...(input.profileName ? [{ label: '触发 Agent', value: input.profileName }] : []),
+            { label: '连续失败次数', value: String(outcome.consecutiveFailures) },
+            { label: '熔断冷却时间', value: `${outcome.cooldownSeconds} 秒` },
+            ...(input.errorMessage
+              ? [{ label: '最近错误', value: input.errorMessage.slice(0, 200) }]
+              : []),
+          ],
+        });
+      }
+    }
+  }
+
+  releaseProbe(ownerId: string, toolId: string) {
+    this.quotaCircuit.releaseProbe(ownerId, toolId);
+  }
+
+  async runtimeSnapshot(ownerId: string): Promise<GuardrailsRuntimeSnapshot> {
+    const policy = await this.loadStored(ownerId);
+    const activeRuleIds = new Set(policy.quotas.rules.map((r) => r.id));
+    return this.quotaCircuit.runtimeSnapshot(ownerId, activeRuleIds);
+  }
+
+  resetCircuit(ownerId: string, toolId: string) {
+    const reset = this.quotaCircuit.resetCircuit(ownerId, toolId);
+    return { reset, toolId };
   }
 
   async testDlp(ownerId: string, rawInput: unknown) {
@@ -666,6 +830,9 @@ export class GuardrailsService {
       dlp_redacted: 0,
       dlp_blocked: 0,
       rug_pull_alert: 0,
+      quota_exceeded: 0,
+      circuit_opened: 0,
+      circuit_blocked: 0,
     };
     let dlpRedactions24h = 0;
     for (const list of this.events.values()) {
@@ -677,6 +844,7 @@ export class GuardrailsService {
     }
     return {
       pendingApprovals: this.pending.size,
+      openCircuits: this.quotaCircuit.openCircuitCount(),
       eventsByKind,
       dlpRedactions24h,
     };
