@@ -219,27 +219,25 @@ textarea:disabled {
 .page-tabs {
   display: flex;
   gap: 4px;
-  margin: -4px 0 20px;
+  margin: -8px 0 24px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
 }
 .page-tab {
   flex-shrink: 0;
-  padding: 9px 14px;
+  padding: 8px 12px;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   color: var(--muted-foreground);
   font-size: var(--text-body);
-  font-weight: 450;
   white-space: nowrap;
 }
 .page-tab:hover {
   color: var(--foreground);
 }
 .page-tab.active {
-  color: var(--primary);
-  font-weight: 600;
+  color: var(--foreground);
   border-bottom-color: var(--primary);
 }
 .page-tab.inactive {
@@ -386,14 +384,6 @@ textarea:disabled {
   margin-top: 16px;
   color: var(--subtle-foreground);
   font-size: var(--text-caption);
-}
-.page-footnote a {
-  color: var(--primary);
-  font-weight: 500;
-}
-.page-footnote a:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 @media (max-width: 760px) {
   .search-field {
@@ -547,30 +537,11 @@ textarea:disabled {
 }
 .segmented {
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 2px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-}
-.segmented > [data-slot='button'] {
-  height: 30px;
-  border-radius: calc(var(--radius-md) - 2px);
-  color: var(--muted-foreground);
-  font-weight: 500;
-}
-.segmented > [data-slot='button']:hover {
-  color: var(--foreground);
-  background: transparent;
-}
-.segmented > [data-slot='button'][aria-selected='true'],
-.segmented > [data-slot='button'][aria-pressed='true'] {
-  background: var(--card);
-  color: var(--foreground);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-  border-color: color-mix(in oklab, var(--border) 80%, transparent);
+  border-radius: var(--radius-sm);
 }
 .tool-option p {
   overflow: hidden;

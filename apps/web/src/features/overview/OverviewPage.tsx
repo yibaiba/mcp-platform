@@ -252,7 +252,7 @@ export default function OverviewPage() {
       <TopologyDashboard />
       <div className="stat-tiles" aria-label="统计">
         <StatTile
-          hero={Boolean(userConnections?.length)}
+          hero
           icon={Network}
           label="连接"
           value={userConnections ? userConnections.length + shared.length : undefined}

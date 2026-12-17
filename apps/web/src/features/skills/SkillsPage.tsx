@@ -245,10 +245,9 @@ export default function SkillsPage() {
   return (
     <>
       <PageHeader
-        title="Skills"
-        info="在线编写、版本管理、GitHub 差异更新或从开源市场一键导入 Skill，授权给 Agent 后通过 platform_skills_* 暴露。"
+        title="Agent"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <MirrorStatusButton />
             <Button size="sm" variant="outline" onClick={() => openDrawer('import')}>
               <Upload size={14} aria-hidden="true" />
@@ -266,31 +265,29 @@ export default function SkillsPage() {
 
       {/* Workspace Mode Tabs: My Skills vs Skill Market + Check All Updates */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="segmented" role="tablist" aria-label="Skills 视图切换">
-            <Button
-              type="button"
-              role="tab"
-              aria-selected={view === 'library'}
-              size="sm"
-              variant="ghost"
-              onClick={() => setView('library')}
-            >
-              <BookOpen size={14} aria-hidden="true" />
-              我的 Skills ({groups.length})
-            </Button>
-            <Button
-              type="button"
-              role="tab"
-              aria-selected={view === 'market'}
-              size="sm"
-              variant="ghost"
-              onClick={() => setView('market')}
-            >
-              <Sparkles size={14} aria-hidden="true" />
-              Skill 市场
-            </Button>
-          </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Skills 视图切换">
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={view === 'library'}
+            size="sm"
+            variant={view === 'library' ? 'default' : 'outline'}
+            onClick={() => setView('library')}
+          >
+            <BookOpen size={14} aria-hidden="true" />
+            我的 Skills ({groups.length})
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={view === 'market'}
+            size="sm"
+            variant={view === 'market' ? 'default' : 'outline'}
+            onClick={() => setView('market')}
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            Skill 市场
+          </Button>
           {view === 'library' && groups.length > 0 ? (
             <Button
               type="button"
@@ -314,7 +311,7 @@ export default function SkillsPage() {
           ) : null}
         </div>
         <span className="text-xs text-muted-foreground">
-          授权后通过 <code className="rounded bg-muted px-1 py-0.5 text-[11px]">platform_skills_*</code> 暴露给客户端
+          授权给 Agent 后自动通过 <code>platform_skills_*</code> 暴露给 Cursor / Claude Code / Codex
         </span>
       </div>
 
@@ -343,9 +340,9 @@ export default function SkillsPage() {
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setView('market')}>
                     <Sparkles size={14} aria-hidden="true" />
-                    去 Skill 市场导入
+                    去 Skill 市场一键导入
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => openDrawer('import')}>
+                  <Button size="sm" variant="ghost" onClick={() => openDrawer('import')}>
                     <Upload size={14} aria-hidden="true" />
                     GitHub / ZIP 导入
                   </Button>

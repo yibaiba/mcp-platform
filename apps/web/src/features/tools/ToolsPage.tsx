@@ -90,45 +90,27 @@ export default function ToolsPage() {
       <Feedback
         error={tools.error ?? connections.error ?? devices.error ?? profiles.error ?? shared.error}
       />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="segmented" role="group" aria-label="查看类型">
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={view === 'tools'}
-            onClick={() => setView('tools')}
-          >
-            工具
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={view === 'content'}
-            onClick={() => setView('content')}
-          >
-            提示词与资源
-          </Button>
-        </div>
-        <p role="status" className="m-0 text-xs text-muted-foreground tabular-nums">
-          {tools.isPending ? (
-            <span className="sr-only">正在读取工具列表</span>
-          ) : tools.isError ? (
-            '读取失败'
-          ) : (
-            <>
-              共显示 <strong className="font-semibold text-foreground">{filtered.length}</strong> /{' '}
-              {tools.data.length} 个工具
-            </>
-          )}
-        </p>
-      </div>
       <ToolFilters
         values={filters}
         profiles={profiles.data ?? []}
         connections={connections.data ?? []}
         devices={devices.data ?? []}
         onChange={update}
-      />
+      >
+        <p role="status" className="filter-count">
+          {tools.isPending ? (
+            <span className="sr-only">正在读取工具列表</span>
+          ) : tools.isError ? (
+            '读取失败'
+          ) : (
+            <>
+              <span className="sr-only">显示 </span>
+              {filtered.length} / {tools.data.length}
+              <span className="sr-only"> 个工具</span>
+            </>
+          )}
+        </p>
+      </ToolFilters>
       <ToolDefinitionReview />
       {unavailable.length ? (
         <div className="attention" role="status">
@@ -147,6 +129,24 @@ export default function ToolsPage() {
           </Link>
         </div>
       ) : null}
+      <div className="segmented" role="group" aria-label="查看类型">
+        <Button
+          size="sm"
+          variant={view === 'tools' ? 'secondary' : 'ghost'}
+          aria-pressed={view === 'tools'}
+          onClick={() => setView('tools')}
+        >
+          工具
+        </Button>
+        <Button
+          size="sm"
+          variant={view === 'content' ? 'secondary' : 'ghost'}
+          aria-pressed={view === 'content'}
+          onClick={() => setView('content')}
+        >
+          提示词与资源
+        </Button>
+      </div>
       {view === 'content' ? (
         <ContentCatalog
           key={profileId}
@@ -160,7 +160,7 @@ export default function ToolsPage() {
         />
       ) : (
         <div className="tool-layout">
-          <Card className="panel min-h-[300px]">
+          <Card className="panel">
             {tools.isPending ? <ListSkeleton /> : null}
             {filtered.map((tool) => (
               <Button
@@ -225,7 +225,7 @@ export default function ToolsPage() {
               />
             ) : null}
           </Card>
-          <Card className={`panel padded ${selected ? '' : 'min-h-[300px] flex flex-col justify-center'}`}>
+          <Card className="panel padded">
             {selected ? (
               <ToolRunner
                 key={`${profileId ?? 'account'}:${selected.id}`}
@@ -241,11 +241,7 @@ export default function ToolsPage() {
                 }
               />
             ) : (
-              <Empty
-                title={filters.toolId ? '该工具不在当前筛选范围内' : '选择左侧工具开始测试'}
-              >
-                选中任意工具后可在线构造参数、实时调用并查看返回结果与安全注解。
-              </Empty>
+              <Empty title={filters.toolId ? '该工具不在当前筛选范围内' : '选择左侧工具开始测试'} />
             )}
           </Card>
         </div>

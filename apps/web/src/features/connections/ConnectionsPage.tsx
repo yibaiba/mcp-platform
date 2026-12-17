@@ -419,22 +419,8 @@ export default function ConnectionsPage() {
         ) : connections.isPending ? (
           <ListSkeleton />
         ) : connections.isSuccess ? (
-          <Empty
-            icon={Network}
-            title="还没有连接"
-            action={
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button size="sm" onClick={() => setShow(true)}>
-                  <Plus size={14} aria-hidden="true" />
-                  添加连接
-                </Button>
-                <Button size="sm" variant="outline" render={<Link to="/market" />}>
-                  浏览 MCP 市场
-                </Button>
-              </div>
-            }
-          >
-            选择内置预设服务、填写自定义 HTTP/SSE/stdio 服务，或从现有客户端导入配置。
+          <Empty icon={Network} title="还没有连接">
+            点击右上角「添加连接」，选择内置服务、填写自定义服务，或导入配置。
           </Empty>
         ) : null}
       </Card>

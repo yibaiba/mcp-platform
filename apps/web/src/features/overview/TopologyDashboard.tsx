@@ -247,18 +247,13 @@ export function TopologyDashboard() {
           ) : null}
           <Button
             type="button"
-            variant="outline"
+            variant={live ? 'secondary' : 'outline'}
             size="xs"
-            className={
-              live
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300'
-                : undefined
-            }
             onClick={() => setLive((prev) => !prev)}
           >
             <Radio
               size={12}
-              className={live ? 'text-emerald-600 dark:text-emerald-400 animate-pulse' : 'text-muted-foreground'}
+              className={live ? 'text-emerald-500 animate-pulse' : 'text-muted-foreground'}
               aria-hidden="true"
             />
             {live ? '实时 5s' : '已暂停'}
@@ -280,11 +275,11 @@ export function TopologyDashboard() {
         </div>
       </div>
 
-      {/* 4 War-Room KPI Strip */}
-      <div className="mt-3.5 grid divide-y overflow-hidden rounded-lg border bg-muted/20 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-        <div className="p-3.5">
+      {/* 4 War-Room KPI Tiles */}
+      <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-md border bg-background/60 p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium">
+            <span className="inline-flex items-center gap-1">
               <Zap size={13} className="text-primary" aria-hidden="true" />
               Token 压缩节省
             </span>
@@ -296,7 +291,7 @@ export function TopologyDashboard() {
                   : 'o200k_base'}
             </Badge>
           </div>
-          <div className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums">
+          <div className="mt-1.5 text-lg font-semibold tabular-nums">
             {tokens.savedTokensPerTurn > 0
               ? `-${formatCompact(tokens.savedTokensPerTurn)} / 轮`
               : fullPerTurn > 0
@@ -310,9 +305,9 @@ export function TopologyDashboard() {
           </p>
         </div>
 
-        <div className="p-3.5">
+        <div className="rounded-md border bg-background/60 p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium">
+            <span className="inline-flex items-center gap-1">
               <Activity size={13} className="text-primary" aria-hidden="true" />
               24h 网关流量
             </span>
@@ -322,7 +317,7 @@ export function TopologyDashboard() {
               </Badge>
             ) : null}
           </div>
-          <div className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums">
+          <div className="mt-1.5 text-lg font-semibold tabular-nums">
             {summary.calls24h.toLocaleString()} 次
           </div>
           <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
@@ -331,14 +326,14 @@ export function TopologyDashboard() {
           </p>
         </div>
 
-        <div className="p-3.5">
+        <div className="rounded-md border bg-background/60 p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium">
+            <span className="inline-flex items-center gap-1">
               <Monitor size={13} className="text-primary" aria-hidden="true" />
               云端与跨设备通道
             </span>
           </div>
-          <div className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums">
+          <div className="mt-1.5 text-lg font-semibold tabular-nums">
             {summary.connectedCount} / {summary.connectionsCount} 在线
           </div>
           <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
@@ -346,12 +341,12 @@ export function TopologyDashboard() {
           </p>
         </div>
 
-        <div className="p-3.5">
+        <div className="rounded-md border bg-background/60 p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <Link
               to="/tools"
               search={{ tab: 'guardrails' }}
-              className="inline-flex items-center gap-1.5 font-medium hover:text-primary"
+              className="inline-flex items-center gap-1 hover:text-foreground"
             >
               <ShieldCheck size={13} className="text-primary" aria-hidden="true" />
               安全防火墙与防投毒
@@ -374,7 +369,7 @@ export function TopologyDashboard() {
               </Badge>
             )}
           </div>
-          <div className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums">
+          <div className="mt-1.5 text-lg font-semibold tabular-nums">
             {data.guardrails &&
             (data.guardrails.blockedCalls24h > 0 || data.guardrails.dlpRedactions24h > 0)
               ? `拦截 ${data.guardrails.blockedCalls24h} · 脱敏 ${data.guardrails.dlpRedactions24h}`
