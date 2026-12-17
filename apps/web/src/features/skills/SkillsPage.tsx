@@ -454,7 +454,10 @@ export default function SkillsPage() {
                 </div>
               }
             >
-              支持在线编写 SKILL.md、从 Anthropic / Cursor 开源 Skill 仓库一键导入，或上传 ZIP / 粘贴 GitHub 链接。授权给 Agent 后自动通过 <code>platform_skills_*</code> 暴露。
+              <span>
+                支持在线编写 SKILL.md、从 Anthropic / Cursor 开源 Skill 仓库一键导入，或上传 ZIP / 粘贴 GitHub 链接；授权给 Agent 后自动通过{' '}
+                <code>platform_skills_*</code> 暴露。
+              </span>
             </Empty>
           )}
         </Card>
