@@ -5,6 +5,7 @@ import type { ApiDocument } from './types.js';
 import { compileDocument } from './compile.js';
 import type { ArtifactService } from '../artifacts/artifactService.js';
 import { AppError } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 import { schemaDataMatcher } from './schemaData.js';
 const inputSchema = z
   .object({
@@ -58,6 +59,15 @@ export async function previewOpenApi(input: {
   const read = async (url: string) => {
     if (!origins.has(new URL(httpUrl.parse(url)).origin))
       throw new AppError('OPENAPI_REFERENCE_ORIGIN', '外部引用来源未显式授权');
+    try {
+      await assertSafeOutboundUrl(url, { allowPrivate: allowPrivateGeneralEgress() });
+    } catch (error) {
+      throw new AppError(
+        'OUTBOUND_URL_BLOCKED',
+        error instanceof Error ? error.message : '安全策略拒绝访问目标地址',
+        403,
+      );
+    }
     const response = await input.fetch(url, {
       redirect: 'error',
       headers:

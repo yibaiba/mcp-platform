@@ -1,10 +1,4 @@
-import {
-  getQuickJS,
-  type QuickJSContext,
-  type QuickJSDeferredPromise,
-  type QuickJSHandle,
-  type QuickJSWASMModule,
-} from 'quickjs-emscripten';
+import { Worker } from 'node:worker_threads';
 import { z } from 'zod';
 import type { Tool } from '@platform/mcp';
 import { AppError, errorMessage } from '../../shared/errors.js';
@@ -13,17 +7,13 @@ export const CODE_MODE_MAX_CODE_BYTES = 32 * 1024;
 export const CODE_MODE_DEFAULT_TIMEOUT_MS = 15_000;
 export const CODE_MODE_MAX_TIMEOUT_MS = 60_000;
 export const CODE_MODE_MAX_CALLS = 15;
+export const CODE_MODE_MAX_DISCOVERY_RPCS = 30;
+export const CODE_MODE_MAX_CONCURRENT_RPCS = 8;
 export const CODE_MODE_MAX_LOGS = 50;
 export const CODE_MODE_MAX_LOG_BYTES = 8 * 1024;
 export const CODE_MODE_MAX_RESULT_BYTES = 64 * 1024;
 const CODE_MODE_WASM_MEMORY_BYTES = 32 * 1024 * 1024;
 const CODE_MODE_WASM_STACK_BYTES = 512 * 1024;
-
-let quickJsModulePromise: Promise<QuickJSWASMModule> | undefined;
-function loadQuickJs(): Promise<QuickJSWASMModule> {
-  quickJsModulePromise ??= getQuickJS();
-  return quickJsModulePromise;
-}
 
 export const codeModeInput = z
   .object({
@@ -44,7 +34,7 @@ export const codeModeInput = z
 export const codeModeTool: Tool = {
   name: 'platform_code_execute',
   description:
-    '在隔离 WebAssembly（QuickJS）JS 沙箱中执行一段异步编排脚本，可在单次调用内组合搜索和调用多个已授权工具并只返回聚合结果，大幅节省多轮往返与上下文 Token。可用全局对象：mcp.search(query, limit?)、mcp.definition(toolId)、mcp.call(toolId, args?)（返回 { isError, text, json, structuredContent, content }）以及 console.log(...)；脚本最后用 return 返回可序列化 JSON 结果。单次最多 15 次工具调用，无网络/文件系统/环境变量访问权限。',
+    '在独立线程 + WebAssembly（QuickJS）双层隔离沙箱中执行一段异步编排脚本，可在单次调用内组合搜索和调用多个已授权工具并只返回聚合结果，大幅节省多轮往返与上下文 Token。可用全局对象：mcp.search(query, limit?)、mcp.definition(toolId)、mcp.call(toolId, args?)（返回 { isError, text, json, structuredContent, content }）以及 console.log(...)；脚本最后用 return 返回可序列化 JSON 结果。单次最多 15 次工具调用，无网络/文件系统/环境变量访问权限。',
   inputSchema: {
     type: 'object' as const,
     properties: {
@@ -80,6 +70,350 @@ export type CodeModeOutput = {
   calls: CodeModeCallRecord[];
   durationMs: number;
 };
+
+type WorkerToHostMessage =
+  | { type: 'rpc'; id: number; op: 'search' | 'definition' | 'call'; payload: Record<string, unknown> }
+  | { type: 'done'; resultJson: string; logs: string[] }
+  | { type: 'error'; code?: string; message: string };
+
+/**
+ * Worker script executes untrusted JS strictly inside a QuickJS WebAssembly runtime on a dedicated
+ * worker thread (`env: {}`, bounded V8 heap, 32 MiB QuickJS linear memory, 512 KiB stack).
+ *
+ * Defense-in-depth properties:
+ * 1. Main HTTP event loop is never blocked by guest CPU loops (`while (true) {}`).
+ * 2. True WebAssembly linear memory isolation (zero Node.js/V8 host objects enter QuickJS).
+ * 3. Pristine `JSON.parse` / `JSON.stringify` handles are captured BEFORE user code runs so
+ *    guest clobbering of `globalThis.JSON` cannot break marshaling or leak handles.
+ * 4. Bootstrap runs in a separate `evalCode` and deletes all bridge globals BEFORE user code is
+ *    compiled, eliminating template-interpolation scope breakout.
+ * 5. `eval`, `Function`, `AsyncFunction`, `GeneratorFunction`, and `AsyncGeneratorFunction`
+ *    constructors are all locked down inside the guest realm.
+ */
+const QUICKJS_WORKER_SCRIPT = `
+'use strict';
+const { parentPort, workerData } = require('node:worker_threads');
+const { createRequire } = require('node:module');
+
+const hostRequire = createRequire(workerData.resolveFrom);
+const { getQuickJS } = hostRequire('quickjs-emscripten');
+
+(async () => {
+  const logs = [];
+  let logBytes = 0;
+  let disposed = false;
+  let settled = false;
+  let timedOut = false;
+  const deadline = Date.now() + workerData.timeoutMs;
+  const pendingRpcs = new Map();
+  let nextRpcId = 1;
+
+  const QuickJS = await getQuickJS();
+  const runtime = QuickJS.newRuntime();
+  runtime.setMemoryLimit(workerData.wasmMemoryBytes);
+  runtime.setMaxStackSize(workerData.wasmStackBytes);
+  runtime.setInterruptHandler(() => {
+    if (Date.now() > deadline) {
+      timedOut = true;
+      return true;
+    }
+    return false;
+  });
+
+  const vm = runtime.newContext();
+  const pristineJsonObj = vm.getProp(vm.global, 'JSON');
+  const pristineJsonParse = vm.getProp(pristineJsonObj, 'parse');
+  let observePromiseFn = null;
+
+  function formatGuestError(errHandle) {
+    try {
+      const dumped = vm.dump(errHandle);
+      if (dumped && typeof dumped === 'object' && typeof dumped.message === 'string' && dumped.message.trim()) {
+        return dumped.message;
+      }
+      return typeof dumped === 'string' ? dumped : String(dumped);
+    } catch {
+      return '沙箱脚本执行异常';
+    }
+  }
+
+  function marshalJsonToGuest(jsonText) {
+    const strHandle = vm.newString(jsonText);
+    try {
+      const parsed = vm.callFunction(pristineJsonParse, pristineJsonObj, strHandle);
+      if (parsed.error) {
+        const errText = formatGuestError(parsed.error);
+        parsed.error.dispose();
+        throw new Error(errText);
+      }
+      return parsed.value;
+    } finally {
+      strHandle.dispose();
+    }
+  }
+
+  function cleanup() {
+    if (disposed) return;
+    disposed = true;
+    for (const deferred of pendingRpcs.values()) {
+      try { deferred.dispose(); } catch {}
+    }
+    pendingRpcs.clear();
+    if (observePromiseFn) {
+      try { observePromiseFn.dispose(); } catch {}
+      observePromiseFn = null;
+    }
+    try { pristineJsonParse.dispose(); } catch {}
+    try { pristineJsonObj.dispose(); } catch {}
+    try { vm.dispose(); } catch {}
+    try { runtime.dispose(); } catch {}
+  }
+
+  function reportError(message, code) {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    parentPort.postMessage({ type: 'error', code, message });
+  }
+
+  function reportDone(resultJson) {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    parentPort.postMessage({ type: 'done', resultJson, logs });
+  }
+
+  function pumpJobs() {
+    if (settled || disposed) return;
+    const jobRes = runtime.executePendingJobs();
+    if (jobRes.error) {
+      const msg = formatGuestError(jobRes.error);
+      jobRes.error.dispose();
+      if (timedOut || msg.toLowerCase().includes('interrupted')) {
+        reportError('代码编排执行超时（超过 ' + workerData.timeoutMs + ' ms），已强制终止沙箱', 'CODE_MODE_TIMEOUT');
+      } else {
+        reportError(msg, 'CODE_MODE_ERROR');
+      }
+    }
+  }
+
+  parentPort.on('message', (msg) => {
+    if (settled || disposed || !msg || msg.type !== 'rpc-result') return;
+    const deferred = pendingRpcs.get(msg.id);
+    if (!deferred) return;
+    pendingRpcs.delete(msg.id);
+
+    setImmediate(() => {
+      if (settled || disposed) return;
+      try {
+        if (msg.ok) {
+          let guestVal = null;
+          try {
+            guestVal = marshalJsonToGuest(msg.valueJson);
+          } catch (marshalErr) {
+            const errHandle = vm.newError(marshalErr && marshalErr.message ? marshalErr.message : '沙箱结果反序列化失败');
+            try {
+              deferred.reject(errHandle);
+            } finally {
+              errHandle.dispose();
+            }
+            pumpJobs();
+            return;
+          }
+          try {
+            deferred.resolve(guestVal);
+          } finally {
+            guestVal.dispose();
+          }
+        } else {
+          const errHandle = vm.newError(msg.error || 'RPC failed');
+          try {
+            deferred.reject(errHandle);
+          } finally {
+            errHandle.dispose();
+          }
+        }
+        pumpJobs();
+      } catch (err) {
+        reportError(err && err.message ? err.message : String(err), 'CODE_MODE_ERROR');
+      }
+    });
+  });
+
+  try {
+    const logFn = vm.newFunction('__log', (lineHandle) => {
+      if (logs.length >= workerData.maxLogs) return;
+      const line = vm.getString(lineHandle).slice(0, 1024);
+      if (logBytes + line.length > workerData.maxLogBytes) return;
+      logBytes += line.length;
+      logs.push(line);
+    });
+    vm.setProp(vm.global, '__log', logFn);
+    logFn.dispose();
+
+    const doneFn = vm.newFunction('__done', (jsonHandle) => {
+      const resultJson = vm.getString(jsonHandle);
+      setImmediate(() => reportDone(resultJson));
+    });
+    vm.setProp(vm.global, '__done', doneFn);
+    doneFn.dispose();
+
+    const failFn = vm.newFunction('__fail', (msgHandle) => {
+      const msg = vm.getString(msgHandle) || '沙箱脚本执行异常';
+      setImmediate(() => {
+        if (timedOut || msg.toLowerCase().includes('interrupted')) {
+          reportError('代码编排执行超时（超过 ' + workerData.timeoutMs + ' ms），已强制终止沙箱', 'CODE_MODE_TIMEOUT');
+        } else {
+          reportError(msg, 'CODE_MODE_ERROR');
+        }
+      });
+    });
+    vm.setProp(vm.global, '__fail', failFn);
+    failFn.dispose();
+
+    const rpcFn = vm.newFunction('__rpc', (opHandle, payloadJsonHandle) => {
+      const op = vm.getString(opHandle);
+      const payloadRaw = vm.getString(payloadJsonHandle);
+      const deferred = vm.newPromise();
+      const id = nextRpcId++;
+      pendingRpcs.set(id, deferred);
+
+      let payload = {};
+      try {
+        payload = JSON.parse(payloadRaw || '{}') || {};
+      } catch {
+        setImmediate(() => {
+          if (settled || disposed || !pendingRpcs.has(id)) return;
+          pendingRpcs.delete(id);
+          const errHandle = vm.newError('RPC 参数序列化无效');
+          try { deferred.reject(errHandle); } finally { errHandle.dispose(); }
+          pumpJobs();
+        });
+        return deferred.handle;
+      }
+
+      parentPort.postMessage({ type: 'rpc', id, op, payload });
+      return deferred.handle;
+    });
+    vm.setProp(vm.global, '__rpc', rpcFn);
+    rpcFn.dispose();
+
+    // Phase 1: Bootstrap sandbox in an isolated closure, delete all bridge globals,
+    // lock down all dynamic codegen constructors, and return an internal promise-observer handle.
+    const bootstrapCode = \`
+(function() {
+  "use strict";
+  const __callRpc = globalThis.__rpc;
+  const __writeLog = globalThis.__log;
+  const __reportDone = globalThis.__done;
+  const __reportFail = globalThis.__fail;
+  const __stringify = JSON.stringify;
+  delete globalThis.__rpc;
+  delete globalThis.__log;
+  delete globalThis.__done;
+  delete globalThis.__fail;
+
+  const formatArg = (v) => {
+    if (typeof v === 'string') return v;
+    try { return __stringify(v); } catch { return String(v); }
+  };
+  const log = (...args) => __writeLog(args.map(formatArg).join(' '));
+  const safeConsole = Object.freeze({ log, info: log, warn: log, error: log });
+  const safeMcp = Object.freeze({
+    search: (query, limit) => __callRpc('search', __stringify({ query, limit })),
+    definition: (toolId) => __callRpc('definition', __stringify({ toolId })),
+    call: (toolId, args) => __callRpc('call', __stringify({ toolId, arguments: args ?? {} })),
+  });
+  Object.defineProperty(globalThis, 'console', { value: safeConsole, writable: false, configurable: false });
+  Object.defineProperty(globalThis, 'mcp', { value: safeMcp, writable: false, configurable: false });
+
+  const blockCodegen = function() {
+    throw new Error('Code generation from strings disallowed in sandbox');
+  };
+  try {
+    Object.defineProperty(globalThis, 'eval', { value: blockCodegen, writable: false, configurable: false });
+    Object.defineProperty(globalThis, 'Function', { value: blockCodegen, writable: false, configurable: false });
+    const ctors = [
+      Function.prototype,
+      Object.getPrototypeOf(async function(){}),
+      Object.getPrototypeOf(function*(){}),
+      Object.getPrototypeOf(async function*(){}),
+    ];
+    for (const proto of ctors) {
+      if (proto) {
+        Object.defineProperty(proto, 'constructor', { value: blockCodegen, writable: false, configurable: false });
+      }
+    }
+  } catch {}
+
+  return function __observeUserFn(userFn) {
+    if (typeof userFn !== 'function') {
+      __reportFail('沙箱脚本语法无效');
+      return;
+    }
+    Promise.resolve()
+      .then(() => userFn(safeMcp, safeConsole))
+      .then((res) => {
+        let serialized;
+        try {
+          serialized = res === undefined ? 'null' : __stringify(res);
+        } catch (serErr) {
+          __reportFail(serErr && typeof serErr.message === 'string' ? serErr.message : '返回值无法序列化为 JSON');
+          return;
+        }
+        __reportDone(serialized === undefined ? 'null' : serialized);
+      })
+      .catch((err) => {
+        __reportFail(err && typeof err.message === 'string' ? err.message : String(err));
+      });
+  };
+})();
+\`;
+
+    const bootRes = vm.evalCode(bootstrapCode, 'sandbox-bootstrap.js');
+    if (bootRes.error) {
+      const msg = formatGuestError(bootRes.error);
+      bootRes.error.dispose();
+      reportError(msg, 'CODE_MODE_ERROR');
+      return;
+    }
+    observePromiseFn = bootRes.value;
+
+    // Phase 2: Compile & evaluate user code in a completely separate evalCode AFTER all bridge globals
+    // have been deleted. Even if user code attempts syntax breakout, zero bridge symbols exist in scope.
+    const wrappedUserCode = '(async function(mcp, console) {\\n"use strict";\\n' + workerData.code + '\\n})';
+    const userRes = vm.evalCode(wrappedUserCode, 'code-mode.js');
+    if (userRes.error) {
+      const msg = formatGuestError(userRes.error);
+      userRes.error.dispose();
+      if (timedOut || msg.toLowerCase().includes('interrupted')) {
+        reportError('代码编排执行超时（超过 ' + workerData.timeoutMs + ' ms），已强制终止沙箱', 'CODE_MODE_TIMEOUT');
+      } else {
+        reportError(msg, 'CODE_MODE_ERROR');
+      }
+      return;
+    }
+
+    const userFnHandle = userRes.value;
+    try {
+      const invokeRes = vm.callFunction(observePromiseFn, vm.undefined, userFnHandle);
+      if (invokeRes.error) {
+        const msg = formatGuestError(invokeRes.error);
+        invokeRes.error.dispose();
+        reportError(msg, 'CODE_MODE_ERROR');
+        return;
+      }
+      invokeRes.value.dispose();
+    } finally {
+      userFnHandle.dispose();
+    }
+
+    pumpJobs();
+  } catch (err) {
+    reportError(err && err.message ? err.message : String(err), 'CODE_MODE_ERROR');
+  }
+})();
+`;
 
 export function parseToolTextAndJson(result: unknown): {
   isError: boolean;
@@ -123,57 +457,11 @@ export function parseToolTextAndJson(result: unknown): {
   };
 }
 
-/**
- * Marshals a plain JSON-serializable host value into QuickJS guest memory exclusively
- * via `JSON.parse` inside the WASM realm — zero host V8 objects ever cross into QuickJS.
- */
-function marshalJsonToGuest(vm: QuickJSContext, value: unknown): QuickJSHandle {
-  const jsonText = JSON.stringify(value === undefined ? null : value);
-  const jsonGlobal = vm.getProp(vm.global, 'JSON');
-  const parseFn = vm.getProp(jsonGlobal, 'parse');
-  const strHandle = vm.newString(jsonText);
-  try {
-    const parsed = vm.callFunction(parseFn, jsonGlobal, strHandle);
-    if (parsed.error) {
-      const errText = formatGuestError(vm, parsed.error);
-      parsed.error.dispose();
-      throw new Error(errText);
-    }
-    return parsed.value;
-  } finally {
-    strHandle.dispose();
-    parseFn.dispose();
-    jsonGlobal.dispose();
-  }
-}
-
-function formatGuestError(vm: QuickJSContext, errHandle: QuickJSHandle): string {
-  try {
-    const dumped = vm.dump(errHandle) as unknown;
-    if (dumped && typeof dumped === 'object' && 'message' in dumped) {
-      const msg = (dumped as { message?: unknown }).message;
-      if (typeof msg === 'string' && msg.trim()) return msg;
-    }
-    return typeof dumped === 'string' ? dumped : String(dumped);
-  } catch {
-    return '沙箱脚本执行异常';
-  }
-}
-
-/**
- * Executes untrusted JavaScript orchestration code inside an isolated QuickJS WebAssembly runtime.
- *
- * Security properties:
- * - True WebAssembly linear-memory isolation (no Node.js V8 realm, no host object prototypes).
- * - Hard memory cap (32 MiB), stack cap (512 KiB), and interrupt-driven CPU/wall-clock timeout.
- * - Dynamic code generation (`eval` / `Function` / `AsyncFunction`) disabled inside guest.
- * - Synchronous call-budget reservation before awaiting upstream calls (prevents parallel cap bypass).
- * - All RPC inputs/outputs cross the boundary exclusively as serialized JSON strings.
- */
 export async function executeCodeMode(input: {
   code: string;
   timeoutMs?: number;
   maxCalls?: number;
+  maxDiscoveryRpcs?: number;
   signal?: AbortSignal;
   search: (query: string, limit?: number) => Promise<unknown>;
   definition: (toolId: string) => Promise<unknown>;
@@ -181,78 +469,52 @@ export async function executeCodeMode(input: {
 }): Promise<CodeModeOutput> {
   const parsed = codeModeInput.parse({ code: input.code, timeoutMs: input.timeoutMs });
   const maxCalls = input.maxCalls ?? CODE_MODE_MAX_CALLS;
+  const maxDiscoveryRpcs = input.maxDiscoveryRpcs ?? CODE_MODE_MAX_DISCOVERY_RPCS;
   const started = performance.now();
   const calls: CodeModeCallRecord[] = [];
-  const logs: string[] = [];
-  let logBytes = 0;
   let reservedCalls = 0;
+  let reservedDiscoveryRpcs = 0;
+  let inFlightRpcs = 0;
 
-  input.signal?.throwIfAborted();
-  const QuickJS = await loadQuickJs();
   input.signal?.throwIfAborted();
 
   return new Promise<CodeModeOutput>((resolve, reject) => {
     let settled = false;
-    let disposed = false;
-    let timedOut = false;
-    let aborted = false;
-    const deadline = Date.now() + parsed.timeoutMs;
-    const activeDeferreds = new Set<QuickJSDeferredPromise>();
-
-    const runtime = QuickJS.newRuntime();
-    runtime.setMemoryLimit(CODE_MODE_WASM_MEMORY_BYTES);
-    runtime.setMaxStackSize(CODE_MODE_WASM_STACK_BYTES);
-    runtime.setInterruptHandler(() => {
-      if (aborted) return true;
-      if (Date.now() > deadline) {
-        timedOut = true;
-        return true;
-      }
-      return false;
+    const worker = new Worker(QUICKJS_WORKER_SCRIPT, {
+      eval: true,
+      env: {},
+      execArgv: [],
+      workerData: {
+        resolveFrom: import.meta.url,
+        code: parsed.code,
+        timeoutMs: parsed.timeoutMs,
+        maxLogs: CODE_MODE_MAX_LOGS,
+        maxLogBytes: CODE_MODE_MAX_LOG_BYTES,
+        wasmMemoryBytes: CODE_MODE_WASM_MEMORY_BYTES,
+        wasmStackBytes: CODE_MODE_WASM_STACK_BYTES,
+      },
+      resourceLimits: {
+        maxOldGenerationSizeMb: 96,
+        maxYoungGenerationSizeMb: 16,
+        codeRangeSizeMb: 16,
+      },
     });
-    const vm = runtime.newContext();
-
-    const cleanup = () => {
-      if (disposed) return;
-      disposed = true;
-      clearTimeout(timer);
-      input.signal?.removeEventListener('abort', onAbort);
-      for (const deferred of activeDeferreds) {
-        try {
-          deferred.dispose();
-        } catch {
-          // ignore
-        }
-      }
-      activeDeferreds.clear();
-      try {
-        vm.dispose();
-      } catch {
-        // ignore
-      }
-      try {
-        runtime.dispose();
-      } catch {
-        // ignore
-      }
-    };
 
     const finish = (outcome: { ok: true; value: CodeModeOutput } | { ok: false; error: Error }) => {
       if (settled) return;
       settled = true;
-      cleanup();
+      clearTimeout(timer);
+      input.signal?.removeEventListener('abort', onAbort);
+      void worker.terminate();
       if (outcome.ok) resolve(outcome.value);
       else reject(outcome.error);
     };
 
-    const onAbort = () => {
-      aborted = true;
+    const onAbort = () =>
       finish({ ok: false, error: new AppError('CODE_MODE_CANCELLED', '代码编排执行已取消', 499) });
-    };
     input.signal?.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
-      timedOut = true;
       finish({
         ok: false,
         error: new AppError(
@@ -263,264 +525,152 @@ export async function executeCodeMode(input: {
       });
     }, parsed.timeoutMs);
 
-    const pumpJobs = () => {
-      if (settled || disposed) return;
-      const jobResult = runtime.executePendingJobs();
-      if (jobResult.error) {
-        const msg = formatGuestError(vm, jobResult.error);
-        jobResult.error.dispose();
-        if (aborted) {
-          finish({ ok: false, error: new AppError('CODE_MODE_CANCELLED', '代码编排执行已取消', 499) });
-        } else if (timedOut || msg.toLowerCase().includes('interrupted')) {
-          finish({
-            ok: false,
-            error: new AppError(
-              'CODE_MODE_TIMEOUT',
-              `代码编排执行超时（超过 ${parsed.timeoutMs} ms），已强制终止沙箱`,
-              504,
-            ),
-          });
-        } else {
-          finish({ ok: false, error: new AppError('CODE_MODE_ERROR', msg, 400) });
-        }
-      }
-    };
-
-    try {
-      // 1. Bind __log(line)
-      const logFn = vm.newFunction('__log', (lineHandle) => {
-        if (logs.length >= CODE_MODE_MAX_LOGS) return;
-        const line = vm.getString(lineHandle).slice(0, 1024);
-        if (logBytes + line.length > CODE_MODE_MAX_LOG_BYTES) return;
-        logBytes += line.length;
-        logs.push(line);
-      });
-      vm.setProp(vm.global, '__log', logFn);
-      logFn.dispose();
-
-      // 2. Bind __done(jsonText) and __fail(message)
-      // Defer finish() with setImmediate so QuickJS completely unwinds evalCode / executePendingJobs
-      // before vm.dispose() and runtime.dispose() run (avoids JS_FreeRuntime live-handle aborts).
-      const doneFn = vm.newFunction('__done', (jsonHandle) => {
-        const serialized = vm.getString(jsonHandle);
-        setImmediate(() => {
-          if (Buffer.byteLength(serialized, 'utf8') > CODE_MODE_MAX_RESULT_BYTES) {
-            finish({
-              ok: false,
-              error: new AppError(
-                'CODE_MODE_RESULT_TOO_LARGE',
-                `脚本返回结果超过 ${CODE_MODE_MAX_RESULT_BYTES / 1024} KiB 上限，请在脚本中先过滤或汇总数据`,
-                413,
-              ),
-            });
-            return;
-          }
-          let result: unknown = null;
-          try {
-            result = JSON.parse(serialized);
-          } catch {
-            result = null;
-          }
-          finish({
-            ok: true,
-            value: {
-              result,
-              logs,
-              calls,
-              durationMs: Math.round(performance.now() - started),
-            },
-          });
-        });
-      });
-      vm.setProp(vm.global, '__done', doneFn);
-      doneFn.dispose();
-
-      const failFn = vm.newFunction('__fail', (msgHandle) => {
-        const msg = vm.getString(msgHandle) || '沙箱脚本执行异常';
-        setImmediate(() => {
-          if (aborted) {
-            finish({
-              ok: false,
-              error: new AppError('CODE_MODE_CANCELLED', '代码编排执行已取消', 499),
-            });
-          } else if (timedOut || msg.toLowerCase().includes('interrupted')) {
-            finish({
-              ok: false,
-              error: new AppError(
-                'CODE_MODE_TIMEOUT',
-                `代码编排执行超时（超过 ${parsed.timeoutMs} ms），已强制终止沙箱`,
-                504,
-              ),
-            });
-          } else {
-            finish({ ok: false, error: new AppError('CODE_MODE_ERROR', msg, 400) });
-          }
-        });
-      });
-      vm.setProp(vm.global, '__fail', failFn);
-      failFn.dispose();
-
-      // 3. Bind __rpc(op, payloadJson) returning a guest QuickJS Promise
-      const rpcFn = vm.newFunction('__rpc', (opHandle, payloadHandle) => {
-        const op = vm.getString(opHandle);
-        const payloadRaw = vm.getString(payloadHandle);
-        const deferred = vm.newPromise();
-        activeDeferreds.add(deferred);
-
-        const settleDeferred = (
-          outcome: { ok: true; value: unknown } | { ok: false; error: string },
-        ) => {
-          if (settled || disposed || !activeDeferreds.has(deferred)) return;
-          activeDeferreds.delete(deferred);
-          if (outcome.ok) {
-            const guestVal = marshalJsonToGuest(vm, outcome.value);
-            try {
-              deferred.resolve(guestVal);
-            } finally {
-              guestVal.dispose();
-            }
-          } else {
-            const guestErr = vm.newError(outcome.error);
-            try {
-              deferred.reject(guestErr);
-            } finally {
-              guestErr.dispose();
-            }
-          }
-          pumpJobs();
-        };
-
-        void (async () => {
-          try {
-            const payload = (JSON.parse(payloadRaw || '{}') ?? {}) as Record<string, unknown>;
-            let value: unknown;
-            if (op === 'search') {
-              const query = z.string().trim().min(1).parse(payload.query);
-              const limit =
-                payload.limit === undefined
-                  ? undefined
-                  : z.number().int().min(1).max(50).parse(payload.limit);
-              value = await input.search(query, limit);
-            } else if (op === 'definition') {
-              const toolId = z.string().min(1).parse(payload.toolId);
-              value = await input.definition(toolId);
-            } else if (op === 'call') {
-              // Reserve call budget synchronously BEFORE awaiting upstream to block parallel bypasses.
-              if (reservedCalls >= maxCalls) {
-                throw new AppError(
-                  'CODE_MODE_CALL_LIMIT',
-                  `单次代码编排最多允许调用 ${maxCalls} 次工具`,
-                  429,
-                );
-              }
-              reservedCalls += 1;
-              const toolId = z.string().min(1).parse(payload.toolId);
-              const args = z.record(z.string(), z.unknown()).default({}).parse(payload.arguments);
-              const callStart = performance.now();
-              const raw = await input.call(toolId, args);
-              const formatted = parseToolTextAndJson(raw);
-              calls.push({
-                toolId,
-                durationMs: Math.round(performance.now() - callStart),
-                isError: formatted.isError,
-              });
-              value = formatted;
-            } else {
-              throw new Error(`Unsupported RPC operation: ${op}`);
-            }
-            settleDeferred({ ok: true, value });
-          } catch (error) {
-            settleDeferred({ ok: false, error: errorMessage(error) });
-          }
-        })();
-
-        return deferred.handle;
-      });
-      vm.setProp(vm.global, '__rpc', rpcFn);
-      rpcFn.dispose();
-
-      // 4. Bootstrap guest environment, lock down dynamic codegen, and launch user script.
-      const guestProgram = `
-(function() {
-  "use strict";
-  const __callRpc = globalThis.__rpc;
-  const __writeLog = globalThis.__log;
-  const __reportDone = globalThis.__done;
-  const __reportFail = globalThis.__fail;
-  delete globalThis.__rpc;
-  delete globalThis.__log;
-  delete globalThis.__done;
-  delete globalThis.__fail;
-
-  const formatArg = (v) => {
-    if (typeof v === 'string') return v;
-    try { return JSON.stringify(v); } catch { return String(v); }
-  };
-  const log = (...args) => __writeLog(args.map(formatArg).join(' '));
-  const console = Object.freeze({ log, info: log, warn: log, error: log });
-  const mcp = Object.freeze({
-    search: (query, limit) => __callRpc('search', JSON.stringify({ query, limit })),
-    definition: (toolId) => __callRpc('definition', JSON.stringify({ toolId })),
-    call: (toolId, args) => __callRpc('call', JSON.stringify({ toolId, arguments: args ?? {} })),
-  });
-  Object.defineProperty(globalThis, 'console', { value: console, writable: false, configurable: false });
-  Object.defineProperty(globalThis, 'mcp', { value: mcp, writable: false, configurable: false });
-
-  // Disable dynamic code generation inside the guest realm as defense-in-depth.
-  const blockCodegen = function() {
-    throw new Error('Code generation from strings disallowed in sandbox');
-  };
-  try {
-    Object.defineProperty(globalThis, 'eval', { value: blockCodegen, writable: false, configurable: false });
-    Object.defineProperty(globalThis, 'Function', { value: blockCodegen, writable: false, configurable: false });
-    const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-    Object.defineProperty(Function.prototype, 'constructor', { value: blockCodegen, writable: false, configurable: false });
-    Object.defineProperty(AsyncFunction.prototype, 'constructor', { value: blockCodegen, writable: false, configurable: false });
-  } catch {}
-
-  const __run = async function(mcp, console) {
-    "use strict";
-    ${parsed.code}
-  };
-
-  Promise.resolve()
-    .then(() => __run(mcp, console))
-    .then((res) => {
-      const normalized = res === undefined ? 'null' : JSON.stringify(res);
-      __reportDone(normalized === undefined ? 'null' : normalized);
-    })
-    .catch((err) => {
-      __reportFail(err && typeof err.message === 'string' ? err.message : String(err));
-    });
-})();
-`;
-      const evalRes = vm.evalCode(guestProgram, 'code-mode.js');
-      if (evalRes.error) {
-        const msg = formatGuestError(vm, evalRes.error);
-        evalRes.error.dispose();
-        if (aborted) {
-          finish({ ok: false, error: new AppError('CODE_MODE_CANCELLED', '代码编排执行已取消', 499) });
-        } else if (timedOut || msg.toLowerCase().includes('interrupted')) {
-          finish({
-            ok: false,
-            error: new AppError(
-              'CODE_MODE_TIMEOUT',
-              `代码编排执行超时（超过 ${parsed.timeoutMs} ms），已强制终止沙箱`,
-              504,
-            ),
-          });
-        } else {
-          finish({ ok: false, error: new AppError('CODE_MODE_ERROR', msg, 400) });
-        }
-        return;
-      }
-      evalRes.value.dispose();
-      pumpJobs();
-    } catch (error) {
+    worker.on('error', (error) => {
       finish({
         ok: false,
         error: new AppError('CODE_MODE_ERROR', `沙箱执行异常：${errorMessage(error)}`, 400),
       });
+    });
+
+    worker.on('exit', (exitCode) => {
+      if (!settled) {
+        finish({
+          ok: false,
+          error: new AppError(
+            'CODE_MODE_ERROR',
+            `沙箱进程提前退出（exit code ${exitCode}，可能超出内存限制）`,
+            400,
+          ),
+        });
+      }
+    });
+
+    worker.on('message', (msg: WorkerToHostMessage) => {
+      if (settled || !msg || typeof msg !== 'object') return;
+      if (msg.type === 'error') {
+        const status = msg.code === 'CODE_MODE_TIMEOUT' ? 504 : 400;
+        finish({
+          ok: false,
+          error: new AppError(msg.code || 'CODE_MODE_ERROR', msg.message, status),
+        });
+        return;
+      }
+      if (msg.type === 'done') {
+        const serialized = msg.resultJson ?? 'null';
+        if (Buffer.byteLength(serialized, 'utf8') > CODE_MODE_MAX_RESULT_BYTES) {
+          finish({
+            ok: false,
+            error: new AppError(
+              'CODE_MODE_RESULT_TOO_LARGE',
+              `脚本返回结果超过 ${CODE_MODE_MAX_RESULT_BYTES / 1024} KiB 上限，请在脚本中先过滤或汇总数据`,
+              413,
+            ),
+          });
+          return;
+        }
+        let result: unknown = null;
+        try {
+          result = JSON.parse(serialized);
+        } catch {
+          result = null;
+        }
+        finish({
+          ok: true,
+          value: {
+            result,
+            logs: Array.isArray(msg.logs) ? msg.logs : [],
+            calls,
+            durationMs: Math.round(performance.now() - started),
+          },
+        });
+        return;
+      }
+      if (msg.type === 'rpc') {
+        void handleRpc(msg);
+      }
+    });
+
+    async function handleRpc(msg: Extract<WorkerToHostMessage, { type: 'rpc' }>) {
+      if (inFlightRpcs >= CODE_MODE_MAX_CONCURRENT_RPCS) {
+        if (!settled) {
+          worker.postMessage({
+            type: 'rpc-result',
+            id: msg.id,
+            ok: false,
+            error: `单次代码编排并发 RPC 请求不能超过 ${CODE_MODE_MAX_CONCURRENT_RPCS} 个`,
+          });
+        }
+        return;
+      }
+      inFlightRpcs += 1;
+      try {
+        let value: unknown;
+        if (msg.op === 'search') {
+          if (reservedDiscoveryRpcs >= maxDiscoveryRpcs) {
+            throw new AppError(
+              'CODE_MODE_DISCOVERY_LIMIT',
+              `单次代码编排最多允许执行 ${maxDiscoveryRpcs} 次工具检索/定义查询`,
+              429,
+            );
+          }
+          reservedDiscoveryRpcs += 1;
+          const query = z.string().trim().min(1).parse(msg.payload.query);
+          const limit =
+            msg.payload.limit === undefined
+              ? undefined
+              : z.number().int().min(1).max(50).parse(msg.payload.limit);
+          value = await input.search(query, limit);
+        } else if (msg.op === 'definition') {
+          if (reservedDiscoveryRpcs >= maxDiscoveryRpcs) {
+            throw new AppError(
+              'CODE_MODE_DISCOVERY_LIMIT',
+              `单次代码编排最多允许执行 ${maxDiscoveryRpcs} 次工具检索/定义查询`,
+              429,
+            );
+          }
+          reservedDiscoveryRpcs += 1;
+          const toolId = z.string().min(1).parse(msg.payload.toolId);
+          value = await input.definition(toolId);
+        } else if (msg.op === 'call') {
+          // Reserve call budget synchronously BEFORE awaiting upstream to block parallel bypasses.
+          if (reservedCalls >= maxCalls) {
+            throw new AppError(
+              'CODE_MODE_CALL_LIMIT',
+              `单次代码编排最多允许调用 ${maxCalls} 次工具`,
+              429,
+            );
+          }
+          reservedCalls += 1;
+          const toolId = z.string().min(1).parse(msg.payload.toolId);
+          const args = z.record(z.string(), z.unknown()).default({}).parse(msg.payload.arguments);
+          const callStart = performance.now();
+          const raw = await input.call(toolId, args);
+          const formatted = parseToolTextAndJson(raw);
+          calls.push({
+            toolId,
+            durationMs: Math.round(performance.now() - callStart),
+            isError: formatted.isError,
+          });
+          value = formatted;
+        } else {
+          throw new Error(`Unsupported RPC operation: ${String(msg.op)}`);
+        }
+        if (!settled) {
+          const valueJson = JSON.stringify(value === undefined ? null : value);
+          worker.postMessage({ type: 'rpc-result', id: msg.id, ok: true, valueJson });
+        }
+      } catch (error) {
+        if (!settled) {
+          worker.postMessage({
+            type: 'rpc-result',
+            id: msg.id,
+            ok: false,
+            error: errorMessage(error),
+          });
+        }
+      } finally {
+        inFlightRpcs = Math.max(0, inFlightRpcs - 1);
+      }
     }
   });
 }

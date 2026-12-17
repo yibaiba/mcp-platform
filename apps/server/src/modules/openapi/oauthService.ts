@@ -5,6 +5,7 @@ import type { ConnectionContext } from '../mcp/adapter.js';
 import type { SecurityScheme } from './types.js';
 import { ApiCredentialStore, type ApiAuthState, type ApiToken } from './credentialStore.js';
 import { AppError } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 import { assertCredentialManager } from '../authorizations/credentialScope.js';
 const tokenSchema = z.object({
   access_token: z.string().min(1),
@@ -35,7 +36,17 @@ export class ApiOAuthService {
   private async metadata(context: ConnectionContext, name: string) {
     const scheme = this.scheme(context, name);
     if (scheme.type === 'openIdConnect') {
-      const response = await this.deps.fetch(httpUrl.parse(scheme.openIdConnectUrl), {
+      const discoveryUrl = httpUrl.parse(scheme.openIdConnectUrl);
+      try {
+        await assertSafeOutboundUrl(discoveryUrl, { allowPrivate: allowPrivateGeneralEgress() });
+      } catch (error) {
+        throw new AppError(
+          'OUTBOUND_URL_BLOCKED',
+          error instanceof Error ? error.message : '安全策略拒绝访问目标地址',
+          403,
+        );
+      }
+      const response = await this.deps.fetch(discoveryUrl, {
         redirect: 'error',
         signal: AbortSignal.timeout(5_000),
       });
@@ -206,7 +217,17 @@ export class ApiOAuthService {
         'Authorization',
         `Basic ${Buffer.from(`${encodeURIComponent(credential.clientId!)}:${encodeURIComponent(credential.clientSecret!)}`).toString('base64')}`,
       );
-    const response = await this.deps.fetch(httpUrl.parse(current.metadata?.token_endpoint), {
+    const tokenUrl = httpUrl.parse(current.metadata?.token_endpoint);
+    try {
+      await assertSafeOutboundUrl(tokenUrl, { allowPrivate: allowPrivateGeneralEgress() });
+    } catch (error) {
+      throw new AppError(
+        'OUTBOUND_URL_BLOCKED',
+        error instanceof Error ? error.message : '安全策略拒绝访问目标地址',
+        403,
+      );
+    }
+    const response = await this.deps.fetch(tokenUrl, {
       method: 'POST',
       headers,
       body,

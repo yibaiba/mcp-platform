@@ -26,6 +26,9 @@ func (s *Service) write(ctx context.Context, input mutation) (any, error) {
 	if resource.ReadOnly {
 		return nil, fmt.Errorf("resource is read-only")
 	}
+	if remote && !resource.Selected {
+		return nil, fmt.Errorf("remote modifications require the resource to be selected in the local page")
+	}
 	if request.ExpectedDigest == "" || request.ExpectedDigest != resource.Digest {
 		return nil, fmt.Errorf("SOURCE_CONFLICT: resource changed; review the new diff")
 	}

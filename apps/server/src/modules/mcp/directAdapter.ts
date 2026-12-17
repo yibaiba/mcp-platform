@@ -14,6 +14,7 @@ import {
 import { isInputRequiredResult } from '@platform/mcp';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { AppError, errorMessage } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 import { type ConnectionInput } from '@platform/contracts';
 import type { OAuthClientProvider } from '@platform/mcp';
 import type { ConnectionAdapter, ConnectionContext } from './adapter.js';
@@ -46,10 +47,28 @@ function createTransport(input: {
       shutdownGraceMs: config.lifecycle.shutdownGraceMs,
     });
   if (config.transport === 'ssh-stdio') return new SshStdioTransport(config);
+  const guardedFetch: typeof fetch = async (target, init) => {
+    const rawUrl =
+      typeof target === 'string'
+        ? target
+        : target instanceof URL
+          ? target.toString()
+          : target.url;
+    try {
+      await assertSafeOutboundUrl(rawUrl, { allowPrivate: allowPrivateGeneralEgress() });
+    } catch (error) {
+      throw new AppError(
+        'OUTBOUND_URL_BLOCKED',
+        error instanceof Error ? error.message : '安全策略拒绝访问目标地址',
+        403,
+      );
+    }
+    return input.fetch(target, init);
+  };
   const options = {
     requestInit: { headers: config.headers },
     authProvider,
-    fetch: toolDispatchFetch(input.fetch),
+    fetch: toolDispatchFetch(guardedFetch),
   };
   if (config.transport === 'sse') return new SSEClientTransport(new URL(config.url!), options);
   return new StreamableHTTPClientTransport(new URL(config.url!), options);

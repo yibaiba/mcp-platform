@@ -210,7 +210,6 @@ export async function deliverWebhookNotification(
     const allowPrivate = process.env.ALLOW_PRIVATE_WEBHOOKS === 'true';
     await assertSafeOutboundUrl(targetUrl, {
       allowPrivate,
-      skipDns: fetchFn !== globalThis.fetch,
     });
 
     const response = await fetchFn(targetUrl, {

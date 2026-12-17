@@ -6,6 +6,7 @@ import { compileDocument, jsonSchema } from './compile.js';
 import { serializeParameter } from './serialization.js';
 import { applySecurity } from './security.js';
 import { AppError } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 import { validateToolValue, parseTool } from '@platform/mcp';
 
 export function createOpenApiAdapter(
@@ -78,6 +79,15 @@ export function createOpenApiAdapter(
           return deps.artifacts.blob(context.ownerId, id);
         },
       });
+      try {
+        await assertSafeOutboundUrl(url.toString(), { allowPrivate: allowPrivateGeneralEgress() });
+      } catch (error) {
+        throw new AppError(
+          'OUTBOUND_URL_BLOCKED',
+          error instanceof Error ? error.message : '安全策略拒绝访问目标地址',
+          403,
+        );
+      }
       const response = await deps.fetch(url, {
         method: operation.method,
         headers,

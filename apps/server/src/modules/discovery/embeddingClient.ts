@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { EmbeddingConfig } from '@platform/contracts';
 import { AppError } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 const responseSchema = z.object({
   data: z.array(
     z.object({
@@ -21,10 +22,20 @@ export class EmbeddingClient {
       'embeddings',
       input.config.baseUrl.endsWith('/') ? input.config.baseUrl : `${input.config.baseUrl}/`,
     );
+    try {
+      await assertSafeOutboundUrl(url.toString(), { allowPrivate: allowPrivateGeneralEgress() });
+    } catch (error) {
+      throw new AppError(
+        'OUTBOUND_URL_BLOCKED',
+        error instanceof Error ? error.message : '安全策略拒绝访问目标地址',
+        403,
+      );
+    }
     let response: Response;
     try {
       response = await this.fetch(url, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           ...(input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}),

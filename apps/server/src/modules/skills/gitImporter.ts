@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { parse } from 'yaml';
 import { safeRelativePath } from './packageService.js';
 import { AppError } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 const execute = promisify(execFile);
 const gitInput = z
   .object({
@@ -25,6 +26,15 @@ export async function importGit(input: unknown, network?: Pick<NetworkService, '
   const value = gitInput.parse(input);
   if (value.path) safeRelativePath(value.path);
   const target = network ? await network.git(value.url) : { url: value.url, env: {} };
+  try {
+    await assertSafeOutboundUrl(target.url, { allowPrivate: allowPrivateGeneralEgress() });
+  } catch (error) {
+    throw new AppError(
+      'OUTBOUND_URL_BLOCKED',
+      error instanceof Error ? error.message : '安全策略拒绝访问该 Git 地址',
+      403,
+    );
+  }
   const directory = await mkdtemp(join(tmpdir(), 'platform-skill-'));
   const run = (args: string[]) =>
     execute(

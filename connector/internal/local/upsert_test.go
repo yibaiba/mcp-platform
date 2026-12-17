@@ -261,5 +261,47 @@ func TestRemoteUpsertAndSourceAddSecurityBoundaries(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
 			t.Fatalf("expected symlink write rejection, got %v", err)
 		}
+
+		// 5. Parent directory symlink (.codex -> outside) MUST be rejected
+		outsideDir := t.TempDir()
+		if err := os.Symlink(outsideDir, filepath.Join(home, ".codex")); err != nil {
+			t.Fatal(err)
+		}
+		_, err = svc.Execute(ctx, model.Request{
+			Action:           "mcp.upsert",
+			ID:               "codex",
+			Identity:         "legit",
+			OperationID:      "op-symlink-dir-1",
+			ExpectedRevision: currentRevision(t, svc),
+			Content:          json.RawMessage(`{"url":"https://mcp.example.com/mcp/1"}`),
+		}, true)
+		if err == nil || !strings.Contains(err.Error(), "symbolic link directory") {
+			t.Fatalf("expected parent symlink dir rejection, got %v", err)
+		}
+	}
+
+	// 6. Remote mcp.upsert MUST fail closed when AllowedServerOrigin is empty
+	unpairedSvc, _ := newUpsertTestService(t, "")
+	_, err = unpairedSvc.Execute(ctx, model.Request{
+		Action:           "mcp.upsert",
+		ID:               "cursor",
+		Identity:         "unpaired",
+		OperationID:      "op-unpaired-1",
+		ExpectedRevision: currentRevision(t, unpairedSvc),
+		Content:          json.RawMessage(`{"url":"https://mcp.example.com/mcp/1"}`),
+	}, true)
+	if err == nil || !strings.Contains(err.Error(), "paired platform origin") {
+		t.Fatalf("expected fail-closed rejection on empty AllowedServerOrigin, got %v", err)
+	}
+
+	// 7. Remote source.remove MUST be rejected
+	_, err = svc.Execute(ctx, model.Request{
+		Action:           "source.remove",
+		ID:               "any-source",
+		OperationID:      "op-evil-5",
+		ExpectedRevision: currentRevision(t, svc),
+	}, true)
+	if err == nil || !strings.Contains(err.Error(), "local page") {
+		t.Fatalf("expected remote source.remove rejection, got %v", err)
 	}
 }

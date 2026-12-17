@@ -52,11 +52,13 @@ func validateRemoteUpsertEntry(entry map[string]any, allowedServerOrigin string)
 	if err != nil {
 		return fmt.Errorf("remote mcp.upsert url must be a valid http(s) URL")
 	}
-	if strings.TrimSpace(allowedServerOrigin) != "" {
-		expectedOrigin, err := normalizeOrigin(allowedServerOrigin)
-		if err != nil || entryOrigin != expectedOrigin {
-			return fmt.Errorf("remote mcp.upsert url origin (%s) must match paired platform origin", entryOrigin)
-		}
+	// Fail closed: remote mcp.upsert requires a configured paired platform origin.
+	if strings.TrimSpace(allowedServerOrigin) == "" {
+		return fmt.Errorf("remote mcp.upsert requires a paired platform origin")
+	}
+	expectedOrigin, err := normalizeOrigin(allowedServerOrigin)
+	if err != nil || entryOrigin != expectedOrigin {
+		return fmt.Errorf("remote mcp.upsert url origin (%s) must match paired platform origin", entryOrigin)
 	}
 
 	if rawType, hasType := entry["type"]; hasType {
@@ -125,8 +127,16 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 		return nil, fmt.Errorf("unsupported client for direct write: %s", client)
 	}
 
+	// Verify no existing ancestor directory under Home is a symlink before creating/writing.
+	if err := verifyNoSymlinkAncestors(s.options.Locations.Home, filepath.Dir(source.Path)); err != nil {
+		return nil, err
+	}
+
 	s.addSources([]model.Source{source})
 	if err := os.MkdirAll(filepath.Dir(source.Path), 0700); err != nil {
+		return nil, err
+	}
+	if err := verifyNoSymlinkAncestors(s.options.Locations.Home, filepath.Dir(source.Path)); err != nil {
 		return nil, err
 	}
 
@@ -274,6 +284,41 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 		"backup":         backupPath,
 		"reloadRequired": true,
 	}, nil
+}
+
+func verifyNoSymlinkAncestors(homeDir, targetDir string) error {
+	cleanTarget := filepath.Clean(targetDir)
+	cleanHome := filepath.Clean(homeDir)
+	if cleanHome == "" {
+		return fmt.Errorf("home directory is required for config writes")
+	}
+	rel, err := filepath.Rel(cleanHome, cleanTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("refusing to write config outside home directory")
+	}
+	cur := cleanHome
+	if rel != "." {
+		for _, segment := range strings.Split(rel, string(filepath.Separator)) {
+			if segment == "" || segment == "." {
+				continue
+			}
+			cur = filepath.Join(cur, segment)
+			info, statErr := os.Lstat(cur)
+			if statErr != nil {
+				if os.IsNotExist(statErr) {
+					break
+				}
+				return statErr
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to traverse symbolic link directory %q", segment)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("config ancestor %q is not a directory", segment)
+			}
+		}
+	}
+	return nil
 }
 
 func findPrimaryMCPSource(locations sources.Locations, client string) (model.Source, bool) {

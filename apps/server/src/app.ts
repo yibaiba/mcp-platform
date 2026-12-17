@@ -273,6 +273,9 @@ export function createApp(deps: {
           /^\/api\/v1\/profiles\/[^/]+\/agent\/(tools|resources|prompts)(?:\/|$)/.test(
             c.req.path,
           ) ||
+          /^\/api\/v1\/catalog\/(?:resources\/read|prompts\/[^/]+\/get)(?:\/|$)/.test(
+            c.req.path,
+          ) ||
           /^\/api\/v1\/handoffs\/[^/]+\/execute(?:\/|$)/.test(c.req.path))
       )
         throw new AppError(

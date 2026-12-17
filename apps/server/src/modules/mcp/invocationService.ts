@@ -411,8 +411,25 @@ export class InvocationService {
             'CIRCUIT_OPEN',
           ].includes(error.code)
         ) {
-          if (!reachedUpstream && this.deps.guardrails) {
-            this.deps.guardrails.releaseProbe(input.ownerId, tool.id);
+          if (this.deps.guardrails) {
+            if (error.code === 'GUARDRAIL_DLP_BLOCKED') {
+              // Upstream succeeded before post-call DLP blocked output; release/close any half-open probe cleanly.
+              await this.deps.guardrails
+                .recordOutcome({
+                  ownerId: input.ownerId,
+                  callId: id,
+                  toolId: tool.id,
+                  toolName: tool.name,
+                  exposedName: cachedExposedName,
+                  connectionName: connection.name,
+                  profileName: cachedProfileName,
+                  ok: true,
+                  isToolError: false,
+                })
+                .catch(() => {});
+            } else if (!reachedUpstream) {
+              this.deps.guardrails.releaseProbe(input.ownerId, tool.id);
+            }
           }
           await this.finish(id, 'failed', `${error.code}: ${error.message}`);
           throw error;

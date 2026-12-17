@@ -13,7 +13,7 @@ func (s *Service) background(request model.Request, remote bool) {
 	if request.Action == "scan" {
 		result, err = s.longScan()
 	} else {
-		result, err = s.run(s.ctx, request)
+		result, err = s.run(s.ctx, request, remote)
 	}
 	s.mu.Lock()
 	op := s.state.Operations[request.OperationID]

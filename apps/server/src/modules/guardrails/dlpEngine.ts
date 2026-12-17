@@ -132,7 +132,7 @@ const BUILTIN_RULES: Record<DlpDetectorId, CompiledRule[]> = {
       id: 'emails',
       name: DLP_DETECTOR_META.emails.label,
       replacement: '[REDACTED:EMAIL]',
-      regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+      re2: RE2JS.compile('\\b[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\\.)+[A-Za-z]{2,}\\b'),
     },
   ],
 };

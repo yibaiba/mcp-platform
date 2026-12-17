@@ -55,6 +55,7 @@ export class RegistryClient {
     try {
       response = await this.deps.fetch(url, {
         headers: { Accept: 'application/json' },
+        redirect: 'error',
         signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
       });
     } catch {

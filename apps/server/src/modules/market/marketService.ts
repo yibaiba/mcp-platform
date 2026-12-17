@@ -153,7 +153,6 @@ export class MarketService {
     try {
       parsedUrl = await assertSafeOutboundUrl(input, {
         allowPrivate: process.env.ALLOW_PRIVATE_MARKET_SOURCES === 'true',
-        skipDns: Boolean(this.deps.fetch),
       });
     } catch (error) {
       throw new AppError(

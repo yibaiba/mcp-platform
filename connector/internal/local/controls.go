@@ -56,6 +56,9 @@ func (s *Service) mutate(ctx context.Context, input mutation) (any, error) {
 		s.addSources([]model.Source{source})
 		return source, nil
 	case "source.remove":
+		if remote {
+			return nil, fmt.Errorf("sources must be removed in the local page")
+		}
 		for _, resource := range s.state.Resources {
 			if resource.Selected {
 				for _, id := range resource.SourceIDs {
@@ -77,6 +80,9 @@ func (s *Service) mutate(ctx context.Context, input mutation) (any, error) {
 		resource, ok := s.state.Resources[r.ID]
 		if !ok {
 			return nil, fmt.Errorf("resource not found")
+		}
+		if remote && r.Selected {
+			return nil, fmt.Errorf("resources must be selected in the local page")
 		}
 		if resource.ReadOnly && r.Selected {
 			return nil, fmt.Errorf("vendor or system managed resource is read-only")
@@ -121,12 +127,16 @@ func (s *Service) source(resource model.Resource) (model.Source, error) {
 	}
 	return model.Source{}, fmt.Errorf("resource source missing")
 }
-func (s *Service) run(ctx context.Context, request model.Request) (any, error) {
+func (s *Service) run(ctx context.Context, request model.Request, remote bool) (any, error) {
 	s.mu.Lock()
 	r, ok := s.state.Resources[request.ID]
 	if !ok || r.Kind != "mcp" || r.Deleted {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("MCP resource not found")
+	}
+	if remote && !r.Selected {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("remote start/stop requires the resource to be selected in the local page")
 	}
 	if request.Action == "stop" {
 		if cancel := s.active[r.ID]; cancel != nil {

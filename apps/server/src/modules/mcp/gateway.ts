@@ -52,6 +52,8 @@ const listenRequest = z.object({
 export class Gateway {
   private readonly sessions = new Map<string, Session>();
   private readonly sseSessions = new Map<string, SseSession>();
+  private pendingSseGlobal = 0;
+  private readonly pendingSseByCredential = new Map<string, number>();
   private readonly modern = new Map<string, Modern>();
   private readonly subscriptions: ResourceSubscriptions;
   private readonly handlers: GatewayHandlers;
@@ -249,13 +251,13 @@ export class Gateway {
   async handleLegacySse(request: Request, principal: Principal, messagesPath: string) {
     const MAX_SSE_GLOBAL = 500;
     const MAX_SSE_PER_CREDENTIAL = 20;
-    if (this.sseSessions.size >= MAX_SSE_GLOBAL) {
+    if (this.sseSessions.size + this.pendingSseGlobal >= MAX_SSE_GLOBAL) {
       return Response.json(
         { code: 'SSE_LIMIT_REACHED', error: '服务端活跃 Legacy SSE 会话已达上限，请稍后重试' },
         { status: 503 },
       );
     }
-    let forCredential = 0;
+    let forCredential = this.pendingSseByCredential.get(principal.credentialId) ?? 0;
     for (const s of this.sseSessions.values()) {
       if (s.principal.credentialId === principal.credentialId) forCredential += 1;
     }
@@ -268,27 +270,46 @@ export class Gateway {
         { status: 429 },
       );
     }
+    // Reserve slot synchronously before awaiting DB/server initialization to prevent concurrent burst overshoot.
+    this.pendingSseGlobal += 1;
+    this.pendingSseByCredential.set(
+      principal.credentialId,
+      (this.pendingSseByCredential.get(principal.credentialId) ?? 0) + 1,
+    );
+    const releasePending = () => {
+      this.pendingSseGlobal = Math.max(0, this.pendingSseGlobal - 1);
+      const next = (this.pendingSseByCredential.get(principal.credentialId) ?? 1) - 1;
+      if (next <= 0) this.pendingSseByCredential.delete(principal.credentialId);
+      else this.pendingSseByCredential.set(principal.credentialId, next);
+    };
+
     const channel = randomUUID();
     const transport = new WebStandardLegacySseTransport(messagesPath, request.signal);
-    const server = await withExecution(
-      {
-        identity: principal.credentialId,
-        ownerId: principal.ownerId,
-        profileId: principal.profileId,
-        credentialId: principal.credentialId,
-        entry: 'gateway',
-        sessionId: channel,
-        capabilities: {},
-        headers: requestHeaders(request.headers),
-      },
-      () =>
-        createGatewayServer({
-          ...this.handlers,
-          principal,
-          channel,
-          era: 'legacy',
-        }),
-    );
+    let server: Awaited<ReturnType<typeof createGatewayServer>>;
+    try {
+      server = await withExecution(
+        {
+          identity: principal.credentialId,
+          ownerId: principal.ownerId,
+          profileId: principal.profileId,
+          credentialId: principal.credentialId,
+          entry: 'gateway',
+          sessionId: channel,
+          capabilities: {},
+          headers: requestHeaders(request.headers),
+        },
+        () =>
+          createGatewayServer({
+            ...this.handlers,
+            principal,
+            channel,
+            era: 'legacy',
+          }),
+      );
+    } catch (error) {
+      releasePending();
+      throw error;
+    }
     const entry: SseSession = {
       principal,
       transport,
@@ -297,6 +318,7 @@ export class Gateway {
       lastActiveAt: Date.now(),
     };
     this.sseSessions.set(transport.sessionId, entry);
+    releasePending();
     transport.onclose = () => {
       if (this.sseSessions.get(transport.sessionId) === entry) {
         this.sseSessions.delete(transport.sessionId);

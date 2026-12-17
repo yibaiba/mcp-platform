@@ -8,6 +8,7 @@ import {
 import type { Vault } from '../../shared/crypto.js';
 import { AppError } from '../../shared/errors.js';
 import { adminUser } from '../users/userAccess.js';
+import { assertSafeOutboundUrl } from '../../shared/ssrf.js';
 import { parseGitHubMarketplaceUrl } from './githubMarketplaceClient.js';
 
 const ROW_ID = 'market-sources';
@@ -73,6 +74,18 @@ export class MarketSourcesService {
     for (const item of parsed.sources) {
       if (item.kind === 'github-marketplace') {
         parseGitHubMarketplaceUrl(item.url);
+      } else {
+        try {
+          await assertSafeOutboundUrl(item.url, {
+            allowPrivate: process.env.ALLOW_PRIVATE_MARKET_SOURCES === 'true',
+          });
+        } catch (error) {
+          throw new AppError(
+            'MARKET_SOURCE_INVALID',
+            error instanceof Error ? `市场源地址被拒绝：${error.message}` : '市场源地址不合法',
+            400,
+          );
+        }
       }
     }
     const sources = parsed.sources.map(normalizeSourceUrl);

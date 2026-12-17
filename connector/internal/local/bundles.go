@@ -77,7 +77,7 @@ func (s *Service) bundleRequest(ctx context.Context, request model.Request, remo
 		if request.Action == "mcpb.stop" {
 			action = "stop"
 		}
-		return s.run(ctx, model.Request{Action: action, ID: resource.ID})
+		return s.run(ctx, model.Request{Action: action, ID: resource.ID}, remote)
 	default:
 		return nil, fmt.Errorf("unsupported MCPB operation")
 	}
