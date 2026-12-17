@@ -11,6 +11,11 @@ import './workspace-polish.css';
 import './motion.css';
 import './style.css';
 initTheme();
+// Seamlessly reload if a newly deployed build replaced hashed lazy-route chunks while a tab stayed open.
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  window.location.reload();
+});
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: true } },
 });

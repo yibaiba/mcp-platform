@@ -12,7 +12,7 @@ export function PageTabs({ admin, piEnabled }: { admin: boolean; piEnabled: bool
   const section = sectionFor(location.pathname);
   const search = location.search as Record<string, unknown>;
   const indicator = useSlidingIndicator<HTMLElement>(
-    'a.active',
+    'a[data-active="true"]',
     `${location.pathname}?${String(search.tab ?? '')}`,
     'underline',
   );
@@ -43,6 +43,9 @@ export function PageTabs({ admin, piEnabled }: { admin: boolean; piEnabled: bool
             key={tab.label}
             to={tab.to}
             search={tab.search ?? {}}
+            activeOptions={{ exact: true, includeSearch: true }}
+            activeProps={{ className: '' }}
+            data-active={active ? 'true' : undefined}
             className={`page-tab${active ? ' active' : ''}${tab.needsPi && !piEnabled ? ' inactive' : ''}`}
             aria-current={active ? 'page' : undefined}
           >
