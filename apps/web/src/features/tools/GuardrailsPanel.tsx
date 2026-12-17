@@ -568,7 +568,7 @@ export function GuardrailsPanel() {
               }}
             >
               <Sparkles size={14} aria-hidden="true" />
-              {bothOn ? '暂停全部防护' : '一键开启企业防护'}
+              {bothOn ? '暂停全部防护' : '一键开启防护'}
             </Button>
             <Button
               size="sm"
