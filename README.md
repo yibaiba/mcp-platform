@@ -73,7 +73,55 @@ docker compose -f docker-compose.yml up -d
 docker compose -f docker-compose.quickstart.yml up -d --build
 ```
 
-Open `http://localhost:4300` — the first registered account automatically becomes the admin (no default shared password is ever created).
+**LAN / Remote Server Access (copy & run):**
+
+Compose binds `127.0.0.1:4300` by default. To expose directly on a LAN or server IP, set `BIND_HOST` and `PUBLIC_URL` (inline or in `.env`):
+
+```sh
+BIND_HOST=0.0.0.0 PUBLIC_URL=http://<YOUR_SERVER_IP>:4300 \
+  docker compose -f docker-compose.quickstart.yml up -d --build
+```
+
+Open `http://localhost:4300` (or your `PUBLIC_URL`) — the first registered account automatically becomes the admin (no default shared password is ever created).
+
+<details>
+<summary>Production HTTPS Reverse Proxy (Minimal Nginx) & Backup / Upgrade Commands</summary>
+
+When fronting with Nginx/Caddy, keep Compose bound to `127.0.0.1` and set `PUBLIC_URL=https://mcp.example.com` and `TRUSTED_PROXIES=loopback` (or your exact proxy IP/CIDR) in `.env`:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name mcp.example.com;
+
+    # ssl_certificate / ssl_certificate_key ...
+
+    location / {
+        proxy_pass http://127.0.0.1:4300;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        # Disable buffering for MCP Streamable HTTP & Legacy SSE streams
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+Common operational commands:
+
+```sh
+# Back up database + DATA_DIR/secrets before upgrading (see docs/deployment.md)
+pnpm backup
+
+# Pull latest source and rebuild (Docker source deployment)
+git pull && docker compose -f docker-compose.quickstart.yml up -d --build
+```
+
+</details>
 
 > **Important Security Notes**
 > - Back up your PostgreSQL database, persistent `DATA_DIR` (including `DATA_DIR/secrets/`), and encryption keys together before upgrading.
@@ -94,11 +142,18 @@ pnpm connector:build   # Optional: build 6-target device connectors
 pnpm dev               # Web UI: http://localhost:4301 | API/MCP/Apps: http://localhost:4300
 ```
 
-Production start from source:
+Production start from source (Linux / macOS):
 
 ```sh
 pnpm build
-NODE_ENV=production pnpm start
+NODE_ENV=production node --import tsx apps/server/dist/index.mjs
+```
+
+Windows PowerShell:
+
+```powershell
+pnpm build
+$env:NODE_ENV="production"; node --import tsx apps\server\dist\index.mjs
 ```
 
 ### 3. Install the Native Desktop Connector

@@ -73,7 +73,55 @@ docker compose -f docker-compose.yml up -d
 docker compose -f docker-compose.quickstart.yml up -d --build
 ```
 
-打开 `http://localhost:4300`，空库首次注册的账号自动成为管理员（不预设共享默认密码）。
+**局域网 / 云服务器远程访问（复制即跑）：**
+
+Compose 默认仅绑定 `127.0.0.1:4300`；如需其他机器直接访问，指定 `BIND_HOST` 与 `PUBLIC_URL`（或写入同目录 `.env`）：
+
+```sh
+BIND_HOST=0.0.0.0 PUBLIC_URL=http://<你的服务器IP>:4300 \
+  docker compose -f docker-compose.quickstart.yml up -d --build
+```
+
+打开 `http://localhost:4300`（或你的 `PUBLIC_URL`），空库首次注册的账号自动成为管理员（不预设共享默认密码）。
+
+<details>
+<summary>生产 HTTPS 反向代理（Nginx 最小配置）与升级/备份命令</summary>
+
+若使用 Nginx / Caddy 终止 HTTPS，Compose 保持默认 `BIND_HOST=127.0.0.1`，并在 `.env` 中设置 `PUBLIC_URL=https://mcp.example.com` 与 `TRUSTED_PROXIES=loopback`（或反代精确 IP/CIDR）：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name mcp.example.com;
+
+    # ssl_certificate / ssl_certificate_key ...
+
+    location / {
+        proxy_pass http://127.0.0.1:4300;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        # 关闭缓冲，确保 MCP Streamable HTTP 与 Legacy SSE 实时流式推送
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+常用运维命令：
+
+```sh
+# 升级前备份数据库与密钥/持久目录（详见 docs/deployment.md）
+pnpm backup
+
+# 拉取最新代码并重建启动（Docker 源码部署）
+git pull && docker compose -f docker-compose.quickstart.yml up -d --build
+```
+
+</details>
 
 > **安全与运维提示**
 > - 升级前请同时备份 PostgreSQL 数据库、持久目录（含 `DATA_DIR/secrets/`）与加密密钥；不要假设旧版本程序可读取新授权数据。
@@ -95,11 +143,18 @@ pnpm connector:build   # 可选：构建 6 架构设备连接器
 pnpm dev               # 管理界面 http://localhost:4301 | API/MCP/Apps http://localhost:4300
 ```
 
-源码生产启动：
+源码生产启动（Linux / macOS）：
 
 ```sh
 pnpm build
-NODE_ENV=production pnpm start
+NODE_ENV=production node --import tsx apps/server/dist/index.mjs
+```
+
+Windows PowerShell：
+
+```powershell
+pnpm build
+$env:NODE_ENV="production"; node --import tsx apps\server\dist\index.mjs
 ```
 
 ### 3. 安装原生桌面连接器
