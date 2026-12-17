@@ -358,6 +358,8 @@ export type ImportPreview = {
   name: string;
   config: unknown;
   needsDevice: boolean;
+  conflict?: boolean;
+  disabled?: boolean;
   warnings: { field: string; message: string }[];
   errors: string[];
   authorization: string;

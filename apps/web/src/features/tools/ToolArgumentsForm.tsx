@@ -5,119 +5,20 @@ import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { CheckChoice } from '../../components/shared/CheckChoice.js';
 import { Field } from '../../components/shared/Controls.js';
+import type { SchemaField } from './toolSchema.js';
 
-type JsonSchemaProperty = {
-  type?: string | string[];
-  title?: string;
-  description?: string;
-  enum?: unknown[];
-  default?: unknown;
-};
+export {
+  buildArgumentsFromForm,
+  extractSchemaFields,
+  generateSampleArguments,
+  seedFormValues,
+  type SchemaField,
+} from './toolSchema.js';
 
-export type SchemaField = {
-  name: string;
-  label: string;
-  type: 'string' | 'number' | 'integer' | 'boolean' | 'json';
-  required: boolean;
-  description?: string;
-  enumValues?: string[];
-  defaultValue?: unknown;
-};
-
-function primaryType(raw: string | string[] | undefined): SchemaField['type'] {
-  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const nonNull = list.find((t) => t !== 'null');
-  if (nonNull === 'number') return 'number';
-  if (nonNull === 'integer') return 'integer';
-  if (nonNull === 'boolean') return 'boolean';
-  if (nonNull === 'object' || nonNull === 'array') return 'json';
-  return 'string';
-}
-
-export function extractSchemaFields(inputSchema: unknown): SchemaField[] {
-  if (!inputSchema || typeof inputSchema !== 'object') return [];
-  const schema = inputSchema as {
-    properties?: Record<string, JsonSchemaProperty>;
-    required?: unknown[];
-  };
-  if (!schema.properties || typeof schema.properties !== 'object') return [];
-  const requiredSet = new Set(
-    Array.isArray(schema.required)
-      ? schema.required.filter((item): item is string => typeof item === 'string')
-      : [],
-  );
-  return Object.entries(schema.properties).map(([name, prop]) => {
-    const p = prop && typeof prop === 'object' ? prop : {};
-    const enumValues =
-      Array.isArray(p.enum) && p.enum.every((v) => typeof v === 'string' || typeof v === 'number')
-        ? p.enum.map(String)
-        : undefined;
-    return {
-      name,
-      label: p.title ? `${p.title} (${name})` : name,
-      type: primaryType(p.type),
-      required: requiredSet.has(name),
-      description: typeof p.description === 'string' ? p.description : undefined,
-      enumValues,
-      defaultValue: p.default,
-    };
-  });
-}
-
-export function buildArgumentsFromForm(
-  fields: SchemaField[],
-  values: Record<string, string | boolean>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const field of fields) {
-    const raw = values[field.name];
-    if (field.type === 'boolean') {
-      if (raw === true || field.required) out[field.name] = Boolean(raw);
-      continue;
-    }
-    const text = typeof raw === 'string' ? raw : '';
-    if (text.trim() === '') {
-      if (field.required) throw new Error(`请填写必填参数「${field.name}」`);
-      continue;
-    }
-    if (field.type === 'number' || field.type === 'integer') {
-      const num = Number(text);
-      if (!Number.isFinite(num)) throw new Error(`参数「${field.name}」需要合法数字`);
-      if (field.type === 'integer' && !Number.isInteger(num)) {
-        throw new Error(`参数「${field.name}」需要整数`);
-      }
-      out[field.name] = num;
-    } else if (field.type === 'json') {
-      try {
-        out[field.name] = JSON.parse(text);
-      } catch {
-        throw new Error(`参数「${field.name}」不是合法 JSON`);
-      }
-    } else {
-      out[field.name] = text;
-    }
-  }
-  return out;
-}
-
-export function seedFormValues(
-  fields: SchemaField[],
-  existing?: Record<string, unknown>,
-): Record<string, string | boolean> {
-  const values: Record<string, string | boolean> = {};
-  for (const field of fields) {
-    const source = existing && field.name in existing ? existing[field.name] : field.defaultValue;
-    if (field.type === 'boolean') {
-      values[field.name] = Boolean(source);
-    } else if (source === undefined || source === null) {
-      values[field.name] = '';
-    } else if (field.type === 'json') {
-      values[field.name] = typeof source === 'string' ? source : JSON.stringify(source, null, 2);
-    } else {
-      values[field.name] = String(source);
-    }
-  }
-  return values;
+function fieldTypeTag(field: SchemaField) {
+  if (field.enumValues?.length) return 'enum';
+  if (field.type === 'json') return field.rawType ?? 'json';
+  return field.type;
 }
 
 export function ToolArgumentsForm({
@@ -136,7 +37,7 @@ export function ToolArgumentsForm({
   return (
     <div className="grid gap-3">
       {list.map((field) => {
-        const label = field.required ? `${field.label} *` : field.label;
+        const label = `${field.label}${field.required ? ' *' : ''} [${fieldTypeTag(field)}]`;
         if (field.type === 'boolean') {
           return (
             <div key={field.name} className="space-y-1">
@@ -180,7 +81,7 @@ export function ToolArgumentsForm({
                 rows={3}
                 required={field.required}
                 value={text}
-                placeholder="{}"
+                placeholder={field.rawType === 'array' ? '[]' : '{}'}
                 onChange={(event) => onChange(field.name, event.target.value)}
               />
             </Field>
@@ -191,6 +92,15 @@ export function ToolArgumentsForm({
             <Input
               type={field.type === 'number' || field.type === 'integer' ? 'number' : 'text'}
               step={field.type === 'number' ? 'any' : field.type === 'integer' ? '1' : undefined}
+              min={field.minimum}
+              max={field.maximum}
+              placeholder={
+                field.exampleValue !== undefined
+                  ? String(field.exampleValue)
+                  : field.format
+                    ? `格式：${field.format}`
+                    : undefined
+              }
               required={field.required}
               value={text}
               onChange={(event) => onChange(field.name, event.target.value)}

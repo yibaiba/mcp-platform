@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Settings2,
   ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import { toast } from '../../components/shared/Toast.js';
 import { api, type Connection, type Device } from '../../lib/api.js';
@@ -213,7 +214,8 @@ export function ConnectionItem({
                 variant="ghost"
                 render={<Link to="/tools" search={{ connectionId: connection.id }} />}
               >
-                查看工具
+                <Wrench size={14} aria-hidden="true" />
+                调试工具
               </Button>
             </>
           ) : error ? null : (

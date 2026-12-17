@@ -5,9 +5,18 @@ import { useDraftProtection } from '../../components/shared/useDraftProtection.j
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import type { ConnectorPreset, ConnectorAuthentication } from '@platform/contracts';
-import { ArrowLeft, ArrowUpCircle, Inbox, Network, Plus, RefreshCw, Search } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpCircle,
+  FileJson,
+  Inbox,
+  Network,
+  Plus,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import { PageHeader } from '../../components/shared/PageHeader.js';
-import { ImportConnections } from './ImportConnections.js';
+import { ImportConnections, type ImportMethod } from './ImportConnections.js';
 import { PackageUpdate } from '../updates/PackageUpdate.js';
 import { ConnectionSettings } from './ConnectionSettings.js';
 import { Card } from '../../components/ui/card.js';
@@ -130,14 +139,16 @@ export default function ConnectionsPage() {
   const [show, setShow] = useState(false);
   const [sharesOpen, setSharesOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>('catalog');
+  const [importMethod, setImportMethod] = useState<ImportMethod>('mcpb');
   const [preset, setPreset] = useState<ConnectorPreset>();
   const [notice, setNotice] = useState<ConnectionNotice>();
   const [inspection, setInspection] = useState<ConnectionInspection>();
   const setResult = (result: unknown) => setInspection({ title: '连接设置结果', result });
   const queryClient = useQueryClient();
-  const openAdd = (tab: AddTab = 'catalog') => {
+  const openAdd = (tab: AddTab = 'catalog', method: ImportMethod = 'mcpb') => {
     setPreset(undefined);
     setAddTab(tab);
+    if (tab === 'import') setImportMethod(method);
     setShow(true);
   };
   useEffect(() => {
@@ -315,6 +326,10 @@ export default function ConnectionsPage() {
                 {checkAllUpdates.isPending ? '正在检查…' : '检查全部更新'}
               </Button>
             ) : null}
+            <Button variant="outline" onClick={() => openAdd('import', 'json')}>
+              <FileJson size={15} aria-hidden="true" />
+              导入 mcp.json
+            </Button>
             <Button onClick={() => openAdd()}>
               <Plus aria-hidden="true" />
               添加连接
@@ -507,6 +522,7 @@ export default function ConnectionsPage() {
                 <ImportConnections
                   devices={devices.data ?? []}
                   connections={connections.data ?? []}
+                  initialMethod={importMethod}
                 />
               </TabsPanel>
             </Tabs>
