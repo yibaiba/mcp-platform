@@ -352,8 +352,10 @@ export class InvocationService {
             })
           : result;
         if (this.deps.guardrails) {
-          const firstText = Array.isArray(result.content)
-            ? result.content.find(
+          const isSharedNonOwner =
+            Boolean(context.shareId) && context.credentialScope?.ownerId !== input.ownerId;
+          const firstText = Array.isArray(guarded.content)
+            ? guarded.content.find(
                 (item): item is { type: 'text'; text: string } =>
                   typeof item === 'object' &&
                   item !== null &&
@@ -362,6 +364,13 @@ export class InvocationService {
                   'text' in item &&
                   typeof item.text === 'string',
               )?.text
+            : undefined;
+          const safeErrorMessage = result.isError
+            ? isSharedNonOwner
+              ? '共享上游工具返回错误'
+              : firstText
+                ? this.deps.connections.redact(new Error(firstText), context.config)
+                : '上游工具返回 isError'
             : undefined;
           await this.deps.guardrails.recordOutcome({
             ownerId: input.ownerId,
@@ -373,7 +382,7 @@ export class InvocationService {
             profileName: cachedProfileName,
             ok: true,
             isToolError: Boolean(result.isError),
-            errorMessage: result.isError ? (firstText ?? '上游工具返回 isError') : undefined,
+            errorMessage: safeErrorMessage,
           });
         }
         const displayed = scopeResult(connection.id, await present(guarded));

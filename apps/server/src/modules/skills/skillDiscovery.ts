@@ -195,7 +195,14 @@ export function parseGitHubSkillTarget(rawInput: string, explicitPath?: string, 
     }
   }
 
-  if (!OWNER_REPO_SEGMENT.test(owner) || !OWNER_REPO_SEGMENT.test(repo)) {
+  if (
+    !OWNER_REPO_SEGMENT.test(owner) ||
+    !OWNER_REPO_SEGMENT.test(repo) ||
+    owner === '.' ||
+    owner === '..' ||
+    repo === '.' ||
+    repo === '..'
+  ) {
     throw new AppError('INVALID_GITHUB_REPO', 'GitHub 仓库名称包含非法字符', 400);
   }
 

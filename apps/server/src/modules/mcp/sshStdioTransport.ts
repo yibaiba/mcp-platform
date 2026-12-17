@@ -53,6 +53,10 @@ export function buildSshArgs(input: {
 }): string[] {
   return [
     '-T',
+    '-F',
+    '/dev/null',
+    '-o',
+    'ClearAllForwardings=yes',
     '-o',
     'BatchMode=yes',
     '-o',

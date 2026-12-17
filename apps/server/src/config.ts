@@ -67,8 +67,8 @@ export const envSchema = z
     RATE_LIMIT_MCP_PER_IP: perMinute(2400),
     RATE_LIMIT_AUTH_PER_IP: perMinute(120),
     RATE_LIMIT_LOGIN_PER_IP: perMinute(20),
-    // Hops allowed to set X-Forwarded-For: none, loopback, private, or CIDRs (comma separated).
-    TRUSTED_PROXIES: withDefault(z.string().default('loopback,private')),
+    // Hops allowed to set X-Forwarded-For: none (safe default), loopback, private, or CIDRs (comma separated).
+    TRUSTED_PROXIES: withDefault(z.string().default('none')),
   })
   .refine(
     (value) => !value.CONFIG_MANIFEST_FILE || Boolean(value.CONFIG_MANIFEST_OWNER),

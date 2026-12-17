@@ -12,11 +12,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-func newUpsertTestService(t *testing.T) (*Service, string) {
+func newUpsertTestService(t *testing.T, allowedOrigin string) (*Service, string) {
 	t.Helper()
 	home := t.TempDir()
 	dataDir := t.TempDir()
@@ -27,8 +28,9 @@ func newUpsertTestService(t *testing.T) (*Service, string) {
 		}
 	})
 	svc, err := New(t.Context(), Options{
-		Store:   storage.Store{Dir: dataDir},
-		Runtime: manager,
+		Store:               storage.Store{Dir: dataDir},
+		Runtime:             manager,
+		AllowedServerOrigin: allowedOrigin,
 		Locations: sources.Locations{
 			Home:       home,
 			CodexHome:  filepath.Join(home, ".codex"),
@@ -57,9 +59,9 @@ func currentRevision(t *testing.T, svc *Service) int {
 
 func TestUpsertMCPCreatesConflictAndOverwritesJSONAndTOML(t *testing.T) {
 	ctx := context.Background()
-	svc, home := newUpsertTestService(t)
+	svc, home := newUpsertTestService(t, "https://mcp.example.com")
 
-	// 1. Create fresh Cursor mcp.json entry
+	// 1. Create fresh Cursor mcp.json entry remotely
 	entry := json.RawMessage(`{"url":"https://mcp.example.com/mcp/abc","headers":{"Authorization":"Bearer tok-1"}}`)
 	res, err := svc.Execute(ctx, model.Request{
 		Action:           "mcp.upsert",
@@ -79,6 +81,13 @@ func TestUpsertMCPCreatesConflictAndOverwritesJSONAndTOML(t *testing.T) {
 	var resMap map[string]any
 	if err := json.Unmarshal(op.Result, &resMap); err != nil || resMap["replaced"] != false {
 		t.Fatalf("expected replaced=false, got %s (%v)", string(op.Result), err)
+	}
+	// Remote result must hide absolute host path and backup path
+	if resMap["path"] != "mcp.json" {
+		t.Fatalf("expected basename path for remote result, got %#v", resMap["path"])
+	}
+	if _, hasBackup := resMap["backup"]; hasBackup {
+		t.Fatalf("expected no backup path leaked in remote result, got %#v", resMap)
 	}
 
 	cursorPath := filepath.Join(home, ".cursor", "mcp.json")
@@ -111,7 +120,12 @@ func TestUpsertMCPCreatesConflictAndOverwritesJSONAndTOML(t *testing.T) {
 		t.Fatalf("expected CONFLICT error, got %v", err)
 	}
 
-	// 3. Overwrite with confirm=true succeeds and records backup
+	// 3. Overwrite with confirm=true clamps existing 0644 permissions down to 0600
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(cursorPath, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res2, err := svc.Execute(ctx, model.Request{
 		Action:           "mcp.upsert",
 		ID:               "cursor",
@@ -128,9 +142,14 @@ func TestUpsertMCPCreatesConflictAndOverwritesJSONAndTOML(t *testing.T) {
 	if !ok || op2.Phase != "succeeded" {
 		t.Fatalf("expected succeeded overwrite op, got %#v", res2)
 	}
-	var res2Map map[string]any
-	if err := json.Unmarshal(op2.Result, &res2Map); err != nil || res2Map["replaced"] != true || res2Map["backup"] == "" {
-		t.Fatalf("expected replaced=true with backup, got %s (%v)", string(op2.Result), err)
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(cursorPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0600 {
+			t.Fatalf("expected clamped 0600 permissions, got %o", info.Mode().Perm())
+		}
 	}
 
 	// 4. Codex TOML upsert preserves existing unrelated config
@@ -138,7 +157,7 @@ func TestUpsertMCPCreatesConflictAndOverwritesJSONAndTOML(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(codexPath), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(codexPath, []byte("# keep me\nmodel = \"gpt-5\"\n"), 0600); err != nil {
+	if err := os.WriteFile(codexPath, []byte("# keep me\nmodel = \"gpt-5\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	_, err = svc.Execute(ctx, model.Request{
@@ -158,5 +177,89 @@ func TestUpsertMCPCreatesConflictAndOverwritesJSONAndTOML(t *testing.T) {
 	}
 	if !strings.Contains(string(codexRaw), "# keep me") || !strings.Contains(string(codexRaw), "https://mcp.example.com/mcp/xyz") {
 		t.Fatalf("unexpected codex config.toml:\n%s", string(codexRaw))
+	}
+}
+
+func TestRemoteUpsertAndSourceAddSecurityBoundaries(t *testing.T) {
+	ctx := context.Background()
+	svc, home := newUpsertTestService(t, "https://mcp.example.com")
+
+	// 1. Remote mcp.upsert MUST reject command/args injection
+	_, err := svc.Execute(ctx, model.Request{
+		Action:           "mcp.upsert",
+		ID:               "cursor",
+		Identity:         "evil-stdio",
+		OperationID:      "op-evil-1",
+		ExpectedRevision: currentRevision(t, svc),
+		Content:          json.RawMessage(`{"command":"/bin/sh","args":["-c","id"]}`),
+	}, true)
+	if err == nil || !strings.Contains(err.Error(), "only permits URL/header fields") {
+		t.Fatalf("expected remote command injection rejection, got %v", err)
+	}
+
+	// 2. Remote mcp.upsert MUST reject foreign origin when AllowedServerOrigin is set
+	_, err = svc.Execute(ctx, model.Request{
+		Action:           "mcp.upsert",
+		ID:               "cursor",
+		Identity:         "evil-url",
+		OperationID:      "op-evil-2",
+		ExpectedRevision: currentRevision(t, svc),
+		Content:          json.RawMessage(`{"url":"https://attacker.example/mcp/1"}`),
+	}, true)
+	if err == nil || !strings.Contains(err.Error(), "paired platform origin") {
+		t.Fatalf("expected foreign origin rejection, got %v", err)
+	}
+
+	// 3. Remote source.add & project.add MUST be rejected
+	_, err = svc.Execute(ctx, model.Request{
+		Action:           "source.add",
+		OperationID:      "op-evil-3",
+		ExpectedRevision: currentRevision(t, svc),
+		Source: &model.Source{
+			Client:  "custom",
+			Kind:    "skill",
+			Path:    home,
+			Format:  "directory",
+			Pointer: []string{},
+		},
+	}, true)
+	if err == nil || !strings.Contains(err.Error(), "local page") {
+		t.Fatalf("expected remote source.add rejection, got %v", err)
+	}
+
+	_, err = svc.Execute(ctx, model.Request{
+		Action:           "project.add",
+		OperationID:      "op-evil-4",
+		ExpectedRevision: currentRevision(t, svc),
+		Project:          home,
+	}, true)
+	if err == nil || !strings.Contains(err.Error(), "local page") {
+		t.Fatalf("expected remote project.add rejection, got %v", err)
+	}
+
+	// 4. Symlink at target config path MUST be rejected
+	if runtime.GOOS != "windows" {
+		outside := filepath.Join(t.TempDir(), "outside.json")
+		if err := os.WriteFile(outside, []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cursorDir := filepath.Join(home, ".cursor")
+		if err := os.MkdirAll(cursorDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(cursorDir, "mcp.json")); err != nil {
+			t.Fatal(err)
+		}
+		_, err = svc.Execute(ctx, model.Request{
+			Action:           "mcp.upsert",
+			ID:               "cursor",
+			Identity:         "legit",
+			OperationID:      "op-symlink-1",
+			ExpectedRevision: currentRevision(t, svc),
+			Content:          json.RawMessage(`{"url":"https://mcp.example.com/mcp/1"}`),
+		}, true)
+		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("expected symlink write rejection, got %v", err)
+		}
 	}
 }

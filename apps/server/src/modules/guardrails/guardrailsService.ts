@@ -37,7 +37,7 @@ import {
   maskWebhookUrl,
   type WebhookNotificationPayload,
 } from './webhookNotifier.js';
-import { QuotaCircuitEngine } from './quotaCircuitEngine.js';
+import { matchGlob, QuotaCircuitEngine } from './quotaCircuitEngine.js';
 
 const MAX_EVENTS_PER_OWNER = 120;
 const WINDOW_24H_MS = 24 * 3_600_000;
@@ -59,14 +59,7 @@ function aadFor(ownerId: string) {
 }
 
 function matchGlobPattern(pattern: string, target: string): boolean {
-  const escaped = pattern
-    .trim()
-    .toLowerCase()
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*')
-    .replace(/\?/g, '.');
-  if (!escaped) return false;
-  return new RegExp(`^${escaped}$`, 'i').test(target);
+  return matchGlob(pattern, target);
 }
 
 function toPublicPolicy(policy: StoredGuardrailsPolicy): PublicGuardrailsPolicy {

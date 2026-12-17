@@ -1,3 +1,4 @@
+import { RE2JS } from 're2js';
 import type { CallToolResult } from '@platform/mcp';
 import {
   DLP_DETECTOR_META,
@@ -5,6 +6,8 @@ import {
   type DlpDetectorId,
   type DlpPolicy,
 } from '@platform/contracts';
+
+const MAX_RE2_PROGRAM_SIZE = 2_000;
 
 export type DlpRuleHit = {
   ruleId: string;
@@ -22,7 +25,8 @@ type CompiledRule = {
   id: string;
   name: string;
   replacement: string;
-  regex: RegExp;
+  regex?: RegExp;
+  re2?: RE2JS;
   validate?: (match: string) => boolean;
 };
 
@@ -137,17 +141,16 @@ export function validateCustomDlpPattern(pattern: string): { ok: true } | { ok: 
   if (!pattern || pattern.length > 300) {
     return { ok: false, error: '自定义正则长度需在 1–300 字符之间' };
   }
-  // Reject obvious catastrophic backtracking constructs such as nested quantifiers (a+)+
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(pattern)) {
-    return { ok: false, error: '正则包含可能导致回溯性能风险的嵌套量词，请简化表达式' };
-  }
   try {
-    new RegExp(pattern, 'g');
+    const compiled = RE2JS.compile(pattern);
+    if (compiled.programSize() > MAX_RE2_PROGRAM_SIZE) {
+      return { ok: false, error: '自定义正则过于复杂，请简化重复次数或分支数量' };
+    }
     return { ok: true };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? `正则语法无效：${error.message}` : '正则语法无效',
+      error: error instanceof Error ? `正则语法无效或不受线性时间引擎支持：${error.message}` : '正则语法无效',
     };
   }
 }
@@ -166,10 +169,38 @@ export function compileDlpRules(policy: Pick<DlpPolicy, 'detectors' | 'customPat
       id: `custom:${custom.id}`,
       name: custom.name,
       replacement: custom.replacement?.trim() || `[REDACTED:${custom.name}]`,
-      regex: new RegExp(custom.pattern, 'g'),
+      re2: RE2JS.compile(custom.pattern),
     });
   }
   return rules;
+}
+
+function replaceWithRe2(
+  input: string,
+  re2: RE2JS,
+  replacement: string,
+): { text: string; count: number } {
+  const matcher = re2.matcher(input);
+  let out = '';
+  let lastIndex = 0;
+  let count = 0;
+  while (matcher.find()) {
+    const start = matcher.start();
+    const end = matcher.end();
+    // Guard against zero-length matches causing infinite loops
+    if (end === start) {
+      if (end >= input.length) break;
+      out += input.slice(lastIndex, end + 1);
+      lastIndex = end + 1;
+      continue;
+    }
+    out += input.slice(lastIndex, start) + replacement;
+    lastIndex = end;
+    count += 1;
+  }
+  if (count === 0) return { text: input, count: 0 };
+  out += input.slice(lastIndex);
+  return { text: out, count };
 }
 
 export function scanStringWithRules(
@@ -182,14 +213,20 @@ export function scanStringWithRules(
   let redactedCount = 0;
 
   for (const rule of rules) {
-    // Reset stateful /g regex safely
-    const regex = new RegExp(rule.regex.source, rule.regex.flags);
     let ruleHits = 0;
-    text = text.replace(regex, (match) => {
-      if (rule.validate && !rule.validate(match)) return match;
-      ruleHits += 1;
-      return rule.replacement;
-    });
+    if (rule.re2) {
+      const replaced = replaceWithRe2(text, rule.re2, rule.replacement);
+      text = replaced.text;
+      ruleHits = replaced.count;
+    } else if (rule.regex) {
+      // Reset stateful /g regex safely
+      const regex = new RegExp(rule.regex.source, rule.regex.flags);
+      text = text.replace(regex, (match) => {
+        if (rule.validate && !rule.validate(match)) return match;
+        ruleHits += 1;
+        return rule.replacement;
+      });
+    }
     if (ruleHits > 0) {
       redactedCount += ruleHits;
       const prev = hitAccumulator.get(rule.id);

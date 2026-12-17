@@ -269,7 +269,11 @@ export function createApp(deps: {
     if (c.req.header('authorization')) {
       if (
         !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) &&
-        /^\/api\/v1\/(tools|tasks|apps|interactions|calls)(?:\/|$)/.test(c.req.path)
+        (/^\/api\/v1\/(tools|tasks|apps|interactions|calls)(?:\/|$)/.test(c.req.path) ||
+          /^\/api\/v1\/profiles\/[^/]+\/agent\/(tools|resources|prompts)(?:\/|$)/.test(
+            c.req.path,
+          ) ||
+          /^\/api\/v1\/handoffs\/[^/]+\/execute(?:\/|$)/.test(c.req.path))
       )
         throw new AppError(
           'AGENT_CREDENTIAL_REQUIRED',
@@ -486,13 +490,16 @@ function registerManagement(
     ),
   );
   app.delete('/api/v1/oauth/grants/:id', async (c) => {
-    await db
+    const grantId = paramId(c);
+    const [revoked] = await db
       .update(oauthGrants)
       .set({ revoked: true })
-      .where(and(eq(oauthGrants.id, paramId(c)), eq(oauthGrants.ownerId, owner(c))));
+      .where(and(eq(oauthGrants.id, grantId), eq(oauthGrants.ownerId, owner(c))))
+      .returning({ id: oauthGrants.id });
+    if (!revoked) throw new AppError('NOT_FOUND', '授权记录不存在', 404);
     await s.access.changed();
-    await s.discovery.invalidateCredential(paramId(c));
-    await s.gateway.revoke(paramId(c));
+    await s.discovery.invalidateCredential(grantId);
+    await s.gateway.revoke(grantId);
     return c.json({ revoked: true });
   });
   // What the consent page shows: who is asking and exactly which tools they will get.

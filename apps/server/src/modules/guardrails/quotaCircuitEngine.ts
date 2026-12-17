@@ -41,15 +41,37 @@ function secondsUntilNextUtcDay(nowMs: number): number {
   return Math.max(1, Math.ceil((nextMidnight - nowMs) / 1000));
 }
 
-export function matchGlob(pattern: string, target: string): boolean {
-  const escaped = pattern
-    .trim()
-    .toLowerCase()
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*')
-    .replace(/\?/g, '.');
-  if (!escaped) return false;
-  return new RegExp(`^${escaped}$`, 'i').test(target);
+/**
+ * Deterministic linear/O(N*M) wildcard matcher supporting `*` and `?` (case-insensitive).
+ * Avoids RegExp construction entirely so pathological patterns like `*a*a*a*a*b` can never trigger ReDoS.
+ */
+export function matchGlob(rawPattern: string, rawTarget: string): boolean {
+  const pattern = rawPattern.trim().toLowerCase();
+  if (!pattern) return false;
+  const target = rawTarget.toLowerCase();
+  let p = 0;
+  let t = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+
+  while (t < target.length) {
+    if (p < pattern.length && (pattern[p] === '?' || pattern[p] === target[t])) {
+      p += 1;
+      t += 1;
+    } else if (p < pattern.length && pattern[p] === '*') {
+      starIdx = p;
+      matchIdx = t;
+      p += 1;
+    } else if (starIdx !== -1) {
+      p = starIdx + 1;
+      matchIdx += 1;
+      t = matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.length && pattern[p] === '*') p += 1;
+  return p === pattern.length;
 }
 
 export type QuotaCheckResult =

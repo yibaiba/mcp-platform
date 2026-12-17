@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { NotificationEventType, NotificationProvider } from '@platform/contracts';
+import { assertSafeOutboundUrl } from '../../shared/ssrf.js';
 
 export type WebhookNotificationPayload = {
   event: NotificationEventType | 'test';
@@ -206,10 +207,17 @@ export async function deliverWebhookNotification(
       headers['X-MCP-Signature-256'] = `sha256=${sig}`;
     }
 
+    const allowPrivate = process.env.ALLOW_PRIVATE_WEBHOOKS === 'true';
+    await assertSafeOutboundUrl(targetUrl, {
+      allowPrivate,
+      skipDns: fetchFn !== globalThis.fetch,
+    });
+
     const response = await fetchFn(targetUrl, {
       method: 'POST',
       headers,
       body: serialized,
+      redirect: 'error',
       signal: AbortSignal.timeout(8_000),
     });
     const durationMs = Math.round(performance.now() - started);

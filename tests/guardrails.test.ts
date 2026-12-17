@@ -29,7 +29,10 @@ const DEMO_TOKEN = ['sk', 'proj', 'unitTestTokenValue1234567890'].join('-');
 const DEMO_CUSTOM = 'CORP-98765432';
 const FEISHU_SIGN_SECRET = ['feishu', 'unit', 'sign', 'key'].join('-');
 
+const prevAllowPrivateWebhooks = process.env.ALLOW_PRIVATE_WEBHOOKS;
+
 beforeAll(async () => {
+  process.env.ALLOW_PRIVATE_WEBHOOKS = 'true';
   h = await harness();
 
   const handler = createMcpHandler(() => {
@@ -120,6 +123,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (prevAllowPrivateWebhooks === undefined) delete process.env.ALLOW_PRIVATE_WEBHOOKS;
+  else process.env.ALLOW_PRIVATE_WEBHOOKS = prevAllowPrivateWebhooks;
   await h?.close();
   await new Promise<void>((resolve, reject) =>
     mcpServer?.close((err) => (err ? reject(err) : resolve())),

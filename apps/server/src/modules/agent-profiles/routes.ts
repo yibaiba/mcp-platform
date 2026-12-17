@@ -232,6 +232,9 @@ export function profileRoutes(deps: {
         reloadRequired: true,
       });
     } catch (error) {
+      if (issuedKeyId) {
+        await revokeKey(actor, issuedKeyId).catch(() => {});
+      }
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes('CONFLICT:')) {
         throw new AppError(

@@ -599,20 +599,27 @@ async function handleUpload(
     throw new AppError('VALIDATION', '不能把根目录本身作为上传目标文件');
 
   let existed = false;
+  let existingLstat: Awaited<ReturnType<typeof sftpLstat>> | undefined;
   try {
-    const existingLstat = await sftpLstat(session.sftp, target);
+    existingLstat = await sftpLstat(session.sftp, target);
     existed = true;
+  } catch (error) {
+    const code = (error as { code?: number | string } | null)?.code;
+    // SFTP status code 2 (STATUS_CODE.NO_SUCH_FILE) or POSIX ENOENT means target does not exist yet.
+    if (code !== 2 && code !== 'ENOENT') throw error;
+  }
+  if (existingLstat) {
+    if (existingLstat.isSymbolicLink()) {
+      throw new AppError('PATH_OUTSIDE_ROOT', '禁止向符号链接路径覆盖写入，防止越出根目录限制', 403);
+    }
     if (!input.overwrite)
-      throw new AppError('FILE_EXISTS', `远端文件 ${toRelativeDisplayPath(canonicalRoot, jailed)} 已存在（如需覆盖请设置 overwrite=true）`, 409);
+      throw new AppError(
+        'FILE_EXISTS',
+        `远端文件 ${toRelativeDisplayPath(canonicalRoot, jailed)} 已存在（如需覆盖请设置 overwrite=true）`,
+        409,
+      );
     if (existingLstat.isDirectory())
       throw new AppError('VALIDATION', '目标路径已存在同名目录，无法覆盖写入');
-    if (existingLstat.isSymbolicLink()) {
-      const realExisting = await sftpRealpath(session.sftp, target);
-      assertWithinRoot(session.realRoot, realExisting);
-    }
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    // ENOENT means target does not exist yet — safe to create.
   }
 
   let dataBuffer: Buffer;

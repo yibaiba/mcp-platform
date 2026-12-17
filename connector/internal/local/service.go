@@ -24,15 +24,16 @@ type Runtime interface {
 	Status() []map[string]string
 }
 type Options struct {
-	Bundles       *bundles.Store
-	Network       *network.Store
-	NetworkClient *http.Client
-	SyncTarget    string
-	Store         storage.Store
-	Locations     sources.Locations
-	Runtime       Runtime
-	Error         func(error)
-	Changed       func(string) error
+	Bundles             *bundles.Store
+	Network             *network.Store
+	NetworkClient       *http.Client
+	SyncTarget          string
+	AllowedServerOrigin string
+	Store               storage.Store
+	Locations           sources.Locations
+	Runtime             Runtime
+	Error               func(error)
+	Changed             func(string) error
 }
 type Service struct {
 	mu             sync.Mutex

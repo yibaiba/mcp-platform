@@ -4,6 +4,19 @@ import { access } from 'node:fs/promises';
 import { extname, relative, resolve } from 'node:path';
 import type { ApiEnv } from './shared/http.js';
 
+const WEB_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss:",
+  "frame-src 'self' data: blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 export async function mountWeb(app: Hono<ApiEnv>, directory: string) {
   await access(resolve(directory, 'index.html'));
   // The Node adapter resolves static roots relative to the process working directory.
@@ -11,7 +24,10 @@ export async function mountWeb(app: Hono<ApiEnv>, directory: string) {
   const files = serveStatic({
     root,
     onFound(path, c) {
-      if (path.endsWith('/index.html')) c.header('Cache-Control', 'no-cache');
+      if (path.endsWith('/index.html')) {
+        c.header('Cache-Control', 'no-cache');
+        c.header('Content-Security-Policy', WEB_CSP);
+      }
     },
   });
   const shell = serveStatic({ root, path: 'index.html' });
@@ -32,6 +48,7 @@ export async function mountWeb(app: Hono<ApiEnv>, directory: string) {
   app.get('*', async (c, next) => {
     if (c.req.path.startsWith('/assets/') || extname(c.req.path)) return c.notFound();
     c.header('Cache-Control', 'no-cache');
+    c.header('Content-Security-Policy', WEB_CSP);
     return shell(c, next);
   });
 }

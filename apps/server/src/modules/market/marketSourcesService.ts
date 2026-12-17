@@ -63,6 +63,10 @@ export class MarketSourcesService {
     return sources;
   }
 
+  async assertAdmin(actorId: string) {
+    await adminUser(this.deps.db, actorId);
+  }
+
   async save(actorId: string, input: unknown): Promise<MarketSource[]> {
     await adminUser(this.deps.db, actorId);
     const parsed = marketSourcesInput.parse(input);

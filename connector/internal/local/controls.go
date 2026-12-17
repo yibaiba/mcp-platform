@@ -32,6 +32,9 @@ func (s *Service) mutate(ctx context.Context, input mutation) (any, error) {
 		s.state.IdentityResources[r.Identity] = r.ID
 		return map[string]bool{"bound": true}, nil
 	case "project.add":
+		if remote {
+			return nil, fmt.Errorf("projects must be added in the local page")
+		}
 		list, err := sources.Project(s.options.Locations.Home, r.Project)
 		if err != nil {
 			return nil, err
@@ -39,6 +42,9 @@ func (s *Service) mutate(ctx context.Context, input mutation) (any, error) {
 		s.addSources(list)
 		return map[string]bool{"added": true}, nil
 	case "source.add":
+		if remote {
+			return nil, fmt.Errorf("sources must be added in the local page")
+		}
 		if r.Source == nil {
 			return nil, fmt.Errorf("source is required")
 		}

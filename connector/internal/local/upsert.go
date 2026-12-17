@@ -8,15 +8,91 @@ import (
 	"mcplatform/connector/internal/local/model"
 	"mcplatform/connector/internal/local/sources"
 	"mcplatform/connector/internal/local/storage"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+// SetAllowedServerOrigin updates the paired platform origin enforced for remote mcp.upsert calls.
+func (s *Service) SetAllowedServerOrigin(serverURL string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.AllowedServerOrigin = strings.TrimSpace(serverURL)
+}
+
+func normalizeOrigin(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid http(s) URL")
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
+}
+
+// validateRemoteUpsertEntry strictly confines remote mcp.upsert payloads to URL-based HTTP/SSE
+// platform gateway entries (no local command/args/env/cwd injection is ever permitted remotely).
+func validateRemoteUpsertEntry(entry map[string]any, allowedServerOrigin string) error {
+	allowedKeys := map[string]bool{
+		"url":          true,
+		"type":         true,
+		"headers":      true,
+		"http_headers": true,
+	}
+	for key := range entry {
+		if !allowedKeys[key] {
+			return fmt.Errorf("remote mcp.upsert only permits URL/header fields; %q must be edited locally", key)
+		}
+	}
+
+	rawURL, ok := entry["url"].(string)
+	if !ok || strings.TrimSpace(rawURL) == "" {
+		return fmt.Errorf("remote mcp.upsert requires a non-empty http(s) url")
+	}
+	entryOrigin, err := normalizeOrigin(rawURL)
+	if err != nil {
+		return fmt.Errorf("remote mcp.upsert url must be a valid http(s) URL")
+	}
+	if strings.TrimSpace(allowedServerOrigin) != "" {
+		expectedOrigin, err := normalizeOrigin(allowedServerOrigin)
+		if err != nil || entryOrigin != expectedOrigin {
+			return fmt.Errorf("remote mcp.upsert url origin (%s) must match paired platform origin", entryOrigin)
+		}
+	}
+
+	if rawType, hasType := entry["type"]; hasType {
+		t, ok := rawType.(string)
+		if !ok || (t != "http" && t != "sse" && t != "streamable-http") {
+			return fmt.Errorf("remote mcp.upsert only permits http/sse transport types")
+		}
+	}
+
+	for _, headerKey := range []string{"headers", "http_headers"} {
+		rawHeaders, exists := entry[headerKey]
+		if !exists {
+			continue
+		}
+		headerMap, ok := rawHeaders.(map[string]any)
+		if !ok {
+			return fmt.Errorf("remote mcp.upsert %s must be a string map", headerKey)
+		}
+		for k, v := range headerMap {
+			if strings.TrimSpace(k) == "" {
+				return fmt.Errorf("remote mcp.upsert header name cannot be empty")
+			}
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("remote mcp.upsert header %q value must be a string", k)
+			}
+		}
+	}
+
+	return nil
+}
+
 // upsertMCP writes or updates a single named MCP server entry into the user-level
 // configuration file for a supported client (cursor, claude, codex, pi).
-// It always preserves comments & unrelated entries, backs up the previous file,
-// and refuses to overwrite an existing server unless request.Confirm is true.
+// It always preserves comments & unrelated entries, enforces 0600 file permissions,
+// rejects symlinks & TOCTOU races, backs up the previous file, and refuses to overwrite
+// an existing server unless request.Confirm is true.
 func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 	request, op := input.Request, input.Operation
 	client := strings.TrimSpace(request.ID)
@@ -38,6 +114,11 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 	if len(next) == 0 {
 		return nil, fmt.Errorf("MCP server config cannot be empty")
 	}
+	if input.Remote {
+		if err := validateRemoteUpsertEntry(next, s.options.AllowedServerOrigin); err != nil {
+			return nil, err
+		}
+	}
 
 	source, ok := findPrimaryMCPSource(s.options.Locations, client)
 	if !ok {
@@ -51,7 +132,8 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 
 	var existingData []byte
 	missing := false
-	mode := os.FileMode(0600)
+	// Always clamp written MCP config files (which may hold Bearer access keys) to 0600.
+	const mode = os.FileMode(0600)
 	info, statErr := os.Lstat(source.Path)
 	if statErr != nil {
 		if os.IsNotExist(statErr) {
@@ -66,16 +148,10 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 		}
 	} else {
 		if info.Mode()&os.ModeSymlink != 0 {
-			real, err := filepath.EvalSymlinks(source.Path)
-			if err != nil {
-				return nil, err
-			}
-			source.Path = real
-			if realInfo, err := os.Stat(real); err == nil {
-				mode = realInfo.Mode().Perm()
-			}
-		} else {
-			mode = info.Mode().Perm()
+			return nil, fmt.Errorf("refusing to write through symbolic link for %s config", client)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("refusing to write non-regular file for %s config", client)
 		}
 		existingData, err = os.ReadFile(source.Path)
 		if err != nil {
@@ -90,6 +166,11 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 		}
 	}
 
+	beforeDigest := documents.Digest(nil)
+	if !missing {
+		beforeDigest = documents.Digest(existingData)
+	}
+
 	root, err := documents.Parse(existingData, source.Format)
 	if err != nil {
 		return nil, err
@@ -98,7 +179,11 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 	pointer := append(append([]string{}, source.Pointer...), serverName)
 	_, alreadyExists := documents.At(root, pointer)
 	if alreadyExists && !request.Confirm {
-		return nil, fmt.Errorf("CONFLICT: MCP server %q already exists in %s; pass confirm=true to overwrite", serverName, source.Path)
+		displayTarget := filepath.Base(source.Path)
+		if !input.Remote {
+			displayTarget = source.Path
+		}
+		return nil, fmt.Errorf("CONFLICT: MCP server %q already exists in %s; pass confirm=true to overwrite", serverName, displayTarget)
 	}
 
 	var output []byte
@@ -117,11 +202,7 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 			return nil, err
 		}
 		op.Target = source.Path
-		if missing {
-			op.BeforeDigest = documents.Digest(nil)
-		} else {
-			op.BeforeDigest = documents.Digest(existingData)
-		}
+		op.BeforeDigest = beforeDigest
 		op.AfterDigest = documents.Digest(output)
 		op.Phase = "prepared"
 		s.state.Operations[op.ID] = *op
@@ -130,11 +211,55 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 		}
 	}
 
+	// Pre-commit TOCTOU & symlink re-verification right before atomic rename.
+	recheckInfo, recheckErr := os.Lstat(source.Path)
+	if missing {
+		if recheckErr == nil {
+			return nil, fmt.Errorf("config file appeared concurrently before write; retry")
+		}
+		if !os.IsNotExist(recheckErr) {
+			return nil, recheckErr
+		}
+	} else {
+		if recheckErr != nil {
+			return nil, recheckErr
+		}
+		if recheckInfo.Mode()&os.ModeSymlink != 0 || !recheckInfo.Mode().IsRegular() {
+			return nil, fmt.Errorf("config file changed to symlink or non-regular file before write")
+		}
+		recheckData, err := os.ReadFile(source.Path)
+		if err != nil {
+			return nil, err
+		}
+		recheckNormalized := recheckData
+		if len(strings.TrimSpace(string(recheckNormalized))) == 0 {
+			if source.Format == "toml" {
+				recheckNormalized = []byte("")
+			} else {
+				recheckNormalized = []byte("{}\n")
+			}
+		}
+		if documents.Digest(recheckNormalized) != beforeDigest {
+			return nil, fmt.Errorf("config file was modified concurrently; retry")
+		}
+	}
+
 	if err := storage.Atomic(source.Path, output, mode); err != nil {
 		return nil, err
 	}
 
 	s.scan(ctx)
+
+	if input.Remote {
+		return map[string]any{
+			"client":         client,
+			"name":           serverName,
+			"path":           filepath.Base(source.Path),
+			"format":         source.Format,
+			"replaced":       alreadyExists,
+			"reloadRequired": true,
+		}, nil
+	}
 
 	backupPath := ""
 	if op != nil {

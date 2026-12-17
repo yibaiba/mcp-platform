@@ -47,8 +47,12 @@ services:
     <<: *platform-local
     command: [pnpm, db:migrate]
     environment:
-      DATABASE_URL: postgresql://platform:${POSTGRES_PASSWORD:-}@db:5432/platform
+      DATABASE_URL: postgresql://platform@db:5432/platform
       DATABASE_PASSWORD_FILE: /run/platform-secrets/POSTGRES_PASSWORD
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - secrets:/run/platform-secrets:ro
     depends_on:
@@ -59,7 +63,7 @@ services:
   server:
     <<: *platform-local
     environment:
-      DATABASE_URL: postgresql://platform:${POSTGRES_PASSWORD:-}@db:5432/platform
+      DATABASE_URL: postgresql://platform@db:5432/platform
       DATABASE_PASSWORD_FILE: /run/platform-secrets/POSTGRES_PASSWORD
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:4300}
       WEB_ORIGIN: ${WEB_ORIGIN:-}
@@ -68,12 +72,16 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       AUTO_GENERATE_SECRETS: 'true'
       AUTO_MIGRATE: 'true'
-      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-none}
       PORT: 4300
       DATA_DIR: /app/.data
       PLATFORM_STDIO_ENABLED: ${PLATFORM_STDIO_ENABLED:-false}
       STDIO_SANDBOX: ${STDIO_SANDBOX:-off}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - '${PORT:-4300}:4300'
     volumes:

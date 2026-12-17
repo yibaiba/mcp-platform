@@ -247,6 +247,27 @@ export class Gateway {
     return transport.handleRequest(request, { parsedBody: parsed });
   }
   async handleLegacySse(request: Request, principal: Principal, messagesPath: string) {
+    const MAX_SSE_GLOBAL = 500;
+    const MAX_SSE_PER_CREDENTIAL = 20;
+    if (this.sseSessions.size >= MAX_SSE_GLOBAL) {
+      return Response.json(
+        { code: 'SSE_LIMIT_REACHED', error: '服务端活跃 Legacy SSE 会话已达上限，请稍后重试' },
+        { status: 503 },
+      );
+    }
+    let forCredential = 0;
+    for (const s of this.sseSessions.values()) {
+      if (s.principal.credentialId === principal.credentialId) forCredential += 1;
+    }
+    if (forCredential >= MAX_SSE_PER_CREDENTIAL) {
+      return Response.json(
+        {
+          code: 'SSE_CREDENTIAL_LIMIT_REACHED',
+          error: `当前凭证同时打开的 Legacy SSE 连接已达上限（${MAX_SSE_PER_CREDENTIAL}），请关闭旧连接后重试`,
+        },
+        { status: 429 },
+      );
+    }
     const channel = randomUUID();
     const transport = new WebStandardLegacySseTransport(messagesPath, request.signal);
     const server = await withExecution(

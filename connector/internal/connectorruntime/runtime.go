@@ -97,7 +97,7 @@ func Open(parent context.Context, options Options) (*Runtime, error) {
 	if options.Config.DeviceID != "" {
 		target = sources.ID(options.Config.Server, options.Config.DeviceID)
 	}
-	r.Local, err = local.New(ctx, local.Options{Bundles: &bundles.Store{Dir: filepath.Join(options.DataDir, "mcpb")}, Network: settings, NetworkClient: &client, Store: store, SyncTarget: target,
+	r.Local, err = local.New(ctx, local.Options{Bundles: &bundles.Store{Dir: filepath.Join(options.DataDir, "mcpb")}, Network: settings, NetworkClient: &client, Store: store, SyncTarget: target, AllowedServerOrigin: options.Config.Server,
 		Locations: options.Locations, Runtime: r.local, Changed: r.remote.InvalidateResource, Error: options.Error})
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
@@ -119,6 +119,7 @@ func (r *Runtime) Connect(cfg config.Config) error {
 	if err := r.Local.BindTarget(sources.ID(cfg.Server, cfg.DeviceID)); err != nil {
 		return err
 	}
+	r.Local.SetAllowedServerOrigin(cfg.Server)
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.stop, r.done = cancel, make(chan struct{})
 	handler := &agent.Dispatch{MCP: r.remote, Local: r.Local,

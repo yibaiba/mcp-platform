@@ -20,6 +20,7 @@ import type { MarketSourcesService } from './marketSourcesService.js';
 import { compileRegistry, distributionFields, packageSupport } from './compiler.js';
 import { fingerprint } from '../configuration/values.js';
 import { AppError } from '../../shared/errors.js';
+import { assertSafeOutboundUrl } from '../../shared/ssrf.js';
 
 export function summarizeRegistryServer(server: RegistryServer): MarketServerSummary {
   let remoteCount = 0;
@@ -109,6 +110,7 @@ export class MarketService {
   async addSource(actorId: string, rawInput: unknown) {
     if (!this.deps.sources)
       throw new AppError('MARKET_SOURCES_UNAVAILABLE', '当前环境未启用市场源配置存储', 501);
+    await this.deps.sources.assertAdmin(actorId);
     const { input, name } = marketSourceAddInput.parse(rawInput);
     const existing = await this.deps.sources.list();
     const makeId = (seed: string) => {
@@ -149,11 +151,16 @@ export class MarketService {
 
     let parsedUrl: URL;
     try {
-      parsedUrl = new URL(input);
-    } catch {
+      parsedUrl = await assertSafeOutboundUrl(input, {
+        allowPrivate: process.env.ALLOW_PRIVATE_MARKET_SOURCES === 'true',
+        skipDns: Boolean(this.deps.fetch),
+      });
+    } catch (error) {
       throw new AppError(
         'MARKET_SOURCE_INVALID',
-        '请输入有效的 GitHub 仓库（如 cursor/plugins）或 https:// 开头的 MCP Registry 地址',
+        error instanceof Error
+          ? `市场源地址被拒绝：${error.message}`
+          : '请输入有效的 GitHub 仓库（如 cursor/plugins）或 https:// 开头的 MCP Registry 地址',
       );
     }
     const normalizedUrl = parsedUrl.href.endsWith('/') ? parsedUrl.href : `${parsedUrl.href}/`;

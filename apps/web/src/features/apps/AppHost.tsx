@@ -235,7 +235,7 @@ export function AppHost({
         <iframe
           ref={frame}
           title="MCP App"
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           style={{ width: '100%', height: fullscreen ? '80vh' : height, border: 0 }}
         />
