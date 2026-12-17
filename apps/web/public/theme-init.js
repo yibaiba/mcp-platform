@@ -4,7 +4,9 @@
   var theme;
   try {
     theme = localStorage.getItem('mcp-theme');
-  } catch (_e) {}
+  } catch {
+    // Ignore restricted storage environments and fall back to system color scheme.
+  }
   if (theme !== 'light' && theme !== 'dark') {
     theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
