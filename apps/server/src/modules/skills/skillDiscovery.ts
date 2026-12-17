@@ -1,7 +1,7 @@
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 import { AppError } from '../../shared/errors.js';
-import { safeRelativePath } from './packageService.js';
+import { filesDigest, safeRelativePath } from './packageService.js';
 
 export type SkillMarketRepo = {
   id: string;
@@ -38,6 +38,63 @@ export type DiscoveredSkill = {
   repoUrl: string;
   sourceUrl: string;
 };
+
+export type SkillUpdateStatus = {
+  skillId: string;
+  name: string;
+  status: 'up_to_date' | 'update_available' | 'unsupported' | 'error';
+  currentRevision: string | null;
+  latestRevision?: string;
+  repo?: string;
+  dirPath?: string;
+  summary: string;
+};
+
+export type SkillFileDiff = {
+  path: string;
+  kind: 'added' | 'modified' | 'removed';
+  isBinary: boolean;
+  beforeText?: string;
+  afterText?: string;
+  beforeBytes?: number;
+  afterBytes?: number;
+};
+
+export type SkillUpdatePreview = {
+  skillId: string;
+  name: string;
+  upToDate: boolean;
+  currentRevision: string | null;
+  latestRevision: string;
+  currentDigest: string;
+  latestDigest: string;
+  sourceUrl: string;
+  changes: SkillFileDiff[];
+};
+
+function decodeTextSafe(b64: string): { isBinary: boolean; text: string; bytes: number } {
+  const buf = Buffer.from(b64, 'base64');
+  const len = Math.min(buf.byteLength, 4096);
+  for (let i = 0; i < len; i++) {
+    if (buf[i] === 0) return { isBinary: true, text: '', bytes: buf.byteLength };
+  }
+  return { isBinary: false, text: buf.toString('utf8'), bytes: buf.byteLength };
+}
+
+/** Extracts repo URL and subpath from a stored Skill source URL (stripping any pinned commit SHA). */
+export function parseStoredSkillSource(source: string): { repoUrl: string; fullRepo: string; dirPath: string } | null {
+  if (!source || !/^https?:\/\/(?:www\.)?github\.com\//i.test(source)) return null;
+  try {
+    const parsed = parseGitHubSkillTarget(source);
+    return {
+      repoUrl: `https://github.com/${parsed.owner}/${parsed.repo}`,
+      fullRepo: `${parsed.owner}/${parsed.repo}`,
+      dirPath: parsed.subpath,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export type SkillScanResult = {
   owner: string;
@@ -493,6 +550,213 @@ export class SkillDiscoveryService {
       },
       source: dirPath ? `${repoUrl}/tree/${commitSha}/${dirPath}` : repoUrl,
       revision: commitSha,
+    };
+  }
+
+  /** Batch-checks upstream GitHub commit status for a list of stored Skills (deduped by repo). */
+  async checkUpdates(
+    skills: readonly {
+      id: string;
+      name: string;
+      source: string;
+      revision: string | null;
+      digest: string;
+    }[],
+  ): Promise<Record<string, SkillUpdateStatus>> {
+    const updates: Record<string, SkillUpdateStatus> = {};
+    const repoMap = new Map<
+      string,
+      {
+        repoUrl: string;
+        fullRepo: string;
+        items: { id: string; name: string; revision: string | null; dirPath: string }[];
+      }
+    >();
+
+    for (const skill of skills) {
+      const parsed = parseStoredSkillSource(skill.source);
+      if (!parsed) {
+        updates[skill.id] = {
+          skillId: skill.id,
+          name: skill.name,
+          status: 'unsupported',
+          currentRevision: skill.revision,
+          summary: '非 GitHub 来源（在线创建或 ZIP 上传）',
+        };
+        continue;
+      }
+      const group = repoMap.get(parsed.fullRepo) ?? {
+        repoUrl: parsed.repoUrl,
+        fullRepo: parsed.fullRepo,
+        items: [],
+      };
+      group.items.push({
+        id: skill.id,
+        name: skill.name,
+        revision: skill.revision,
+        dirPath: parsed.dirPath,
+      });
+      repoMap.set(parsed.fullRepo, group);
+    }
+
+    await mapWithConcurrency([...repoMap.values()], 4, async (group) => {
+      try {
+        const target = parseGitHubSkillTarget(group.repoUrl);
+        const { commitSha, blobs } = await this.resolveCommitAndTree(target);
+        for (const item of group.items) {
+          if (item.revision && item.revision.toLowerCase() === commitSha.toLowerCase()) {
+            updates[item.id] = {
+              skillId: item.id,
+              name: item.name,
+              status: 'up_to_date',
+              currentRevision: item.revision,
+              latestRevision: commitSha,
+              repo: group.fullRepo,
+              dirPath: item.dirPath,
+              summary: '已是上游最新提交',
+            };
+            continue;
+          }
+          const expectedSkillMd = item.dirPath ? `${item.dirPath}/SKILL.md` : 'SKILL.md';
+          const stillExists = blobs.some((b) => b.path === expectedSkillMd);
+          if (!stillExists) {
+            updates[item.id] = {
+              skillId: item.id,
+              name: item.name,
+              status: 'error',
+              currentRevision: item.revision,
+              latestRevision: commitSha,
+              repo: group.fullRepo,
+              dirPath: item.dirPath,
+              summary: `上游目录 ${item.dirPath || '/'} 中已找不到 SKILL.md`,
+            };
+            continue;
+          }
+          updates[item.id] = {
+            skillId: item.id,
+            name: item.name,
+            status: 'update_available',
+            currentRevision: item.revision,
+            latestRevision: commitSha,
+            repo: group.fullRepo,
+            dirPath: item.dirPath,
+            summary: `上游有新提交（${commitSha.slice(0, 8)}），可预览差异后更新`,
+          };
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : '检查上游仓库失败';
+        for (const item of group.items) {
+          updates[item.id] = {
+            skillId: item.id,
+            name: item.name,
+            status: 'error',
+            currentRevision: item.revision,
+            repo: group.fullRepo,
+            dirPath: item.dirPath,
+            summary: msg,
+          };
+        }
+      }
+    });
+
+    return updates;
+  }
+
+  /** Fetches the latest upstream version of a stored GitHub Skill, preserving its name & dependencies. */
+  async fetchLatestForSkill(skill: {
+    name: string;
+    source: string;
+    dependencies: string[];
+  }) {
+    const parsed = parseStoredSkillSource(skill.source);
+    if (!parsed) {
+      throw new AppError('SKILL_UPDATE_UNSUPPORTED', '仅支持从 GitHub 导入的 Skill 检查或拉取上游更新', 400);
+    }
+    const latest = await this.importFromGitHub({
+      url: parsed.repoUrl,
+      path: parsed.dirPath || undefined,
+      dependencies: skill.dependencies,
+    });
+    // Preserve the stored Skill's slug so the new version groups cleanly under the same Skill name
+    const rawMd = Buffer.from(latest.package.files['SKILL.md'] ?? '', 'base64').toString('utf8');
+    const normalizedMd = ensureValidSkillMarkdown(
+      rawMd,
+      skill.name,
+      `Updated from ${parsed.fullRepo}`,
+    );
+    latest.package.name = skill.name;
+    latest.package.files['SKILL.md'] = Buffer.from(normalizedMd, 'utf8').toString('base64');
+    return latest;
+  }
+
+  /** Downloads the latest upstream files and returns a file-by-file diff against the stored Skill. */
+  async previewSkillUpdate(skill: {
+    id: string;
+    name: string;
+    source: string;
+    revision: string | null;
+    digest: string;
+    dependencies: string[];
+    files: Record<string, string>;
+  }): Promise<SkillUpdatePreview> {
+    const latest = await this.fetchLatestForSkill(skill);
+    const nextFiles = latest.package.files;
+    const latestDigest = filesDigest(nextFiles);
+
+    const allPaths = [...new Set([...Object.keys(skill.files), ...Object.keys(nextFiles)])].sort(
+      (a, b) => (a === 'SKILL.md' ? -1 : b === 'SKILL.md' ? 1 : a.localeCompare(b)),
+    );
+
+    const changes: SkillFileDiff[] = [];
+    for (const filePath of allPaths) {
+      const prevB64 = skill.files[filePath];
+      const nextB64 = nextFiles[filePath];
+      if (prevB64 === nextB64) continue;
+
+      if (!prevB64 && nextB64) {
+        const after = decodeTextSafe(nextB64);
+        changes.push({
+          path: filePath,
+          kind: 'added',
+          isBinary: after.isBinary,
+          afterText: after.isBinary ? undefined : after.text,
+          afterBytes: after.bytes,
+        });
+      } else if (prevB64 && !nextB64) {
+        const before = decodeTextSafe(prevB64);
+        changes.push({
+          path: filePath,
+          kind: 'removed',
+          isBinary: before.isBinary,
+          beforeText: before.isBinary ? undefined : before.text,
+          beforeBytes: before.bytes,
+        });
+      } else if (prevB64 && nextB64) {
+        const before = decodeTextSafe(prevB64);
+        const after = decodeTextSafe(nextB64);
+        const isBinary = before.isBinary || after.isBinary;
+        changes.push({
+          path: filePath,
+          kind: 'modified',
+          isBinary,
+          beforeText: isBinary ? undefined : before.text,
+          afterText: isBinary ? undefined : after.text,
+          beforeBytes: before.bytes,
+          afterBytes: after.bytes,
+        });
+      }
+    }
+
+    return {
+      skillId: skill.id,
+      name: skill.name,
+      upToDate: latestDigest === skill.digest,
+      currentRevision: skill.revision,
+      latestRevision: latest.revision,
+      currentDigest: skill.digest,
+      latestDigest,
+      sourceUrl: latest.source,
+      changes,
     };
   }
 }

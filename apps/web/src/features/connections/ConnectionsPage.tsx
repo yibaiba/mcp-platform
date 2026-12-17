@@ -2,10 +2,10 @@ import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { useEffect, useState } from 'react';
 import { useDraftProtection } from '../../components/shared/useDraftProtection.js';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import type { ConnectorPreset, ConnectorAuthentication } from '@platform/contracts';
-import { ArrowLeft, Inbox, Network, Plus, Search } from 'lucide-react';
+import { ArrowLeft, ArrowUpCircle, Inbox, Network, Plus, RefreshCw, Search } from 'lucide-react';
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { ImportConnections } from './ImportConnections.js';
 import { ConnectionSettings } from './ConnectionSettings.js';
@@ -213,6 +213,65 @@ export default function ConnectionsPage() {
     return () => cancelAnimationFrame(frame);
   }, [hash, connections.data]);
   const devices = useQuery({ queryKey: ['devices'], queryFn: () => api<Device[]>('/devices') });
+  const packageUpdates = useQuery({
+    queryKey: ['package-updates'],
+    queryFn: () =>
+      api<
+        Record<
+          string,
+          {
+            connectionId: string;
+            name: string;
+            manageable: boolean;
+            canUpgrade: boolean;
+            updateAvailable: boolean;
+            latest: string | null;
+            configured: string | null;
+            rollbackVersion: string | null;
+          }
+        >
+      >('/connections/package-updates'),
+  });
+  const checkAllUpdates = useMutation({
+    mutationFn: () =>
+      api<{
+        checkedAt: string;
+        total: number;
+        updatesAvailable: number;
+        statuses: Record<
+          string,
+          {
+            connectionId: string;
+            name: string;
+            manageable: boolean;
+            canUpgrade: boolean;
+            updateAvailable: boolean;
+            latest: string | null;
+            configured: string | null;
+            rollbackVersion: string | null;
+          }
+        >;
+      }>('/connections/package-updates/check-all', { method: 'POST' }),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['package-updates'], res.statuses);
+      if (res.total === 0) {
+        toast.info('当前没有可检查包版本的 npx / uvx MCP 连接');
+      } else if (res.updatesAvailable > 0) {
+        toast.success(`已检查 ${res.total} 个包连接，发现 ${res.updatesAvailable} 个可升级到新稳定版`);
+      } else {
+        toast.success(`已检查 ${res.total} 个包连接，全部均为最新稳定版`);
+      }
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '批量检查更新失败');
+    },
+  });
+  const manageableUpdateCount = Object.values(packageUpdates.data ?? {}).filter(
+    (s) => s.manageable,
+  ).length;
+  const availablePackageUpdates = Object.values(packageUpdates.data ?? {}).filter(
+    (s) => s.updateAvailable,
+  );
   const deviceById = new Map(devices.data?.map((device) => [device.id, device]));
   const filtered = connections.data?.filter((connection) => {
     const device = connection.deviceId ? deviceById.get(connection.deviceId)?.name : '';
@@ -239,13 +298,41 @@ export default function ConnectionsPage() {
       <PageHeader
         title="连接"
         actions={
-          <Button onClick={() => openAdd()}>
-            <Plus aria-hidden="true" />
-            添加连接
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {manageableUpdateCount > 0 ? (
+              <Button
+                variant="outline"
+                disabled={checkAllUpdates.isPending}
+                onClick={() => checkAllUpdates.mutate()}
+              >
+                <RefreshCw
+                  size={14}
+                  className={checkAllUpdates.isPending ? 'animate-spin' : undefined}
+                  aria-hidden="true"
+                />
+                {checkAllUpdates.isPending ? '正在检查…' : '检查全部更新'}
+              </Button>
+            ) : null}
+            <Button onClick={() => openAdd()}>
+              <Plus aria-hidden="true" />
+              添加连接
+            </Button>
+          </div>
         }
       />
       <Feedback error={connections.error ?? devices.error} />
+      {availablePackageUpdates.length > 0 ? (
+        <div className="attention" role="status">
+          <ArrowUpCircle size={16} aria-hidden="true" />
+          <span className="grow">
+            有 {availablePackageUpdates.length} 个托管 MCP 服务可安全升级到新稳定版：
+            {availablePackageUpdates
+              .slice(0, 4)
+              .map((u) => `${u.name} (→ ${u.latest})`)
+              .join('、')}
+          </span>
+        </div>
+      ) : null}
       <SharedWithMe
         devices={devices.data ?? []}
         openExternal={sharesOpen}
@@ -321,6 +408,7 @@ export default function ConnectionsPage() {
               key={connection.id}
               connection={connection}
               devices={deviceById}
+              packageUpdate={packageUpdates.data?.[connection.id]}
               notice={notice?.connectionId === connection.id ? notice : undefined}
               onNoticeDone={() => setNotice(undefined)}
               onShare={setSharing}

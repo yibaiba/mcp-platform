@@ -37,6 +37,17 @@ export function skillRoutes(
     const imported = await discovery.importFromGitHub(await c.req.json());
     return c.json(await service.import(owner(c), imported), 201);
   });
+  app.post('/check-updates', async (c) => {
+    if (!discovery) throw new AppError('SKILL_MARKET_UNAVAILABLE', 'Skill 市场服务未启用', 503);
+    const all = await service.list(owner(c));
+    // Check only the latest version of each Skill name to avoid redundant upstream checks
+    const latestByName = new Map<string, (typeof all)[number]>();
+    for (const item of all) {
+      if (!latestByName.has(item.name)) latestByName.set(item.name, item);
+    }
+    const updates = await discovery.checkUpdates([...latestByName.values()]);
+    return c.json({ checkedAt: new Date().toISOString(), updates });
+  });
   app.post('/', async (c) =>
     c.json(await service.import(owner(c), { package: await c.req.json(), source: 'upload' }), 201),
   );
@@ -57,6 +68,30 @@ export function skillRoutes(
     c.json(await service.import(owner(c), await gitImport(await c.req.json())), 201),
   );
   app.get('/:id', async (c) => c.json(await service.version(owner(c), paramId(c))));
+  app.get('/:id/update-preview', async (c) => {
+    if (!discovery) throw new AppError('SKILL_MARKET_UNAVAILABLE', 'Skill 市场服务未启用', 503);
+    const current = await service.version(owner(c), paramId(c));
+    return c.json(await discovery.previewSkillUpdate(current));
+  });
+  app.post('/:id/apply-update', async (c) => {
+    if (!discovery) throw new AppError('SKILL_MARKET_UNAVAILABLE', 'Skill 市场服务未启用', 503);
+    const body = z
+      .object({ migrateAgents: z.boolean().default(true) })
+      .strict()
+      .parse(await c.req.json().catch(() => ({})));
+    const actor = owner(c);
+    const current = await service.version(actor, paramId(c));
+    const latest = await discovery.fetchLatestForSkill(current);
+    const created = await service.import(actor, latest);
+    if (!created) throw new AppError('SKILL_UPDATE_FAILED', '保存新版本失败', 500);
+    const migration = body.migrateAgents
+      ? await service.activateVersion(actor, created.id)
+      : { versionId: created.id, name: created.name, migratedProfiles: [], skippedProfiles: [] };
+    return c.json({ version: created, ...migration }, 201);
+  });
+  app.post('/:id/activate', async (c) =>
+    c.json(await service.activateVersion(owner(c), paramId(c))),
+  );
   app.delete('/:id', async (c) => c.json(await service.remove(owner(c), paramId(c))));
   app.get('/:id/export', async (c) => {
     const version = await service.version(owner(c), paramId(c));

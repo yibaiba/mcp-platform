@@ -213,6 +213,7 @@ export type Skill = {
   revision: string | null;
   createdAt: string;
   dependencies: string[];
+  usedByProfiles?: { id: string; name: string }[];
 };
 export type Artifact = {
   id: string;

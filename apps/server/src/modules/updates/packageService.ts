@@ -1,16 +1,45 @@
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
 import { updateChecks, connections, type Database } from '@platform/db';
-import { connectionInput, type ConnectionInput } from '@platform/contracts';
-import { publicSource, type PackageSpec } from '@platform/network';
+import { connectionInput, maskArguments, type ConnectionInput } from '@platform/contracts';
+import {
+  identifyPackage,
+  publicSource,
+  rewritePackageVersion,
+  type PackageSpec,
+} from '@platform/network';
 import type { NetworkService } from '../network/service.js';
 import type { DeviceService } from '../devices/deviceService.js';
 import type { DeviceBroker } from '../devices/deviceBroker.js';
+import type { ConnectionService } from '../mcp/connectionService.js';
 import { activeUser } from '../users/userAccess.js';
 import { digest, type Vault } from '../../shared/crypto.js';
 import { AppError } from '../../shared/errors.js';
 import { latestStable, newerThanConfigured, queryPackage } from './packageVersions.js';
 export const UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+type RollbackSnapshot = {
+  args: string[];
+  registry?: ConnectionInput['registry'];
+  version: string;
+  upgradedTo: string;
+  upgradedAt: string;
+};
+
+export type ConnectionPackageSummary = {
+  connectionId: string;
+  name: string;
+  manageable: boolean;
+  canUpgrade: boolean;
+  state: string | null;
+  packageName: string | null;
+  configured: string | null;
+  latest: string | null;
+  updateAvailable: boolean;
+  stale: boolean;
+  checkedAt: string | null;
+  rollbackVersion: string | null;
+};
 const deviceResult = z.object({
   package: z.object({
     ecosystem: z.enum(['npm', 'pypi']),
@@ -31,6 +60,8 @@ export class PackageUpdateService {
       network: NetworkService;
       devices: DeviceService;
       broker: DeviceBroker;
+      connections?: ConnectionService;
+      accessChanged?: () => Promise<void>;
       now: () => Date;
     },
   ) {}
@@ -64,17 +95,292 @@ export class PackageUpdateService {
       .from(updateChecks)
       .where(eq(updateChecks.id, this.key(ownerId, id)));
     const stale = Boolean(saved && saved.fingerprint !== context.fingerprint);
+    const externalLocal = Boolean(context.config.deviceResourceId);
+    const identifiable = Boolean(identifyPackage(context.config));
+    const canUpgrade = Boolean(this.deps.connections) && !externalLocal && identifiable;
+    const upgradeBlockReason = externalLocal
+      ? '此连接同步自设备本机配置文件，请在客户端本机管理页升级'
+      : !identifiable
+        ? '当前命令不是唯一的静态 npx / uvx 包声明，请手动编辑连接参数'
+        : undefined;
+    const rawRollback = saved?.result?.rollbackSnapshot as RollbackSnapshot | undefined;
     return {
       scheduled: saved?.scheduled ?? false,
       nextCheckAt: saved?.nextCheckAt,
       result: saved?.result ?? null,
       stale,
+      canUpgrade,
+      upgradeBlockReason,
+      rollbackAvailable: rawRollback
+        ? {
+            version: rawRollback.version,
+            upgradedTo: rawRollback.upgradedTo,
+            upgradedAt: rawRollback.upgradedAt,
+          }
+        : null,
       declaration:
         context.config.adapter === 'device'
           ? null
           : (await this.preview(ownerId, context.config)).package,
       runtimeVersion: null,
       runtimeVersionReason: '没有可验证的运行包版本证据；配置版本、缓存和 MCP 自报版本均不作为证明',
+    };
+  }
+  async listStatuses(ownerId: string): Promise<Record<string, ConnectionPackageSummary>> {
+    await activeUser(this.deps.db, ownerId);
+    const [connRows, checkRows] = await Promise.all([
+      this.deps.db.select().from(connections).where(eq(connections.ownerId, ownerId)),
+      this.deps.db.select().from(updateChecks).where(eq(updateChecks.ownerId, ownerId)),
+    ]);
+    const checksByConn = new Map(
+      checkRows.filter((r) => r.connectionId).map((r) => [r.connectionId!, r]),
+    );
+    const out: Record<string, ConnectionPackageSummary> = {};
+    for (const row of connRows) {
+      let config: ConnectionInput;
+      try {
+        config = connectionInput.parse(this.deps.vault.open(row.config, `${ownerId}:${row.id}`));
+      } catch {
+        continue;
+      }
+      if (config.source !== 'mcp') continue;
+      const identifiable = Boolean(identifyPackage(config));
+      const manageable = Boolean(config.command || config.deviceResourceId);
+      const canUpgrade =
+        Boolean(this.deps.connections) && !config.deviceResourceId && identifiable;
+      const saved = checksByConn.get(row.id);
+      const res = (saved?.result ?? null) as Record<string, unknown> | null;
+      const pkg = (res?.package ?? null) as
+        | { name?: string; configured?: string }
+        | null;
+      const rollback = res?.rollbackSnapshot as RollbackSnapshot | undefined;
+      out[row.id] = {
+        connectionId: row.id,
+        name: row.name,
+        manageable,
+        canUpgrade,
+        state: typeof res?.state === 'string' ? res.state : null,
+        packageName: pkg?.name ?? identifyPackage(config)?.name ?? null,
+        configured: pkg?.configured ?? identifyPackage(config)?.configured ?? null,
+        latest: typeof res?.latest === 'string' ? res.latest : null,
+        updateAvailable: res?.state === 'checked' && res?.updateAvailable === true,
+        stale: false,
+        checkedAt: typeof res?.checkedAt === 'string' ? res.checkedAt : null,
+        rollbackVersion: rollback?.version ?? null,
+      };
+    }
+    return out;
+  }
+  async checkAll(ownerId: string) {
+    const before = await this.listStatuses(ownerId);
+    const targets = Object.values(before).filter((item) => item.manageable);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(4, targets.length) }, async () => {
+      while (cursor < targets.length) {
+        const item = targets[cursor++]!;
+        await this.check(ownerId, item.connectionId).catch(() => undefined);
+      }
+    });
+    await Promise.all(workers);
+    const statuses = await this.listStatuses(ownerId);
+    const updatesAvailable = Object.values(statuses).filter((s) => s.updateAvailable).length;
+    return {
+      checkedAt: this.deps.now().toISOString(),
+      total: targets.length,
+      updatesAvailable,
+      statuses,
+    };
+  }
+  async upgrade(ownerId: string, id: string, rawInput?: unknown) {
+    if (!this.deps.connections) {
+      throw new AppError('UPGRADE_UNAVAILABLE', '当前环境未启用一键包升级服务', 503);
+    }
+    const input = z
+      .object({
+        targetVersion: z.string().trim().min(1).max(64).optional(),
+        rediscover: z.boolean().default(true),
+      })
+      .strict()
+      .parse(rawInput ?? {});
+
+    const context = await this.context(ownerId, id);
+    if (context.config.deviceResourceId) {
+      throw new AppError(
+        'UPGRADE_EXTERNAL_RESOURCE',
+        '该连接同步自设备本机配置文件，请在客户端本机管理页修改版本',
+        400,
+      );
+    }
+    let targetVersion = input.targetVersion;
+    if (!targetVersion) {
+      const checked = await this.check(ownerId, id);
+      const res = (checked as { result?: { state?: string; latest?: string | null; error?: string } })
+        .result;
+      if (res?.state !== 'checked' || !res.latest) {
+        throw new AppError(
+          'NO_STABLE_VERSION',
+          res?.error ?? '未找到可升级的稳定版本，请先检查包源连通性',
+          400,
+        );
+      }
+      targetVersion = res.latest;
+    }
+
+    let rewritten: ReturnType<typeof rewritePackageVersion>;
+    try {
+      rewritten = rewritePackageVersion(context.config, targetVersion);
+    } catch (error) {
+      throw new AppError(
+        'UPGRADE_REWRITE_FAILED',
+        error instanceof Error ? error.message : '无法改写包版本参数',
+        400,
+      );
+    }
+
+    // Mask any sensitive arg positions before storing rollbackSnapshot in update_checks JSON!
+    const safePreviousArgs = maskArguments(
+      context.config.args ?? [],
+      context.config.sensitiveArguments,
+    );
+    const rollbackSnapshot: RollbackSnapshot = {
+      args: safePreviousArgs,
+      registry: context.config.registry,
+      version: rewritten.previousVersion,
+      upgradedTo: rewritten.nextVersion,
+      upgradedAt: this.deps.now().toISOString(),
+    };
+
+    const wasConnected = context.row.status === 'connected';
+    await this.deps.connections.update(ownerId, id, {
+      revision: context.row.revision,
+      args: rewritten.args,
+      ...(rewritten.registry ? { registry: rewritten.registry } : {}),
+    });
+    await this.deps.accessChanged?.();
+
+    const updatedContext = await this.context(ownerId, id);
+    const key = this.key(ownerId, id);
+    const [existingCheck] = await this.deps.db
+      .select()
+      .from(updateChecks)
+      .where(eq(updateChecks.id, key));
+    const nextResult = {
+      ...(existingCheck?.result ?? {}),
+      state: 'checked',
+      package: {
+        ecosystem: rewritten.ecosystem,
+        name: rewritten.packageName,
+        configured: rewritten.nextVersion,
+        source:
+          ((existingCheck?.result as { package?: { source?: string } } | undefined)?.package
+            ?.source) ?? '',
+      },
+      latest: rewritten.nextVersion,
+      updateAvailable: false,
+      checkedAt: this.deps.now().toISOString(),
+      rollbackSnapshot,
+    };
+    await this.deps.db
+      .insert(updateChecks)
+      .values({
+        id: key,
+        ownerId,
+        connectionId: id,
+        fingerprint: updatedContext.fingerprint,
+        scheduled: existingCheck?.scheduled ?? false,
+        nextCheckAt: existingCheck?.nextCheckAt ?? null,
+        result: nextResult,
+      })
+      .onConflictDoUpdate({
+        target: updateChecks.id,
+        set: { fingerprint: updatedContext.fingerprint, result: nextResult },
+      });
+
+    let discoveredTools: number | null = null;
+    let discoverError: string | null = null;
+    let pendingReviewsCount = 0;
+    if (input.rediscover && wasConnected) {
+      try {
+        const tools = await this.deps.connections.discover(ownerId, id);
+        discoveredTools = tools.length;
+        const reviews = await this.deps.connections.pendingToolReviews(ownerId);
+        pendingReviewsCount = reviews.filter((r) => r.connectionId === id).length;
+      } catch (error) {
+        discoverError = error instanceof Error ? error.message : '重新连接发现工具失败';
+      }
+    }
+
+    return {
+      connectionId: id,
+      packageName: rewritten.packageName,
+      upgradedFrom: rewritten.previousVersion,
+      upgradedTo: rewritten.nextVersion,
+      discoveredTools,
+      pendingReviewsCount,
+      discoverError,
+      rollbackAvailable: {
+        version: rollbackSnapshot.version,
+        upgradedTo: rollbackSnapshot.upgradedTo,
+        upgradedAt: rollbackSnapshot.upgradedAt,
+      },
+    };
+  }
+  async rollback(ownerId: string, id: string) {
+    if (!this.deps.connections) {
+      throw new AppError('UPGRADE_UNAVAILABLE', '当前环境未启用包回滚服务', 503);
+    }
+    const context = await this.context(ownerId, id);
+    const key = this.key(ownerId, id);
+    const [saved] = await this.deps.db
+      .select()
+      .from(updateChecks)
+      .where(eq(updateChecks.id, key));
+    const snapshot = saved?.result?.rollbackSnapshot as RollbackSnapshot | undefined;
+    if (!snapshot) {
+      throw new AppError('ROLLBACK_NOT_AVAILABLE', '没有可回滚的上次升级快照', 404);
+    }
+
+    const wasConnected = context.row.status === 'connected';
+    await this.deps.connections.update(ownerId, id, {
+      revision: context.row.revision,
+      args: snapshot.args,
+      ...(snapshot.registry ? { registry: snapshot.registry } : {}),
+    });
+    await this.deps.accessChanged?.();
+
+    const updatedContext = await this.context(ownerId, id);
+    const nextResult = { ...(saved?.result ?? {}) };
+    delete nextResult.rollbackSnapshot;
+    if (nextResult.package && typeof nextResult.package === 'object') {
+      nextResult.package = {
+        ...(nextResult.package as Record<string, unknown>),
+        configured: snapshot.version,
+      };
+    }
+    nextResult.updateAvailable =
+      typeof nextResult.latest === 'string' && nextResult.latest !== snapshot.version;
+
+    await this.deps.db
+      .update(updateChecks)
+      .set({ fingerprint: updatedContext.fingerprint, result: nextResult })
+      .where(eq(updateChecks.id, key));
+
+    let discoveredTools: number | null = null;
+    let discoverError: string | null = null;
+    if (wasConnected) {
+      try {
+        const tools = await this.deps.connections.discover(ownerId, id);
+        discoveredTools = tools.length;
+      } catch (error) {
+        discoverError = error instanceof Error ? error.message : '回滚后重连发现工具失败';
+      }
+    }
+
+    return {
+      connectionId: id,
+      rolledBackTo: snapshot.version,
+      discoveredTools,
+      discoverError,
     };
   }
   async schedule(ownerId: string, id: string, value: unknown) {
@@ -160,6 +466,7 @@ export class PackageUpdateService {
       .select()
       .from(updateChecks)
       .where(eq(updateChecks.id, key));
+    const previousRollback = previous?.result?.rollbackSnapshot;
     let result: Record<string, unknown>;
     try {
       const { spec, versions, ...extra } = await this.inspect(ownerId, context.config);
@@ -171,6 +478,7 @@ export class PackageUpdateService {
         updateAvailable: newerThanConfigured(spec as PackageSpec, latest),
         checkedAt: this.deps.now().toISOString(),
         runtimeVersion: null,
+        ...(previousRollback ? { rollbackSnapshot: previousRollback } : {}),
         ...extra,
       };
     } catch (error) {
@@ -183,6 +491,7 @@ export class PackageUpdateService {
         state: 'failed',
         error: safe,
         checkedAt: this.deps.now().toISOString(),
+        ...(previousRollback ? { rollbackSnapshot: previousRollback } : {}),
         lastSuccess:
           previous?.result?.state === 'checked'
             ? { ...previous.result, stale: true }

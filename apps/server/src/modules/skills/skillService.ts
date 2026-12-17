@@ -15,20 +15,115 @@ export class SkillService {
       changed?: (profileId: string) => Promise<void>;
     },
   ) {}
-  list(ownerId: string) {
-    return this.deps.db
-      .select({
-        id: skillVersions.id,
-        name: skillVersions.name,
-        digest: skillVersions.digest,
-        source: skillVersions.source,
-        revision: skillVersions.revision,
-        dependencies: skillVersions.dependencies,
-        createdAt: skillVersions.createdAt,
-      })
+  async list(ownerId: string) {
+    const [rows, ownerProfiles] = await Promise.all([
+      this.deps.db
+        .select({
+          id: skillVersions.id,
+          name: skillVersions.name,
+          digest: skillVersions.digest,
+          source: skillVersions.source,
+          revision: skillVersions.revision,
+          dependencies: skillVersions.dependencies,
+          createdAt: skillVersions.createdAt,
+        })
+        .from(skillVersions)
+        .where(eq(skillVersions.ownerId, ownerId))
+        .orderBy(desc(skillVersions.createdAt)),
+      this.deps.db
+        .select({
+          id: profiles.id,
+          name: profiles.name,
+          skillVersionIds: profiles.skillVersionIds,
+        })
+        .from(profiles)
+        .where(eq(profiles.ownerId, ownerId)),
+    ]);
+
+    const usedByMap = new Map<string, { id: string; name: string }[]>();
+    for (const p of ownerProfiles) {
+      for (const vid of p.skillVersionIds) {
+        const list = usedByMap.get(vid) ?? [];
+        list.push({ id: p.id, name: p.name });
+        usedByMap.set(vid, list);
+      }
+    }
+
+    return rows.map((row) => ({
+      ...row,
+      usedByProfiles: usedByMap.get(row.id) ?? [],
+    }));
+  }
+  async activateVersion(ownerId: string, targetVersionId: string) {
+    const target = await this.version(ownerId, targetVersionId);
+    const siblings = await this.deps.db
+      .select({ id: skillVersions.id })
       .from(skillVersions)
-      .where(eq(skillVersions.ownerId, ownerId))
-      .orderBy(desc(skillVersions.createdAt));
+      .where(and(eq(skillVersions.ownerId, ownerId), eq(skillVersions.name, target.name)));
+    const siblingSet = new Set(siblings.map((s) => s.id));
+
+    const migratedProfiles: { id: string; name: string }[] = [];
+    const skippedProfiles: { id: string; name: string; reason: string }[] = [];
+
+    await this.deps.db.transaction(async (tx) => {
+      const ownerProfiles = await tx
+        .select({
+          id: profiles.id,
+          name: profiles.name,
+          revision: profiles.revision,
+          toolIds: profiles.toolIds,
+          skillVersionIds: profiles.skillVersionIds,
+        })
+        .from(profiles)
+        .where(eq(profiles.ownerId, ownerId));
+
+      for (const profile of ownerProfiles) {
+        const hasSibling = profile.skillVersionIds.some((id) => siblingSet.has(id));
+        if (!hasSibling) continue;
+        const alreadyOnlyTarget =
+          profile.skillVersionIds.includes(target.id) &&
+          profile.skillVersionIds.every((id) => !siblingSet.has(id) || id === target.id);
+        if (alreadyOnlyTarget) continue;
+
+        if (target.dependencies.some((dep) => !profile.toolIds.includes(dep))) {
+          skippedProfiles.push({
+            id: profile.id,
+            name: profile.name,
+            reason: '未授权新版本所需的 MCP 工具依赖',
+          });
+          continue;
+        }
+
+        const nextIds = [
+          ...new Set(
+            profile.skillVersionIds
+              .filter((id) => !siblingSet.has(id))
+              .concat(target.id),
+          ),
+        ];
+
+        await tx
+          .update(profiles)
+          .set({
+            skillVersionIds: nextIds,
+            revision: profile.revision + 1,
+          })
+          .where(and(eq(profiles.id, profile.id), eq(profiles.ownerId, ownerId)));
+
+        migratedProfiles.push({ id: profile.id, name: profile.name });
+      }
+    });
+
+    if (this.deps.changed) {
+      for (const p of migratedProfiles) await this.deps.changed(p.id);
+    }
+
+    return {
+      versionId: target.id,
+      name: target.name,
+      migratedProfiles,
+      skippedProfiles,
+    };
   }
   async version(ownerId: string, id: string) {
     const [row] = await this.deps.db

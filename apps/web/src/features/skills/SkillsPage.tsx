@@ -7,15 +7,20 @@ import { SelectItem } from '../../components/ui/select.js';
 import { Input } from '../../components/ui/input.js';
 import { Button } from '../../components/ui/button.js';
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import {
+  ArrowUpCircle,
   BookOpen,
   Copy,
   Download,
   ExternalLink,
+  FileDiff,
   FileText,
   FolderGit2,
+  History,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Upload,
@@ -29,7 +34,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '../../components/ui/sheet.js';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, json, type Skill, type Profile, type Device } from '../../lib/api.js';
 import {
   Action,
@@ -51,7 +56,26 @@ import {
 } from './skillEncoding.js';
 import { SkillEditorDrawer } from './SkillEditorDrawer.js';
 import { SkillMarketPanel } from './SkillMarketPanel.js';
+import { SkillUpdateDialog } from './SkillUpdateDialog.js';
 import { MirrorStatusButton } from '../network/MirrorStatusButton.js';
+
+type SkillUpdateStatus = {
+  skillId: string;
+  name: string;
+  status: 'up_to_date' | 'update_available' | 'unsupported' | 'error';
+  currentRevision: string | null;
+  latestRevision?: string;
+  repo?: string;
+  dirPath?: string;
+  summary: string;
+};
+
+type SkillGroup = {
+  name: string;
+  latest: Skill;
+  versions: Skill[];
+  allAgents: { id: string; name: string }[];
+};
 
 export default function SkillsPage() {
   const qc = useQueryClient();
@@ -66,9 +90,35 @@ export default function SkillsPage() {
   const [result, setResult] = useState<unknown>();
   const [drawer, setDrawer] = useState<'import' | 'install'>();
   const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [updateMap, setUpdateMap] = useState<Record<string, SkillUpdateStatus>>({});
   const [search, setSearch] = useState('');
 
   const list = useMemo(() => skills.data ?? [], [skills.data]);
+
+  // Group versions by Skill name (list is already ordered newest-first from backend)
+  const groups = useMemo<SkillGroup[]>(() => {
+    const map = new Map<string, Skill[]>();
+    for (const item of list) {
+      const arr = map.get(item.name) ?? [];
+      arr.push(item);
+      map.set(item.name, arr);
+    }
+    return [...map.entries()].map(([name, versions]) => {
+      const seenAgents = new Map<string, { id: string; name: string }>();
+      for (const v of versions) {
+        for (const agent of v.usedByProfiles ?? []) {
+          seenAgents.set(agent.id, agent);
+        }
+      }
+      return {
+        name,
+        latest: versions[0]!,
+        versions,
+        allAgents: [...seenAgents.values()],
+      };
+    });
+  }, [list]);
 
   // Auto-select first skill when list loads or current selection was deleted
   useEffect(() => {
@@ -92,6 +142,7 @@ export default function SkillsPage() {
   }, [selectedId]);
 
   const selected = list.find((s) => s.id === selectedId);
+  const selectedGroup = selected ? groups.find((g) => g.name === selected.name) : undefined;
   const detail = detailQuery.data;
 
   const fileEntries = useMemo(() => {
@@ -112,6 +163,56 @@ export default function SkillsPage() {
 
   const installedSlugs = useMemo(() => new Set(list.map((s) => s.name)), [list]);
 
+  const checkUpdatesMutation = useMutation({
+    mutationFn: () =>
+      api<{ checkedAt: string; updates: Record<string, SkillUpdateStatus> }>(
+        '/skills/check-updates',
+        { method: 'POST' },
+      ),
+    onSuccess: (res) => {
+      setUpdateMap(res.updates);
+      const available = Object.values(res.updates).filter(
+        (u) => u.status === 'update_available',
+      ).length;
+      if (available > 0) {
+        toast.success(`检查完成：发现 ${available} 个 Skill 有上游更新`);
+      } else {
+        toast.success('检查完成：所有 GitHub 来源 Skill 均为最新版本');
+      }
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '检查更新失败');
+    },
+  });
+
+  const activateVersionMutation = useMutation({
+    mutationFn: (versionId: string) =>
+      api<{
+        versionId: string;
+        name: string;
+        migratedProfiles: { id: string; name: string }[];
+        skippedProfiles: { id: string; name: string; reason: string }[];
+      }>(`/skills/${versionId}/activate`, { method: 'POST' }),
+    onSuccess: (res) => {
+      if (res.migratedProfiles.length > 0) {
+        toast.success(
+          `已将 ${res.migratedProfiles.length} 个 Agent 切换至此版本（${res.migratedProfiles.map((p) => p.name).join('、')}）`,
+        );
+      } else if (res.skippedProfiles.length > 0) {
+        toast.error(
+          `${res.skippedProfiles.length} 个 Agent 因缺少工具依赖未切换`,
+        );
+      } else {
+        toast.info('所有关联 Agent 已在使用该版本');
+      }
+      void qc.invalidateQueries({ queryKey: ['skills'] });
+      void qc.invalidateQueries({ queryKey: ['profiles'] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '切换版本失败');
+    },
+  });
+
   const openDrawer = (next: 'import' | 'install', skill?: Skill) => {
     setResult(undefined);
     if (skill) setSelectedId(skill.id);
@@ -119,8 +220,26 @@ export default function SkillsPage() {
   };
 
   const query = search.trim().toLocaleLowerCase();
-  const filtered = list.filter((skill) =>
-    query ? `${skill.name} ${skill.digest} ${skill.source}`.toLocaleLowerCase().includes(query) : true,
+  const filteredGroups = groups.filter((group) =>
+    query
+      ? `${group.name} ${group.latest.digest} ${group.latest.source}`
+          .toLocaleLowerCase()
+          .includes(query)
+      : true,
+  );
+
+  const updatesAvailableCount = Object.values(updateMap).filter(
+    (u) => u.status === 'update_available',
+  ).length;
+
+  const selectedLatestUpdate = selectedGroup ? updateMap[selectedGroup.latest.id] : undefined;
+  const isGitHubSkill = Boolean(selected?.source.startsWith('https://github.com/'));
+  const hasOtherVersionsInUse = Boolean(
+    selected &&
+      selectedGroup &&
+      selectedGroup.versions.some(
+        (v) => v.id !== selected.id && (v.usedByProfiles?.length ?? 0) > 0,
+      ),
   );
 
   return (
@@ -144,9 +263,9 @@ export default function SkillsPage() {
 
       <Feedback error={skills.error ?? profiles.error ?? devices.error} />
 
-      {/* Workspace Mode Tabs: My Skills vs Skill Market */}
+      {/* Workspace Mode Tabs: My Skills vs Skill Market + Check All Updates */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Skills 视图切换">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Skills 视图切换">
           <Button
             type="button"
             role="tab"
@@ -156,7 +275,7 @@ export default function SkillsPage() {
             onClick={() => setView('library')}
           >
             <BookOpen size={14} aria-hidden="true" />
-            我的 Skills ({list.length})
+            我的 Skills ({groups.length})
           </Button>
           <Button
             type="button"
@@ -169,6 +288,27 @@ export default function SkillsPage() {
             <Sparkles size={14} aria-hidden="true" />
             Skill 市场
           </Button>
+          {view === 'library' && groups.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={checkUpdatesMutation.isPending}
+              onClick={() => checkUpdatesMutation.mutate()}
+            >
+              <RefreshCw
+                size={13}
+                className={checkUpdatesMutation.isPending ? 'animate-spin' : undefined}
+                aria-hidden="true"
+              />
+              {checkUpdatesMutation.isPending ? '正在检查…' : '检查全部更新'}
+              {updatesAvailableCount > 0 ? (
+                <Badge variant="default" className="ml-1 text-[10px]">
+                  {updatesAvailableCount}
+                </Badge>
+              ) : null}
+            </Button>
+          ) : null}
         </div>
         <span className="text-xs text-muted-foreground">
           授权给 Agent 后自动通过 <code>platform_skills_*</code> 暴露给 Cursor / Claude Code / Codex
@@ -184,7 +324,7 @@ export default function SkillsPage() {
             setView('library');
           }}
         />
-      ) : list.length === 0 ? (
+      ) : groups.length === 0 ? (
         <Card className="panel padded">
           {skills.isPending ? (
             <ListSkeleton />
@@ -215,7 +355,7 @@ export default function SkillsPage() {
         </Card>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[320px_1fr] items-start">
-          {/* Left: Skill List */}
+          {/* Left: Grouped Skill List */}
           <Card className="panel overflow-hidden">
             <div className="border-b p-2.5">
               <div className="search-field">
@@ -232,7 +372,7 @@ export default function SkillsPage() {
             </div>
 
             <div className="max-h-[640px] divide-y overflow-y-auto">
-              {filtered.length === 0 ? (
+              {filteredGroups.length === 0 ? (
                 <div className="p-6 text-center text-xs text-muted-foreground">
                   没有匹配的 Skill
                   <div className="mt-2">
@@ -242,31 +382,43 @@ export default function SkillsPage() {
                   </div>
                 </div>
               ) : (
-                filtered.map((skill) => {
-                  const active = skill.id === selectedId;
+                filteredGroups.map((group) => {
+                  const active = selectedGroup?.name === group.name;
+                  const upd = updateMap[group.latest.id];
                   return (
                     <button
-                      key={skill.id}
+                      key={group.name}
                       type="button"
-                      onClick={() => setSelectedId(skill.id)}
+                      onClick={() => setSelectedId(group.latest.id)}
                       className={`w-full px-3.5 py-2.5 text-left transition-colors ${
                         active ? 'bg-primary/10' : 'hover:bg-muted/50'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-medium">{skill.name}</span>
-                        <Badge variant="secondary" className="shrink-0 text-[10px]">
-                          {skillSourceLabel(skill.source)}
-                        </Badge>
+                        <span className="truncate text-sm font-medium">{group.name}</span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {upd?.status === 'update_available' ? (
+                            <Badge variant="default" className="text-[10px]">
+                              有更新
+                            </Badge>
+                          ) : null}
+                          <Badge variant="secondary" className="text-[10px]">
+                            {skillSourceLabel(group.latest.source)}
+                          </Badge>
+                        </div>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <code className="text-[10px]">{skill.digest.slice(0, 10)}</code>
-                        <span>·</span>
-                        <span>{date(skill.createdAt)}</span>
-                        {skill.dependencies.length > 0 ? (
+                        <code className="text-[10px]">{group.latest.digest.slice(0, 10)}</code>
+                        {group.versions.length > 1 ? (
                           <>
                             <span>·</span>
-                            <span>{skill.dependencies.length} 依赖</span>
+                            <span>{group.versions.length} 个版本</span>
+                          </>
+                        ) : null}
+                        {group.allAgents.length > 0 ? (
+                          <>
+                            <span>·</span>
+                            <span>{group.allAgents.length} 个 Agent 使用中</span>
                           </>
                         ) : null}
                       </div>
@@ -277,9 +429,9 @@ export default function SkillsPage() {
             </div>
           </Card>
 
-          {/* Right: Skill Content Preview & Actions */}
+          {/* Right: Skill Content Preview, Version History & Update Actions */}
           <Card className="panel padded min-w-0">
-            {detailQuery.isPending || !selected ? (
+            {detailQuery.isPending || !selected || !selectedGroup ? (
               <ListSkeleton rows={5} />
             ) : detailQuery.isError ? (
               <Feedback error={detailQuery.error} />
@@ -295,6 +447,15 @@ export default function SkillsPage() {
                       <Badge variant="secondary" className="text-[10px]">
                         {fileEntries.length} 个文件
                       </Badge>
+                      {selected.id === selectedGroup.latest.id ? (
+                        <Badge variant="secondary" className="text-[10px]">
+                          最新版本
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px]">
+                          历史版本
+                        </Badge>
+                      )}
                     </div>
                     {frontmatter?.description ? (
                       <p className="m-0 mt-1.5 text-xs text-muted-foreground">
@@ -323,11 +484,23 @@ export default function SkillsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="default"
-                      onClick={() => setEditorMode('edit')}
-                    >
+                    {isGitHubSkill ? (
+                      <Button
+                        size="sm"
+                        variant={
+                          selectedLatestUpdate?.status === 'update_available'
+                            ? 'default'
+                            : 'outline'
+                        }
+                        onClick={() => setUpdateDialogOpen(true)}
+                      >
+                        <FileDiff size={13} aria-hidden="true" />
+                        {selectedLatestUpdate?.status === 'update_available'
+                          ? '查看并更新'
+                          : '检查上游更新'}
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="outline" onClick={() => setEditorMode('edit')}>
                       <Pencil size={13} aria-hidden="true" />
                       编辑 / 新版本
                     </Button>
@@ -355,18 +528,83 @@ export default function SkillsPage() {
                       danger
                       variant="ghost"
                       confirmation={{
-                        title: `删除 Skill「${selected.name}」？`,
+                        title: `删除 Skill「${selected.name}」的当前版本？`,
                         description:
-                          '会同时从已引用该版本的 Agent 中解除授权，不影响已安装到本机的文件。',
+                          '会同时从已引用该版本的 Agent 中解除授权，不影响其他版本或已安装到本机的文件。',
                         confirmLabel: '确认删除',
                       }}
                       action={async () => {
                         await api(`/skills/${selected.id}`, { method: 'DELETE' });
-                        toast.success(`已删除 Skill「${selected.name}」`);
+                        toast.success(`已删除版本 ${selected.digest.slice(0, 10)}`);
                       }}
                     >
                       删除
                     </Action>
+                  </div>
+                </div>
+
+                {/* Version Switcher & Agent Usage Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/50 px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                      <History size={13} aria-hidden="true" />
+                      版本历史 ({selectedGroup.versions.length})：
+                    </span>
+                    {selectedGroup.versions.length > 1 ? (
+                      <div className="w-64">
+                        <SelectControl
+                          value={selected.id}
+                          onValueChange={(id) => setSelectedId(id)}
+                        >
+                          {selectedGroup.versions.map((ver, idx) => (
+                            <SelectItem key={ver.id} value={ver.id}>
+                              {idx === 0 ? '[最新] ' : ''}
+                              {ver.digest.slice(0, 10)} · {date(ver.createdAt)}
+                              {(ver.usedByProfiles?.length ?? 0) > 0
+                                ? ` (${ver.usedByProfiles!.length} Agent)`
+                                : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectControl>
+                      </div>
+                    ) : (
+                      <code>{selected.digest.slice(0, 12)}</code>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(selected.usedByProfiles?.length ?? 0) > 0 ? (
+                      <>
+                        <span className="text-[11px] text-muted-foreground">已授权 Agent：</span>
+                        {selected.usedByProfiles!.map((p) => (
+                          <Link
+                            key={p.id}
+                            to="/profiles"
+                            search={{ workspace: p.id }}
+                            className="inline-flex items-center rounded border bg-background px-1.5 py-0.5 text-[11px] hover:border-primary"
+                          >
+                            {p.name}
+                          </Link>
+                        ))}
+                      </>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">暂无 Agent 引用此版本</span>
+                    )}
+
+                    {hasOtherVersionsInUse ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={activateVersionMutation.isPending}
+                        onClick={() => activateVersionMutation.mutate(selected.id)}
+                      >
+                        <ArrowUpCircle size={13} aria-hidden="true" />
+                        {selected.id === selectedGroup.latest.id
+                          ? '迁移全部 Agent 至此版'
+                          : '回滚全部 Agent 至此版'}
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
 
@@ -427,6 +665,24 @@ export default function SkillsPage() {
           </Card>
         </div>
       )}
+
+      {/* Skill Upstream Update Diff Review Dialog */}
+      <SkillUpdateDialog
+        open={updateDialogOpen}
+        skillId={selectedGroup?.latest.id}
+        skillName={selectedGroup?.name}
+        affectedAgents={selectedGroup?.allAgents ?? []}
+        onOpenChange={setUpdateDialogOpen}
+        onApplied={(newId) => {
+          setSelectedId(newId);
+          setUpdateMap((prev) => {
+            if (!selectedGroup) return prev;
+            const next = { ...prev };
+            delete next[selectedGroup.latest.id];
+            return next;
+          });
+        }}
+      />
 
       {/* Online Create / Edit Drawer */}
       <SkillEditorDrawer

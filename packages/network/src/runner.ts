@@ -37,33 +37,37 @@ function argumentAt(args: string[], index: number): SourceArgument {
 function isSource(flag: string) {
   return sourceFlags.has(flag) || /^--@[\w.-]+:registry$/.test(flag);
 }
-function recordOption(
-  value: SourceArgument,
-  state: { candidates: string[]; sources: Map<string, SourceArgument> },
-) {
-  if (packageFlags.has(value.flag)) state.candidates.push(value.value ?? '');
-  else if (isSource(value.flag)) state.sources.set(value.flag, value);
-  else return false;
-  return true;
-}
 function argumentsFor(args: string[], interspersed: boolean) {
-  const candidates: string[] = [];
+  const candidates: { value: string; argIndex: number; inline: boolean; flag: string }[] = [];
   const sources = new Map<string, SourceArgument>();
-  let positional: string | undefined;
+  let positional: { value: string; argIndex: number } | undefined;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === '--') {
-      positional ??= args[index + 1];
+      if (!positional && args[index + 1] !== undefined) {
+        positional = { value: args[index + 1]!, argIndex: index + 1 };
+      }
       break;
     }
     if (!arg.startsWith('-')) {
-      positional ??= arg;
+      positional ??= { value: arg, argIndex: index };
       if (!interspersed) break;
       continue;
     }
     if (switches.has(arg)) continue;
     const value = argumentAt(args, index);
-    if (!recordOption(value, { candidates, sources })) return undefined;
+    if (packageFlags.has(value.flag)) {
+      candidates.push({
+        value: value.value ?? '',
+        argIndex: value.inline ? index : index + 1,
+        inline: value.inline,
+        flag: value.flag,
+      });
+    } else if (isSource(value.flag)) {
+      sources.set(value.flag, value);
+    } else {
+      return undefined;
+    }
     if (!value.inline) index++;
   }
   return { candidates, positional, sources };
@@ -73,12 +77,68 @@ export function identifyPackage(input: PackageCommand): Omit<PackageSpec, 'sourc
   if (!run) return undefined;
   const args = argumentsFor(run.args, run.interspersed);
   if (!args || args.candidates.length > 1) return undefined;
-  const declared = args.candidates[0] ?? args.positional;
+  const declared = args.candidates[0]?.value ?? args.positional?.value;
   if (!declared) return undefined;
   const spec = packageDeclaration(declared, run.ecosystem);
   if (input.registry?.distribution === 'package' && input.registry.identifier !== spec?.name)
     return undefined;
   return spec;
+}
+const SAFE_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+/**
+ * Rewrites the single static npm/PyPI package declaration inside `input.args` to pin `nextVersion`.
+ * Refuses ambiguous or non-static commands instead of mutating arbitrary shell arguments.
+ */
+export function rewritePackageVersion(input: PackageCommand, nextVersion: string) {
+  const trimmed = nextVersion.trim();
+  if (!SAFE_VERSION_RE.test(trimmed)) {
+    throw new Error(`无效的目标版本号：${nextVersion}`);
+  }
+  const run = runner(input);
+  if (!run) throw new Error('当前连接不是可自动升级的 npx / npm exec / uvx / uv tool run 命令');
+  const parsed = argumentsFor(run.args, run.interspersed);
+  if (!parsed || parsed.candidates.length > 1) {
+    throw new Error('无法唯一定位要升级的包参数，请手动编辑连接参数');
+  }
+  const target = parsed.candidates[0]
+    ? {
+        raw: parsed.candidates[0].value,
+        fullIndex: run.offset + parsed.candidates[0].argIndex,
+        inline: parsed.candidates[0].inline,
+        flag: parsed.candidates[0].flag,
+      }
+    : parsed.positional
+      ? {
+          raw: parsed.positional.value,
+          fullIndex: run.offset + parsed.positional.argIndex,
+          inline: false,
+          flag: '',
+        }
+      : undefined;
+  if (!target) throw new Error('未找到可升级的包声明参数');
+  const spec = packageDeclaration(target.raw, run.ecosystem);
+  if (!spec) throw new Error(`无法解析包声明：${target.raw}`);
+  if (input.registry?.distribution === 'package' && input.registry.identifier !== spec.name) {
+    throw new Error('连接注册表元数据与命令参数中的包名不一致，已拒绝自动改写');
+  }
+  const pinned =
+    run.ecosystem === 'npm' ? `${spec.name}@${trimmed}` : `${spec.name}==${trimmed}`;
+  const nextArgs = [...(input.args ?? [])];
+  if (target.fullIndex < 0 || target.fullIndex >= nextArgs.length) {
+    throw new Error('包参数索引越界，无法改写');
+  }
+  nextArgs[target.fullIndex] = target.inline ? `${target.flag}=${pinned}` : pinned;
+  const nextRegistry = input.registry
+    ? { ...input.registry, packageVersion: trimmed }
+    : undefined;
+  return {
+    args: nextArgs,
+    registry: nextRegistry,
+    ecosystem: run.ecosystem,
+    packageName: spec.name,
+    previousVersion: spec.configured,
+    nextVersion: trimmed,
+  };
 }
 function packageDeclaration(declared: string, ecosystem: Ecosystem) {
   const pattern =

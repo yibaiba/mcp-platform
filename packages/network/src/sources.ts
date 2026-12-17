@@ -1,6 +1,6 @@
 import type { NetworkConfig } from '@platform/contracts';
 import { identifyPackage, sourceArgument } from './runner.js';
-export { identifyPackage } from './runner.js';
+export { identifyPackage, rewritePackageVersion } from './runner.js';
 export { processNetwork } from './process.js';
 export type PackageCommand = {
   command?: string;

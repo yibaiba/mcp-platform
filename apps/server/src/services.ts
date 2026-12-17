@@ -398,6 +398,8 @@ export function createServices(db: Database, config: Config) {
     network,
     devices,
     broker,
+    connections,
+    accessChanged: () => access.changed(),
     now: () => new Date(),
   });
   return {

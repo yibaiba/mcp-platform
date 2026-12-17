@@ -3,6 +3,7 @@ import { connectorPresets } from '@platform/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
+  ArrowUpCircle,
   Info,
   KeyRound,
   LoaderCircle,
@@ -46,6 +47,7 @@ export type ConnectionNotice = { connectionId: string; message: string; error?: 
 export function ConnectionItem({
   connection,
   devices,
+  packageUpdate,
   onEdit,
   onShare,
   onInspect,
@@ -56,6 +58,12 @@ export function ConnectionItem({
   onNoticeDone?: () => void;
   connection: Connection;
   devices: ReadonlyMap<string, Device>;
+  packageUpdate?: {
+    updateAvailable: boolean;
+    latest: string | null;
+    configured: string | null;
+    rollbackVersion: string | null;
+  };
   onEdit: (connection: Connection) => void;
   onShare: (connection: Connection) => void;
   onInspect: (inspection: ConnectionInspection) => void;
@@ -138,6 +146,17 @@ export function ConnectionItem({
                     : undefined
               }
             />
+            {packageUpdate?.updateAvailable && packageUpdate.latest ? (
+              <button
+                type="button"
+                onClick={() => onEdit(connection)}
+                title={`点击进入设置一键升级到 ${packageUpdate.latest}`}
+                className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/25 transition-colors"
+              >
+                <ArrowUpCircle size={12} aria-hidden="true" />
+                可更新 → {packageUpdate.latest}
+              </button>
+            ) : null}
             {connection.pinToolDefinitions ? (
               <Hint content="已开启防 Rug-Pull 锁定：上游静默修改工具定义后将暂停调用，待人工复核确认">
                 <span

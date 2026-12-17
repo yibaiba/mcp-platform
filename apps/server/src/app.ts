@@ -319,6 +319,7 @@ export function createApp(deps: {
   );
   app.route('/api/v1/guardrails', guardrailsRoutes(s.guardrails));
   app.route('/api/v1/admin/logs', logRoutes({ db, logs: s.logs, logger: s.logger }));
+  app.route('/api/v1/connections', packageUpdateRoutes(s.packageUpdates));
   app.route(
     '/api/v1/connections',
     connectionRoutes(s.connections, () => s.access.changed()),
@@ -357,7 +358,6 @@ export function createApp(deps: {
   app.route('/api/v1/catalog', contentRoutes(s.content));
   app.route('/api/v1/profiles', profileRoutes({ ...s, publicUrl: config.PUBLIC_URL }));
   app.route('/api/v1', platformUpdateRoutes(s.platformUpdates));
-  app.route('/api/v1/connections', packageUpdateRoutes(s.packageUpdates));
   app.get('/api/v1/network/mirror-status', async (c) => c.json(await s.network.mirrorStatus()));
   app.route('/api/v1/admin/network-settings', networkRoutes({ db, network: s.network }));
   app.route(
