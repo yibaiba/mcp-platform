@@ -5,12 +5,38 @@ import { owner, paramId, type ApiEnv } from '../../shared/http.js';
 import { MAX_SKILL_ARCHIVE_BYTES, unpackZip } from './packageService.js';
 import { AppError } from '../../shared/errors.js';
 import type { SkillService } from './skillService.js';
+import type { SkillDiscoveryService } from './skillDiscovery.js';
 export function skillRoutes(
   service: SkillService,
   gitImport: (input: unknown) => Promise<{ package: unknown; source: string; revision: string }>,
+  discovery?: SkillDiscoveryService,
 ) {
   const app = new Hono<ApiEnv>();
   app.get('/', async (c) => c.json(await service.list(owner(c))));
+  app.get('/market/sources', (c) => c.json(discovery ? discovery.listCuratedRepos() : []));
+  app.get('/market/browse', async (c) => {
+    if (!discovery) throw new AppError('SKILL_MARKET_UNAVAILABLE', 'Skill 市场服务未启用', 503);
+    const repo = c.req.query('repo') || 'anthropics/skills';
+    const ref = c.req.query('ref') || undefined;
+    const path = c.req.query('path') || undefined;
+    const q = (c.req.query('q') || '').trim().toLocaleLowerCase();
+    const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
+    const scanned = await discovery.scanRepo({ repo, ref, path, refresh });
+    if (!q) return c.json(scanned);
+    return c.json({
+      ...scanned,
+      skills: scanned.skills.filter((item) =>
+        `${item.name} ${item.slug} ${item.description} ${item.dirPath}`
+          .toLocaleLowerCase()
+          .includes(q),
+      ),
+    });
+  });
+  app.post('/github', async (c) => {
+    if (!discovery) throw new AppError('SKILL_MARKET_UNAVAILABLE', 'Skill 市场服务未启用', 503);
+    const imported = await discovery.importFromGitHub(await c.req.json());
+    return c.json(await service.import(owner(c), imported), 201);
+  });
   app.post('/', async (c) =>
     c.json(await service.import(owner(c), { package: await c.req.json(), source: 'upload' }), 201),
   );

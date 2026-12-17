@@ -38,6 +38,7 @@ import { contentRoutes } from './modules/mcp/contentRoutes.js';
 import { profileRoutes } from './modules/agent-profiles/routes.js';
 import { authorizationRoutes } from './modules/authorizations/routes.js';
 import { skillRoutes } from './modules/skills/routes.js';
+import { SkillDiscoveryService } from './modules/skills/skillDiscovery.js';
 import { artifactRoutes } from './modules/artifacts/routes.js';
 import { importGit } from './modules/skills/gitImporter.js';
 import { previewOwnedImport, applyImport } from './modules/mcp/importService.js';
@@ -360,7 +361,11 @@ export function createApp(deps: {
   app.route('/api/v1/admin/network-settings', networkRoutes({ db, network: s.network }));
   app.route(
     '/api/v1/skills',
-    skillRoutes(s.skills, (input) => importGit(input, s.network)),
+    skillRoutes(
+      s.skills,
+      (input) => importGit(input, s.network),
+      new SkillDiscoveryService({ fetch: s.network.fetch }),
+    ),
   );
   app.route('/api/v1/artifacts', artifactRoutes(s.artifacts));
   app.route('/api/v1', openApiRoutes(s, config.WEB_ORIGIN));
