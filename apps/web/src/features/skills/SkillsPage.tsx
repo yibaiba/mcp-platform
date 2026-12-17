@@ -51,6 +51,7 @@ import {
 } from './skillEncoding.js';
 import { SkillEditorDrawer } from './SkillEditorDrawer.js';
 import { SkillMarketPanel } from './SkillMarketPanel.js';
+import { MirrorStatusButton } from '../network/MirrorStatusButton.js';
 
 export default function SkillsPage() {
   const qc = useQueryClient();
@@ -128,6 +129,7 @@ export default function SkillsPage() {
         title="Agent"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <MirrorStatusButton />
             <Button size="sm" variant="outline" onClick={() => openDrawer('import')}>
               <Upload size={14} aria-hidden="true" />
               导入 Skill

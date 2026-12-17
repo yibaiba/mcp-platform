@@ -86,7 +86,7 @@ export function AccountMenu({
               <Users /> 用户管理
             </DropdownMenuItem>
             <DropdownMenuItem render={<Link to="/network" onClick={onNavigate} />}>
-              <Globe /> 网络与安装源
+              <Globe /> 网络与国内镜像
             </DropdownMenuItem>
           </>
         ) : null}

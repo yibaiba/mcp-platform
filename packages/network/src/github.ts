@@ -1,5 +1,12 @@
 import type { NetworkConfig } from '@platform/contracts';
 export function githubTarget(input: URL, config: NetworkConfig) {
+  if (input.hostname === 'registry.modelcontextprotocol.io' && config.mcpRegistryMirror) {
+    const url = new URL(
+      config.mcpRegistryMirror.replace(/\/$/, '') + input.pathname + input.search,
+    );
+    assertSafeRewrite(input, url);
+    return { url, token: undefined };
+  }
   if (input.hostname === 'api.github.com' && config.githubApi) {
     const url = new URL(config.githubApi.replace(/\/$/, '') + input.pathname + input.search);
     assertSafeRewrite(input, url);

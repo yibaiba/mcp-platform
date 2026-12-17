@@ -56,9 +56,43 @@ export const networkSettings = z
     githubApi: endpoint.default(''),
     githubDownload: template('download').default(''),
     githubClone: template('clone').default(''),
+    mcpRegistryMirror: endpoint.default(''),
   })
   .strict();
 export type NetworkSettings = z.infer<typeof networkSettings>;
+
+export const CHINA_MIRROR_OPTIONS = {
+  npm: [
+    { label: '阿里云 npmmirror（推荐）', value: 'https://registry.npmmirror.com' },
+    { label: '腾讯云 npm 镜像', value: 'https://mirrors.cloud.tencent.com/npm/' },
+    { label: '华为云 npm 镜像', value: 'https://repo.huaweicloud.com/repository/npm/' },
+  ],
+  python: [
+    { label: '清华 TUNA（推荐）', value: 'https://pypi.tuna.tsinghua.edu.cn/simple/' },
+    { label: '阿里云 PyPI 镜像', value: 'https://mirrors.aliyun.com/pypi/simple/' },
+    { label: '中科大 USTC 镜像', value: 'https://pypi.mirrors.ustc.edu.cn/simple/' },
+    { label: '腾讯云 PyPI 镜像', value: 'https://mirrors.cloud.tencent.com/pypi/simple/' },
+  ],
+  githubDownload: [
+    { label: 'gh-proxy.com（推荐）', value: 'https://gh-proxy.com/{url}' },
+    { label: 'ghfast.top', value: 'https://ghfast.top/{url}' },
+  ],
+  githubClone: [
+    { label: 'gh-proxy.com Git 加速', value: 'https://gh-proxy.com/https://github.com/{owner}/{repo}.git' },
+    { label: 'ghfast.top Git 加速', value: 'https://ghfast.top/https://github.com/{owner}/{repo}.git' },
+  ],
+} as const;
+
+export const CHINA_RECOMMENDED_MIRRORS: Pick<
+  NetworkSettings,
+  'npmRegistry' | 'pythonIndex' | 'replacePublicSources' | 'githubDownload' | 'githubClone'
+> = {
+  npmRegistry: 'https://registry.npmmirror.com',
+  pythonIndex: 'https://pypi.tuna.tsinghua.edu.cn/simple/',
+  replacePublicSources: true,
+  githubDownload: 'https://gh-proxy.com/{url}',
+  githubClone: 'https://gh-proxy.com/https://github.com/{owner}/{repo}.git',
+};
 export const networkSecretNames = [
   'httpProxyAuth',
   'httpsProxyAuth',

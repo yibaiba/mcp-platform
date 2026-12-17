@@ -15,10 +15,10 @@ export default function NetworkPage() {
     queryKey: ['network-settings'],
     queryFn: () => api<NetworkView>('/admin/network-settings'),
   });
-  if (isForbidden(query.error)) return <Forbidden title="网络与安装源" />;
+  if (isForbidden(query.error)) return <Forbidden title="网络与国内镜像" />;
   return (
     <>
-      <PageHeader title="网络与安装源" />
+      <PageHeader title="网络与国内镜像" />
       <QueryError error={query.error} onRetry={() => query.refetch()} />
       {query.data ? (
         <section className="panel network-panel p-5 sm:p-6">
@@ -35,8 +35,9 @@ export default function NetworkPage() {
               void Promise.all([
                 queryClient.invalidateQueries({ queryKey: ['version'] }),
                 queryClient.invalidateQueries({ queryKey: ['package-update'] }),
+                queryClient.invalidateQueries({ queryKey: ['network-mirror-status'] }),
               ]);
-              toast.success('网络与安装源设置已保存');
+              toast.success('网络与镜像加速设置已保存');
               return saved;
             }}
             check={() => api('/admin/network-settings/check', { method: 'POST' })}

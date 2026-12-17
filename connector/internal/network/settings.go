@@ -19,6 +19,7 @@ type Settings struct {
 	GitHubAPI            string `json:"githubApi"`
 	GitHubDownload       string `json:"githubDownload"`
 	GitHubClone          string `json:"githubClone"`
+	MCPRegistryMirror    string `json:"mcpRegistryMirror,omitempty"`
 }
 type Config struct {
 	Settings
@@ -70,7 +71,7 @@ func validateTemplate(raw string, clone bool) error {
 	return nil
 }
 func (s Settings) Validate() error {
-	for _, raw := range []string{s.HTTPProxy, s.HTTPSProxy, s.NPMRegistry, s.PythonIndex, s.GitHubAPI} {
+	for _, raw := range []string{s.HTTPProxy, s.HTTPSProxy, s.NPMRegistry, s.PythonIndex, s.GitHubAPI, s.MCPRegistryMirror} {
 		if err := endpoint(raw); err != nil {
 			return err
 		}

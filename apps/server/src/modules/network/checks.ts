@@ -9,13 +9,15 @@ export async function checkNetwork(service: Pick<NetworkService, 'snapshot' | 'g
   const download = 'https://raw.githubusercontent.com/yibaiba/mcp-platform/main/README.md';
   const clone = await service.git('https://github.com/yibaiba/mcp-platform.git');
   const http = async (url: string) => {
+    const started = performance.now();
     const response = await service.fetch(url, {
       method: 'HEAD',
       signal: AbortSignal.timeout(15_000),
     });
     await response.body?.cancel();
+    const ms = Math.round(performance.now() - started);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return `HTTP ${response.status}`;
+    return `HTTP ${response.status} (${ms}ms)`;
   };
   const checks = [
     { kind: 'api', url: githubTarget(new URL(api), config).url.href, run: () => http(api) },
@@ -37,6 +39,46 @@ export async function checkNetwork(service: Pick<NetworkService, 'snapshot' | 'g
         return 'Git 访问成功';
       },
     },
+    ...(config.npmRegistry
+      ? [
+          {
+            kind: 'npm',
+            url: config.npmRegistry,
+            run: () => http(config.npmRegistry),
+          },
+        ]
+      : []),
+    ...(config.pythonIndex
+      ? [
+          {
+            kind: 'python',
+            url: config.pythonIndex,
+            run: () => http(config.pythonIndex),
+          },
+        ]
+      : []),
+    ...(config.mcpRegistryMirror
+      ? [
+          {
+            kind: 'mcpRegistry',
+            url: githubTarget(
+              new URL('https://registry.modelcontextprotocol.io/v0.1/servers?limit=1'),
+              config,
+            ).url.href,
+            run: async () => {
+              const started = performance.now();
+              const response = await service.fetch(
+                'https://registry.modelcontextprotocol.io/v0.1/servers?limit=1',
+                { method: 'GET', signal: AbortSignal.timeout(15_000) },
+              );
+              await response.body?.cancel();
+              const ms = Math.round(performance.now() - started);
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              return `HTTP ${response.status} (${ms}ms)`;
+            },
+          },
+        ]
+      : []),
   ];
   return Promise.all(
     checks.map(async ({ kind, url, run }) => {

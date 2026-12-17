@@ -54,6 +54,7 @@ import { ConnectorForm } from '../connections/ConnectorForm.js';
 import { authorizeConnection } from '../connections/authorizationFlow.js';
 import { authorizationResult } from '../connections/authorizationResult.js';
 import { MarketSourcesDrawer } from './MarketSourcesDrawer.js';
+import { MirrorStatusButton } from '../network/MirrorStatusButton.js';
 
 type MarketEntry = {
   server: RegistryServer;
@@ -330,18 +331,21 @@ export default function MarketPage() {
         title="MCP 市场"
         info="精选服务开箱即用；可切换官方 Registry、Cursor 插件库或自定义接入的 GitHub 仓库实时浏览并一键安装。"
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setSelectedServer(undefined);
-              setSelectedPreset(undefined);
-              setSourcesOpen(true);
-            }}
-          >
-            <Settings2 size={14} aria-hidden="true" />
-            市场源
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <MirrorStatusButton />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSelectedServer(undefined);
+                setSelectedPreset(undefined);
+                setSourcesOpen(true);
+              }}
+            >
+              <Settings2 size={14} aria-hidden="true" />
+              市场源
+            </Button>
+          </div>
         }
       />
 

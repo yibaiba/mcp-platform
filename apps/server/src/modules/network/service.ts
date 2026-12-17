@@ -56,6 +56,23 @@ export class NetworkService {
     this.cachedSnapshot = resolved;
     return resolved;
   }
+  async mirrorStatus() {
+    const { config } = await this.snapshot();
+    const activeLabels: string[] = [];
+    if (config.npmRegistry) activeLabels.push('npm');
+    if (config.pythonIndex) activeLabels.push('PyPI');
+    if (config.githubDownload || config.githubApi || config.githubClone) activeLabels.push('GitHub');
+    if (config.mcpRegistryMirror) activeLabels.push('MCP Registry');
+    return {
+      activeCount: activeLabels.length,
+      activeLabels,
+      npmRegistry: Boolean(config.npmRegistry),
+      pythonIndex: Boolean(config.pythonIndex),
+      githubAccelerated: Boolean(config.githubDownload || config.githubApi || config.githubClone),
+      mcpRegistryAccelerated: Boolean(config.mcpRegistryMirror),
+      hasProxy: Boolean(config.httpProxy || config.httpsProxy),
+    };
+  }
   async view(actor: string): Promise<NetworkView> {
     await adminUser(this.deps.db, actor);
     const { revision, config } = await this.snapshot();

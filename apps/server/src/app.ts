@@ -358,6 +358,7 @@ export function createApp(deps: {
   app.route('/api/v1/profiles', profileRoutes({ ...s, publicUrl: config.PUBLIC_URL }));
   app.route('/api/v1', platformUpdateRoutes(s.platformUpdates));
   app.route('/api/v1/connections', packageUpdateRoutes(s.packageUpdates));
+  app.get('/api/v1/network/mirror-status', async (c) => c.json(await s.network.mirrorStatus()));
   app.route('/api/v1/admin/network-settings', networkRoutes({ db, network: s.network }));
   app.route(
     '/api/v1/skills',
