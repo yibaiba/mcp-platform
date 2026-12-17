@@ -63,10 +63,10 @@ function createTransport(input: {
         403,
       );
     }
-    return input.fetch(target, init);
+    return input.fetch(target, { ...init, redirect: 'error' });
   };
   const options = {
-    requestInit: { headers: config.headers },
+    requestInit: { headers: config.headers, redirect: 'error' as const },
     authProvider,
     fetch: toolDispatchFetch(guardedFetch),
   };
