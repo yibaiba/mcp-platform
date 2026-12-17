@@ -9,6 +9,7 @@ import {
   LoaderCircle,
   MoreHorizontal,
   RefreshCw,
+  RotateCcw,
   Settings2,
   ShieldCheck,
 } from 'lucide-react';
@@ -49,6 +50,7 @@ export function ConnectionItem({
   devices,
   packageUpdate,
   onEdit,
+  onPackageUpdate,
   onShare,
   onInspect,
   notice,
@@ -59,12 +61,14 @@ export function ConnectionItem({
   connection: Connection;
   devices: ReadonlyMap<string, Device>;
   packageUpdate?: {
+    manageable?: boolean;
     updateAvailable: boolean;
     latest: string | null;
     configured: string | null;
     rollbackVersion: string | null;
   };
   onEdit: (connection: Connection) => void;
+  onPackageUpdate?: (connection: Connection) => void;
   onShare: (connection: Connection) => void;
   onInspect: (inspection: ConnectionInspection) => void;
 }) {
@@ -149,12 +153,22 @@ export function ConnectionItem({
             {packageUpdate?.updateAvailable && packageUpdate.latest ? (
               <button
                 type="button"
-                onClick={() => onEdit(connection)}
-                title={`点击进入设置一键升级到 ${packageUpdate.latest}`}
+                onClick={() => (onPackageUpdate ? onPackageUpdate(connection) : onEdit(connection))}
+                title={`点击一键安全升级到 ${packageUpdate.latest}`}
                 className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/25 transition-colors"
               >
                 <ArrowUpCircle size={12} aria-hidden="true" />
                 可更新 → {packageUpdate.latest}
+              </button>
+            ) : packageUpdate?.rollbackVersion ? (
+              <button
+                type="button"
+                onClick={() => (onPackageUpdate ? onPackageUpdate(connection) : onEdit(connection))}
+                title={`点击查看版本或回滚至 ${packageUpdate.rollbackVersion}`}
+                className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+                可回滚至 {packageUpdate.rollbackVersion}
               </button>
             ) : null}
             {connection.pinToolDefinitions ? (
@@ -246,6 +260,17 @@ export function ConnectionItem({
               <DropdownMenuItem onClick={() => onEdit(connection)}>
                 <Settings2 /> 编辑连接
               </DropdownMenuItem>
+              {onPackageUpdate &&
+              (packageUpdate?.manageable ||
+                connection.transport === 'stdio' ||
+                connection.transport === 'ssh-stdio') ? (
+                <DropdownMenuItem onClick={() => onPackageUpdate(connection)}>
+                  <ArrowUpCircle />
+                  {packageUpdate?.updateAvailable && packageUpdate.latest
+                    ? `包版本更新（→ ${packageUpdate.latest}）`
+                    : '包版本与安全更新'}
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem onClick={() => perform('discover', '刷新工具列表')}>
                 刷新工具列表
               </DropdownMenuItem>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRight,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -50,13 +51,15 @@ type SkillScanResult = {
 };
 
 export function SkillMarketPanel({
-  installedSlugs,
+  installedBySlug,
   initialRepo,
   onImported,
+  onOpenSkill,
 }: {
-  installedSlugs: ReadonlySet<string>;
+  installedBySlug: ReadonlyMap<string, string>;
   initialRepo?: string;
-  onImported: (skillId: string) => void;
+  onImported?: (skillId: string) => void;
+  onOpenSkill: (skillId: string) => void;
 }) {
   const qc = useQueryClient();
   const [activeRepo, setActiveRepo] = useState(initialRepo || 'anthropics/skills');
@@ -64,6 +67,7 @@ export function SkillMarketPanel({
   const [search, setSearch] = useState('');
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [importingId, setImportingId] = useState<string | null>(null);
+  const [justImported, setJustImported] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (initialRepo) {
@@ -101,10 +105,11 @@ export function SkillMarketPanel({
         }),
       });
     },
-    onSuccess: (saved) => {
-      toast.success(`已导入 Skill「${saved.name}」`);
+    onSuccess: (saved, item) => {
+      toast.success(`已导入 Skill「${saved.name}」，可继续批量导入或点击「查看管理」授权给 Agent`);
+      setJustImported((prev) => ({ ...prev, [item.slug]: saved.id }));
       void qc.invalidateQueries({ queryKey: ['skills'] });
-      onImported(saved.id);
+      onImported?.(saved.id);
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '导入 Skill 失败');
@@ -155,26 +160,32 @@ export function SkillMarketPanel({
           </Button>
         </div>
 
-        {/* Preset repo pills + custom GitHub repo bar */}
+        {/* Preset repo segmented switcher + custom GitHub repo bar */}
         <div className="flex flex-wrap items-center gap-2">
-          {(sourcesQuery.data ?? []).map((src) => {
-            const active = activeRepo === src.repo;
-            return (
-              <Button
-                key={src.id}
-                type="button"
-                size="sm"
-                variant={active ? 'default' : 'outline'}
-                onClick={() => {
-                  setActiveRepo(src.repo);
-                  setRepoInput('');
-                }}
-              >
-                <FolderGit2 size={13} aria-hidden="true" />
-                {src.name}
-              </Button>
-            );
-          })}
+          {(sourcesQuery.data?.length ?? 0) > 0 ? (
+            <div className="segmented !mb-0 flex-wrap" role="tablist" aria-label="Skill 预设仓库">
+              {(sourcesQuery.data ?? []).map((src) => {
+                const active = activeRepo === src.repo;
+                return (
+                  <Button
+                    key={src.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    size="sm"
+                    variant={active ? 'secondary' : 'ghost'}
+                    onClick={() => {
+                      setActiveRepo(src.repo);
+                      setRepoInput('');
+                    }}
+                  >
+                    <FolderGit2 size={13} aria-hidden="true" />
+                    {src.name}
+                  </Button>
+                );
+              })}
+            </div>
+          ) : null}
 
           <div className="flex min-w-[260px] flex-1 items-center gap-1.5">
             <Input
@@ -254,10 +265,14 @@ export function SkillMarketPanel({
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {items.map((item) => {
-            const installed = installedSlugs.has(item.slug);
+            const installedId = justImported[item.slug] ?? installedBySlug.get(item.slug);
+            const installed = Boolean(installedId);
             const busy = importingId === item.id;
             return (
-              <Card key={item.id} className="panel padded flex flex-col justify-between gap-3">
+              <Card
+                key={item.id}
+                className="panel padded !mb-0 !flex flex-col justify-between gap-3"
+              >
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -293,16 +308,29 @@ export function SkillMarketPanel({
                     查看源码
                     <ExternalLink size={11} aria-hidden="true" />
                   </a>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={installed ? 'outline' : 'default'}
-                    disabled={importMutation.isPending}
-                    onClick={() => importMutation.mutate(item)}
-                  >
-                    <Download size={13} aria-hidden="true" />
-                    {busy ? '导入中…' : installed ? '重新拉取版本' : '一键导入'}
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    {installed && installedId ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => onOpenSkill(installedId)}
+                      >
+                        查看管理
+                        <ArrowRight size={12} aria-hidden="true" />
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={installed ? 'ghost' : 'default'}
+                      disabled={importMutation.isPending}
+                      onClick={() => importMutation.mutate(item)}
+                    >
+                      <Download size={13} aria-hidden="true" />
+                      {busy ? '导入中…' : installed ? '重拉' : '一键导入'}
+                    </Button>
+                  </div>
                 </div>
               </Card>
             );

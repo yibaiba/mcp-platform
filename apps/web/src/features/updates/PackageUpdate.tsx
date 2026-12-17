@@ -1,9 +1,18 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowUpCircle, CheckCircle2, RotateCcw, ShieldAlert } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUpCircle,
+  CheckCircle2,
+  Clock,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  Wrench,
+} from 'lucide-react';
 import { api, json } from '../../lib/api.js';
-import { Action, Feedback, date } from '../../components/shared/Controls.js';
+import { Action, Feedback, ListSkeleton, date } from '../../components/shared/Controls.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog.js';
@@ -40,13 +49,29 @@ type UpgradeOutcome = {
   discoverError: string | null;
 };
 
-export function PackageUpdate({ id }: { id: string }) {
+export function PackageUpdate({
+  id,
+  onMutated,
+}: {
+  id: string;
+  /** Called after an upgrade or rollback mutates the connection config so parent editors can sync revision. */
+  onMutated?: () => void;
+}) {
   const qc = useQueryClient();
   const path = `/connections/${id}/package-update`;
   const query = useQuery({ queryKey: ['package-update', id], queryFn: () => api<Status>(path) });
   const [confirmUpgrade, setConfirmUpgrade] = useState(false);
   const [confirmRollback, setConfirmRollback] = useState(false);
   const [outcome, setOutcome] = useState<UpgradeOutcome | null>(null);
+
+  const invalidateAll = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ['package-update', id] }),
+      qc.invalidateQueries({ queryKey: ['package-updates'] }),
+      qc.invalidateQueries({ queryKey: ['connections'] }),
+      qc.invalidateQueries({ queryKey: ['pending-tool-reviews'] }),
+      qc.invalidateQueries({ queryKey: ['tools'] }),
+    ]);
 
   const upgradeMutation = useMutation({
     mutationFn: (targetVersion: string) =>
@@ -58,13 +83,8 @@ export function PackageUpdate({ id }: { id: string }) {
       setOutcome(res);
       setConfirmUpgrade(false);
       toast.success(`已安全升级 ${res.packageName}：${res.upgradedFrom} → ${res.upgradedTo}`);
-      void Promise.all([
-        qc.invalidateQueries({ queryKey: ['package-update', id] }),
-        qc.invalidateQueries({ queryKey: ['package-updates'] }),
-        qc.invalidateQueries({ queryKey: ['connections'] }),
-        qc.invalidateQueries({ queryKey: ['pending-tool-reviews'] }),
-        qc.invalidateQueries({ queryKey: ['tools'] }),
-      ]);
+      void invalidateAll();
+      onMutated?.();
     },
     onError: (err) => {
       setConfirmUpgrade(false);
@@ -82,12 +102,8 @@ export function PackageUpdate({ id }: { id: string }) {
       setOutcome(null);
       setConfirmRollback(false);
       toast.success(`已回滚到版本 ${res.rolledBackTo}`);
-      void Promise.all([
-        qc.invalidateQueries({ queryKey: ['package-update', id] }),
-        qc.invalidateQueries({ queryKey: ['package-updates'] }),
-        qc.invalidateQueries({ queryKey: ['connections'] }),
-        qc.invalidateQueries({ queryKey: ['tools'] }),
-      ]);
+      void invalidateAll();
+      onMutated?.();
     },
     onError: (err) => {
       setConfirmRollback(false);
@@ -98,38 +114,127 @@ export function PackageUpdate({ id }: { id: string }) {
   const result = query.data?.result;
   const declared = query.data?.declaration;
   const success = result?.state === 'checked' ? result : result?.lastSuccess;
+  const pkgInfo = declared ?? success?.package;
   const canUpgradeNow = Boolean(
     query.data?.canUpgrade && success?.updateAvailable && success?.latest,
   );
   const rollback = query.data?.rollbackAvailable;
 
-  return (
-    <section className="space-y-3" aria-label="MCP 包更新">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0">包版本与安全更新</h3>
-        {success?.updateAvailable && success.latest ? (
-          <Badge variant="default" className="text-[11px]">
-            可更新 → {success.latest}
-          </Badge>
-        ) : null}
-      </div>
+  if (query.isPending) {
+    return <ListSkeleton rows={3} />;
+  }
 
+  return (
+    <section className="space-y-3" aria-label="MCP 包版本与安全更新">
       <Feedback error={query.error} />
 
-      <div className="update-summary" role="status">
-        <strong>{updateSummary(query)}</strong>
-        <span>上次检查：{date(result?.checkedAt ?? null)}</span>
-        <span>已验证运行版本：{query.data?.runtimeVersion ?? '未知'}</span>
+      {/* Version comparison banner */}
+      <div className="rounded-lg border bg-background/60 p-3.5 space-y-2.5" role="status">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="text-sm font-semibold">{updateSummary(query)}</strong>
+              {success?.updateAvailable && success.latest ? (
+                <Badge variant="default" className="text-[11px]">
+                  新稳定版 {success.latest}
+                </Badge>
+              ) : success?.updateAvailable === false ? (
+                <Badge variant="secondary" className="text-[11px]">
+                  已是最新
+                </Badge>
+              ) : null}
+              {query.data?.stale ? (
+                <Badge variant="outline" className="text-[11px]">
+                  结果已过期
+                </Badge>
+              ) : null}
+            </div>
+            {pkgInfo ? (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <code className="break-all">{pkgInfo.name}</code>
+                <span>·</span>
+                <span>
+                  当前 <code>{pkgInfo.configured}</code>
+                </span>
+                {success?.latest ? (
+                  <>
+                    <ArrowRight size={12} aria-hidden="true" />
+                    <span>
+                      最新 <code>{success.latest}</code>
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canUpgradeNow && success?.latest ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={upgradeMutation.isPending}
+                onClick={() => setConfirmUpgrade(true)}
+              >
+                <ArrowUpCircle size={14} aria-hidden="true" />
+                {upgradeMutation.isPending ? '正在升级…' : `一键升级到 ${success.latest}`}
+              </Button>
+            ) : null}
+            {rollback ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={rollbackMutation.isPending}
+                onClick={() => setConfirmRollback(true)}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                {rollbackMutation.isPending ? '回滚中…' : `回滚至 ${rollback.version}`}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Compact 2x2 metadata grid */}
+        <div className="grid gap-2 border-t pt-2.5 text-xs sm:grid-cols-2">
+          <div>
+            <span className="text-muted-foreground">包来源：</span>
+            <span className="break-all">{pkgInfo?.source ?? '非标准 npx / uvx 包'}</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground">已验证运行版本：</span>
+            <code>{query.data?.runtimeVersion ?? '未知'}</code>
+          </div>
+          <div>
+            <span className="text-muted-foreground">上次检查：</span>
+            <span>{date(result?.checkedAt ?? null)}</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground">定时巡检：</span>
+            <span>{query.data?.scheduled ? '已开启（每 24 小时）' : '未开启'}</span>
+          </div>
+        </div>
       </div>
 
+      {/* Upgrade result + direct linkage to tools / Rug-Pull review */}
       {outcome ? (
-        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs space-y-1.5">
-          <div className="flex items-center gap-1.5 font-medium">
-            <CheckCircle2 size={14} className="text-emerald-500 shrink-0" aria-hidden="true" />
-            <span>
-              已升级 <code>{outcome.packageName}</code>：{outcome.upgradedFrom} →{' '}
-              <code>{outcome.upgradedTo}</code>
-            </span>
+        <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/5 p-3 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-medium">
+              <CheckCircle2 size={14} className="text-emerald-500 shrink-0" aria-hidden="true" />
+              <span>
+                已安全升级 <code>{outcome.packageName}</code>：{outcome.upgradedFrom} →{' '}
+                <code>{outcome.upgradedTo}</code>
+              </span>
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              render={<Link to="/tools" search={{ connectionId: id }} />}
+            >
+              <Wrench size={12} aria-hidden="true" />
+              查看该连接工具
+            </Button>
           </div>
           {outcome.discoveredTools !== null ? (
             <p className="m-0 text-muted-foreground">
@@ -138,118 +243,75 @@ export function PackageUpdate({ id }: { id: string }) {
           ) : null}
           {outcome.discoverError ? (
             <p className="m-0 text-amber-600 dark:text-amber-400">
-              包配置已更新，但重连发现工具失败：{outcome.discoverError}（可使用下方按钮一键回滚）。
+              包配置已更新，但重连发现工具失败：{outcome.discoverError}（可点击上方按钮一键回滚）。
             </p>
           ) : null}
           {outcome.pendingReviewsCount > 0 ? (
-            <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-              <ShieldAlert size={14} aria-hidden="true" />
-              <span>
-                防 Rug-Pull 锁定检测到 {outcome.pendingReviewsCount} 个工具定义发生变更，请
-                <Link to="/tools" className="underline ml-1">
-                  前往工具页复核放行
-                </Link>
-                。
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-300">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldAlert size={14} className="shrink-0" aria-hidden="true" />
+                防 Rug-Pull 锁定检测到 {outcome.pendingReviewsCount} 个工具定义发生变更，需复核后方可调用。
               </span>
+              <Button size="xs" variant="outline" render={<Link to="/tools" />}>
+                去复核变更工具
+                <ArrowRight size={12} aria-hidden="true" />
+              </Button>
             </div>
           ) : null}
         </div>
       ) : null}
 
-      {query.data?.runtimeVersionReason ? (
-        <details className="technical-details">
-          <summary>运行版本如何确认</summary>
-          <p>{query.data.runtimeVersionReason}</p>
-        </details>
-      ) : null}
-      {query.data?.stale ? <p>连接或网络配置已变化，历史检查结果已过期。</p> : null}
       {result?.state === 'failed' ? (
-        <p role="alert">检查失败：{result.error}。历史成功结果仅供参考，已过期。</p>
-      ) : null}
-      {declared ? (
-        <p style={{ overflowWrap: 'anywhere' }}>
-          配置：{declared.name} · {declared.configured}
-          <br />
-          来源：{declared.source}
-        </p>
-      ) : null}
-      {success?.package ? (
-        <dl className="grid gap-2 text-sm" style={{ overflowWrap: 'anywhere' }}>
-          <div>
-            <dt>检查时的包 / 配置版本</dt>
-            <dd>
-              {success.package.name} · {success.package.configured}
-            </dd>
-          </div>
-          <div>
-            <dt>可用稳定版本</dt>
-            <dd>
-              {success.latest ?? '当前来源没有稳定版本'}
-              {success.updateAvailable ? ' · 有更新可用' : ''}
-            </dd>
-          </div>
-          <div>
-            <dt>实际检查来源</dt>
-            <dd>{success.package.source}</dd>
-          </div>
-          <div>
-            <dt>检查时间</dt>
-            <dd>{success.checkedAt ? new Date(success.checkedAt).toLocaleString() : '尚未检查'}</dd>
-          </div>
-        </dl>
-      ) : query.isSuccess ? (
-        <p>尚无成功检查结果。检查不会安装包、启动 MCP 或调用模型。</p>
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+          检查失败：{result.error}。历史结果仅供参考。
+        </div>
       ) : null}
 
       {success?.updateAvailable && !query.data?.canUpgrade && query.data?.upgradeBlockReason ? (
-        <p className="text-xs text-muted-foreground">{query.data.upgradeBlockReason}</p>
+        <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          {query.data.upgradeBlockReason}
+        </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
-        {canUpgradeNow && success?.latest ? (
-          <Button
-            type="button"
-            size="sm"
-            disabled={upgradeMutation.isPending}
-            onClick={() => setConfirmUpgrade(true)}
-          >
-            <ArrowUpCircle size={14} aria-hidden="true" />
-            {upgradeMutation.isPending ? '正在升级…' : `一键安全升级到 ${success.latest}`}
-          </Button>
-        ) : null}
-        {rollback ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={rollbackMutation.isPending}
-            onClick={() => setConfirmRollback(true)}
-          >
-            <RotateCcw size={13} aria-hidden="true" />
-            {rollbackMutation.isPending ? '回滚中…' : `回滚至 ${rollback.version}`}
-          </Button>
-        ) : null}
-        <Action
-          action={async () => {
-            await api(path, { method: 'POST' });
-            void qc.invalidateQueries({ queryKey: ['package-updates'] });
-          }}
-        >
-          手动检查更新
-        </Action>
-        {query.data ? (
+      {/* Secondary actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Action
-            action={() =>
-              api(path, { method: 'PATCH', body: json({ scheduled: !query.data!.scheduled }) })
-            }
+            variant="outline"
+            action={async () => {
+              await api(path, { method: 'POST' });
+              void invalidateAll();
+            }}
           >
-            {query.data.scheduled ? '关闭每 24 小时检查' : '开启每 24 小时检查'}
+            <RefreshCw size={13} aria-hidden="true" />
+            立即检查更新
           </Action>
+          {query.data ? (
+            <Action
+              variant="ghost"
+              action={async () => {
+                await api(path, {
+                  method: 'PATCH',
+                  body: json({ scheduled: !query.data!.scheduled }),
+                });
+                void qc.invalidateQueries({ queryKey: ['package-update', id] });
+              }}
+            >
+              <Clock size={13} aria-hidden="true" />
+              {query.data.scheduled ? '关闭定时检查' : '开启每 24h 检查'}
+            </Action>
+          ) : null}
+        </div>
+        {query.data?.runtimeVersionReason ? (
+          <details className="technical-details m-0">
+            <summary className="py-1">运行版本说明</summary>
+            <p className="mt-1">{query.data.runtimeVersionReason}</p>
+          </details>
         ) : null}
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        绝不静默自动升级；升级前自动保存上一版快照（敏感参数脱敏），开启防 Rug-Pull 锁定后工具变更需复核放行。
+      <p className="m-0 text-[11px] text-muted-foreground">
+        绝不静默自动升级；升级前自动保存上一版快照（敏感参数脱敏），开启防 Rug-Pull 锁定后工具变更需人工复核。
       </p>
 
       <ConfirmDialog
@@ -283,7 +345,7 @@ function updateSummary(query: { isPending: boolean; isError: boolean; data?: Sta
   if (query.data?.stale) return '历史检查已过期';
   const success = result?.state === 'checked' ? result : result?.lastSuccess;
   if (!success) return '尚未检查更新';
-  if (success.updateAvailable) return '有稳定更新可用';
-  if (success.updateAvailable === false) return '当前配置未发现稳定更新';
-  return '已读取来源版本，无法比较';
+  if (success.updateAvailable) return '发现新的稳定版本';
+  if (success.updateAvailable === false) return '当前已是最新稳定版';
+  return '已读取来源版本，无法自动比较';
 }

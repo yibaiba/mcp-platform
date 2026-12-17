@@ -25,12 +25,15 @@ export function ConnectionSettings({
   connection,
   onSaved,
   onDirtyChange,
+  onPackageMutated,
   lastAttempt,
 }: {
   connection: Connection;
   /** Called after saving; the outcome tells whether connecting right after worked. */
   onSaved: (outcome: ConnectOutcome) => void;
   onDirtyChange: (dirty: boolean) => void;
+  /** Called after an upgrade or rollback updates the connection in place. */
+  onPackageMutated?: () => void;
   /** The previous "保存并连接" in this editor failed to connect; shown with its next step. */
   lastAttempt?: ConnectOutcome;
 }) {
@@ -469,7 +472,7 @@ export function ConnectionSettings({
         </Disclosure>
       </Form>
       <Disclosure title="包版本与更新">
-        <PackageUpdate id={connection.id} />
+        <PackageUpdate id={connection.id} onMutated={onPackageMutated} />
       </Disclosure>
     </>
   );

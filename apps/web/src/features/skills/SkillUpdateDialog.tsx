@@ -1,6 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, CheckCircle2, ExternalLink, FileDiff, ShieldCheck } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowRight,
+  CheckCircle2,
+  ExternalLink,
+  FileDiff,
+  ShieldCheck,
+} from 'lucide-react';
 import { api, json } from '../../lib/api.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
@@ -38,6 +47,7 @@ export type SkillUpdatePreview = {
 };
 
 type DiffLine = { type: 'same' | 'add' | 'del'; text: string };
+type DiffRow = DiffLine | { type: 'fold'; count: number };
 
 /** Lightweight line-level LCS diff (bounded for huge files so UI stays instant). */
 function computeLineDiff(before: string, after: string): DiffLine[] {
@@ -81,7 +91,37 @@ function computeLineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
+/** Collapse long unchanged sections while keeping 3 lines of context around each edit. */
+function foldUnchanged(lines: DiffLine[], context = 3): DiffRow[] {
+  const changed = new Set<number>();
+  lines.forEach((line, idx) => {
+    if (line.type !== 'same') {
+      for (let k = Math.max(0, idx - context); k <= Math.min(lines.length - 1, idx + context); k++) {
+        changed.add(k);
+      }
+    }
+  });
+  if (changed.size === 0 || changed.size === lines.length) return lines;
+  const rows: DiffRow[] = [];
+  let folded = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (changed.has(i)) {
+      if (folded > 0) {
+        rows.push({ type: 'fold', count: folded });
+        folded = 0;
+      }
+      rows.push(lines[i]!);
+    } else {
+      folded++;
+    }
+  }
+  if (folded > 0) rows.push({ type: 'fold', count: folded });
+  return rows;
+}
+
 function FileDiffCard({ change }: { change: SkillFileDiff }) {
+  const [showFull, setShowFull] = useState(false);
+
   const lines = useMemo(() => {
     if (change.isBinary) return [];
     if (change.kind === 'added') {
@@ -93,22 +133,60 @@ function FileDiffCard({ change }: { change: SkillFileDiff }) {
     return computeLineDiff(change.beforeText ?? '', change.afterText ?? '');
   }, [change]);
 
+  const stats = useMemo(() => {
+    let added = 0;
+    let removed = 0;
+    for (const line of lines) {
+      if (line.type === 'add') added++;
+      else if (line.type === 'del') removed++;
+    }
+    return { added, removed };
+  }, [lines]);
+
+  const rows: DiffRow[] = useMemo(() => {
+    if (change.kind !== 'modified' || showFull || lines.length <= 24) return lines;
+    return foldUnchanged(lines, 3);
+  }, [change.kind, lines, showFull]);
+
+  const hasFolded = rows.some((r) => r.type === 'fold');
+
   return (
     <div className="rounded-lg border overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs">
-        <span className="font-mono font-medium">{change.path}</span>
-        <Badge
-          variant={
-            change.kind === 'added'
-              ? 'default'
-              : change.kind === 'removed'
-                ? 'destructive'
-                : 'secondary'
-          }
-          className="text-[10px]"
-        >
-          {change.kind === 'added' ? '新增文件' : change.kind === 'removed' ? '删除文件' : '内容变更'}
-        </Badge>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="truncate font-mono font-medium">{change.path}</span>
+          {!change.isBinary ? (
+            <span className="font-mono text-[11px] tabular-nums">
+              {stats.added > 0 ? (
+                <span className="text-emerald-600 dark:text-emerald-400 mr-1.5">+{stats.added}</span>
+              ) : null}
+              {stats.removed > 0 ? <span className="text-destructive">-{stats.removed}</span> : null}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2">
+          {change.kind === 'modified' && (hasFolded || showFull) ? (
+            <button
+              type="button"
+              onClick={() => setShowFull((v) => !v)}
+              className="text-[11px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+            >
+              {showFull ? '仅看变更上下文' : '展开完整文件'}
+            </button>
+          ) : null}
+          <Badge
+            variant={
+              change.kind === 'added'
+                ? 'default'
+                : change.kind === 'removed'
+                  ? 'destructive'
+                  : 'secondary'
+            }
+            className="text-[10px]"
+          >
+            {change.kind === 'added' ? '新增文件' : change.kind === 'removed' ? '删除文件' : '内容变更'}
+          </Badge>
+        </div>
       </div>
       {change.isBinary ? (
         <div className="p-3 text-xs text-muted-foreground">
@@ -117,29 +195,44 @@ function FileDiffCard({ change }: { change: SkillFileDiff }) {
           {change.afterBytes !== undefined ? formatBytes(change.afterBytes) : '已删除'}
         </div>
       ) : (
-        <pre className="m-0 max-h-64 overflow-auto bg-background/80 p-2 font-mono text-[11px] leading-relaxed">
-          {lines.map((line, idx) => (
-            <div
-              key={idx}
-              className={
-                line.type === 'add'
-                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5'
-                  : line.type === 'del'
-                    ? 'bg-destructive/15 text-destructive px-1.5'
-                    : 'text-muted-foreground px-1.5'
-              }
-            >
-              <span className="mr-2 inline-block w-3 select-none opacity-60">
-                {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
-              </span>
-              {line.text || ' '}
-            </div>
-          ))}
+        <pre className="m-0 max-h-72 overflow-auto bg-background/80 p-2 font-mono text-[11px] leading-relaxed">
+          {rows.map((row, idx) =>
+            row.type === 'fold' ? (
+              <div
+                key={`fold-${idx}`}
+                className="my-1 rounded bg-muted/50 px-2 py-0.5 text-center text-[10px] text-muted-foreground select-none"
+              >
+                ··· 已折叠 {row.count} 行未变更内容 ···
+              </div>
+            ) : (
+              <div
+                key={idx}
+                className={
+                  row.type === 'add'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5'
+                    : row.type === 'del'
+                      ? 'bg-destructive/15 text-destructive px-1.5'
+                      : 'text-muted-foreground px-1.5'
+                }
+              >
+                <span className="mr-2 inline-block w-3 select-none opacity-60">
+                  {row.type === 'add' ? '+' : row.type === 'del' ? '-' : ' '}
+                </span>
+                {row.text || ' '}
+              </div>
+            ),
+          )}
         </pre>
       )}
     </div>
   );
 }
+
+type ApplyResult = {
+  version: { id: string; name: string };
+  migratedProfiles: { id: string; name: string }[];
+  skippedProfiles: { id: string; name: string; reason: string }[];
+};
 
 export function SkillUpdateDialog({
   open,
@@ -158,6 +251,7 @@ export function SkillUpdateDialog({
 }) {
   const qc = useQueryClient();
   const [migrateAgents, setMigrateAgents] = useState(true);
+  const [applyOutcome, setApplyOutcome] = useState<ApplyResult | null>(null);
 
   const previewQuery = useQuery({
     queryKey: ['skill-update-preview', skillId],
@@ -168,11 +262,7 @@ export function SkillUpdateDialog({
 
   const applyMutation = useMutation({
     mutationFn: () =>
-      api<{
-        version: { id: string; name: string };
-        migratedProfiles: { id: string; name: string }[];
-        skippedProfiles: { id: string; name: string; reason: string }[];
-      }>(`/skills/${skillId}/apply-update`, {
+      api<ApplyResult>(`/skills/${skillId}/apply-update`, {
         method: 'POST',
         body: json({ migrateAgents }),
       }),
@@ -180,11 +270,18 @@ export function SkillUpdateDialog({
       const migratedNote = res.migratedProfiles.length
         ? `，已自动迁移 ${res.migratedProfiles.length} 个 Agent`
         : '';
-      toast.success(`已更新 Skill「${res.version.name}」至新版本${migratedNote}`);
+      if (res.skippedProfiles.length > 0) {
+        setApplyOutcome(res);
+        toast.info(
+          `已拉取「${res.version.name}」新版本${migratedNote}；另有 ${res.skippedProfiles.length} 个 Agent 需补全依赖`,
+        );
+      } else {
+        toast.success(`已更新 Skill「${res.version.name}」至新版本${migratedNote}`);
+        onOpenChange(false);
+      }
       void qc.invalidateQueries({ queryKey: ['skills'] });
       void qc.invalidateQueries({ queryKey: ['profiles'] });
       onApplied(res.version.id);
-      onOpenChange(false);
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '拉取新版本失败');
@@ -193,8 +290,13 @@ export function SkillUpdateDialog({
 
   const data = previewQuery.data;
 
+  const handleOpenChange = (next: boolean) => {
+    if (!next) setApplyOutcome(null);
+    onOpenChange(next);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-3xl max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -207,6 +309,35 @@ export function SkillUpdateDialog({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-1 space-y-3">
+          {applyOutcome ? (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3.5 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
+                <AlertTriangle size={15} aria-hidden="true" />
+                新版本已保存，部分 Agent 因缺少工具依赖未自动迁移
+              </div>
+              {applyOutcome.migratedProfiles.length > 0 ? (
+                <p className="m-0 text-muted-foreground">
+                  已迁移：{applyOutcome.migratedProfiles.map((p) => p.name).join('、')}
+                </p>
+              ) : null}
+              <ul className="m-0 space-y-1 pl-4">
+                {applyOutcome.skippedProfiles.map((p) => (
+                  <li key={p.id}>
+                    <strong>{p.name}</strong>：{p.reason}{' '}
+                    <Link
+                      to="/profiles"
+                      search={{ workspace: p.id }}
+                      className="text-primary hover:underline ml-1"
+                      onClick={() => handleOpenChange(false)}
+                    >
+                      去补全权限 <ArrowRight size={11} className="inline" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           <Feedback error={previewQuery.error} />
           {previewQuery.isPending ? (
             <ListSkeleton rows={4} />
@@ -254,7 +385,7 @@ export function SkillUpdateDialog({
           ) : null}
         </div>
 
-        {data && !data.upToDate ? (
+        {data && !data.upToDate && !applyOutcome ? (
           <div className="border-t pt-3 flex flex-wrap items-center justify-between gap-3">
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
               <input
@@ -274,7 +405,7 @@ export function SkillUpdateDialog({
             </label>
 
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              <Button variant="outline" size="sm" onClick={() => handleOpenChange(false)}>
                 取消
               </Button>
               <Button
@@ -293,7 +424,7 @@ export function SkillUpdateDialog({
               <ShieldCheck size={13} className="text-emerald-500" aria-hidden="true" />
               仅用户手动确认后才会拉取新版本
             </span>
-            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" size="sm" onClick={() => handleOpenChange(false)}>
               关闭
             </Button>
           </div>

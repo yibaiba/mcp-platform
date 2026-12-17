@@ -9,8 +9,10 @@ import { Button } from '../../components/ui/button.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import {
+  ArrowRight,
   ArrowUpCircle,
   BookOpen,
+  Bot,
   Copy,
   Download,
   ExternalLink,
@@ -18,15 +20,33 @@ import {
   FileText,
   FolderGit2,
   History,
+  Laptop,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { toast } from '../../components/shared/Toast.js';
 import { copyToClipboard } from '../../lib/clipboard.js';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog.js';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../../components/ui/dropdown-menu.js';
+import { ConfirmDialog } from '../../components/shared/ConfirmDialog.js';
 import {
   Sheet,
   SheetContent,
@@ -37,7 +57,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, json, type Skill, type Profile, type Device } from '../../lib/api.js';
 import {
-  Action,
   Code,
   date,
   Empty,
@@ -91,6 +110,9 @@ export default function SkillsPage() {
   const [drawer, setDrawer] = useState<'import' | 'install'>();
   const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [grantDialogOpen, setGrantDialogOpen] = useState(false);
+  const [grantSelection, setGrantSelection] = useState<string[]>([]);
+  const [deletingVersion, setDeletingVersion] = useState(false);
   const [updateMap, setUpdateMap] = useState<Record<string, SkillUpdateStatus>>({});
   const [search, setSearch] = useState('');
 
@@ -161,7 +183,79 @@ export default function SkillsPage() {
     [skillMdFile],
   );
 
-  const installedSlugs = useMemo(() => new Set(list.map((s) => s.name)), [list]);
+  const installedBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of groups) map.set(group.name, group.latest.id);
+    return map;
+  }, [groups]);
+
+  const grantAgentsMutation = useMutation({
+    mutationFn: async ({
+      targetSkill,
+      siblingIds,
+      nextProfileIds,
+    }: {
+      targetSkill: Skill;
+      siblingIds: Set<string>;
+      nextProfileIds: Set<string>;
+    }) => {
+      const allProfiles = profiles.data ?? [];
+      let updated = 0;
+      for (const profile of allProfiles) {
+        const wantsGrant = nextProfileIds.has(profile.id);
+        const currentlyHasExact = profile.skillVersionIds.includes(targetSkill.id);
+        if (wantsGrant && currentlyHasExact) continue;
+        if (!wantsGrant && !currentlyHasExact) continue;
+
+        const nextSkillIds = wantsGrant
+          ? [...profile.skillVersionIds.filter((id) => !siblingIds.has(id)), targetSkill.id]
+          : profile.skillVersionIds.filter((id) => id !== targetSkill.id);
+
+        await api(`/profiles/${profile.id}`, {
+          method: 'PUT',
+          body: json({
+            revision: profile.revision,
+            name: profile.name,
+            instructions: profile.instructions,
+            toolIds: profile.toolIds,
+            contentIds: profile.contentIds,
+            skillVersionIds: nextSkillIds,
+            artifactIds: profile.artifactIds,
+          }),
+        });
+        updated++;
+      }
+      return updated;
+    },
+    onSuccess: (count) => {
+      toast.success(count > 0 ? `已更新 ${count} 个 Agent 的 Skill 授权` : '授权未发生变化');
+      setGrantDialogOpen(false);
+      void qc.invalidateQueries({ queryKey: ['skills'] });
+      void qc.invalidateQueries({ queryKey: ['profiles'] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '更新 Agent 授权失败');
+    },
+  });
+
+  const deleteVersionMutation = useMutation({
+    mutationFn: (id: string) => api(`/skills/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast.success(`已删除版本 ${selected?.digest.slice(0, 10) ?? ''}`);
+      setDeletingVersion(false);
+      void qc.invalidateQueries({ queryKey: ['skills'] });
+      void qc.invalidateQueries({ queryKey: ['profiles'] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '删除失败');
+    },
+  });
+
+  const openGrantDialog = () => {
+    if (!selected) return;
+    setGrantSelection((selected.usedByProfiles ?? []).map((p) => p.id));
+    setGrantDialogOpen(true);
+  };
 
   const checkUpdatesMutation = useMutation({
     mutationFn: () =>
@@ -234,21 +328,30 @@ export default function SkillsPage() {
 
   const selectedLatestUpdate = selectedGroup ? updateMap[selectedGroup.latest.id] : undefined;
   const isGitHubSkill = Boolean(selected?.source.startsWith('https://github.com/'));
-  const hasOtherVersionsInUse = Boolean(
-    selected &&
-      selectedGroup &&
-      selectedGroup.versions.some(
-        (v) => v.id !== selected.id && (v.usedByProfiles?.length ?? 0) > 0,
-      ),
+  const otherVersionsAgents = useMemo(() => {
+    if (!selected || !selectedGroup) return [];
+    const map = new Map<string, { id: string; name: string }>();
+    for (const v of selectedGroup.versions) {
+      if (v.id === selected.id) continue;
+      for (const p of v.usedByProfiles ?? []) {
+        map.set(p.id, p);
+      }
+    }
+    return [...map.values()];
+  }, [selected, selectedGroup]);
+  const hasOtherVersionsInUse = otherVersionsAgents.length > 0;
+  const activeDevices = useMemo(
+    () => (devices.data ?? []).filter((d) => !d.revoked),
+    [devices.data],
   );
 
   return (
     <>
       <PageHeader
-        title="Agent"
+        title="Skills"
+        info="在线编写、版本管理、GitHub 差异更新或从开源市场批量导入 Skill；授权给 Agent 后自动通过 platform_skills_* 暴露给客户端。"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <MirrorStatusButton />
+          <div className="flex items-center gap-2">
             <Button size="sm" variant="outline" onClick={() => openDrawer('import')}>
               <Upload size={14} aria-hidden="true" />
               导入 Skill
@@ -263,31 +366,33 @@ export default function SkillsPage() {
 
       <Feedback error={skills.error ?? profiles.error ?? devices.error} />
 
-      {/* Workspace Mode Tabs: My Skills vs Skill Market + Check All Updates */}
+      {/* Workspace Mode Tabs: My Skills vs Skill Market + Check All Updates + Mirror Status */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Skills 视图切换">
-          <Button
-            type="button"
-            role="tab"
-            aria-selected={view === 'library'}
-            size="sm"
-            variant={view === 'library' ? 'default' : 'outline'}
-            onClick={() => setView('library')}
-          >
-            <BookOpen size={14} aria-hidden="true" />
-            我的 Skills ({groups.length})
-          </Button>
-          <Button
-            type="button"
-            role="tab"
-            aria-selected={view === 'market'}
-            size="sm"
-            variant={view === 'market' ? 'default' : 'outline'}
-            onClick={() => setView('market')}
-          >
-            <Sparkles size={14} aria-hidden="true" />
-            Skill 市场
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="segmented !mb-0" role="tablist" aria-label="Skills 视图切换">
+            <Button
+              type="button"
+              role="tab"
+              aria-selected={view === 'library'}
+              size="sm"
+              variant={view === 'library' ? 'secondary' : 'ghost'}
+              onClick={() => setView('library')}
+            >
+              <BookOpen size={14} aria-hidden="true" />
+              我的 Skills ({groups.length})
+            </Button>
+            <Button
+              type="button"
+              role="tab"
+              aria-selected={view === 'market'}
+              size="sm"
+              variant={view === 'market' ? 'secondary' : 'ghost'}
+              onClick={() => setView('market')}
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              Skill 市场
+            </Button>
+          </div>
           {view === 'library' && groups.length > 0 ? (
             <Button
               type="button"
@@ -310,16 +415,16 @@ export default function SkillsPage() {
             </Button>
           ) : null}
         </div>
-        <span className="text-xs text-muted-foreground">
-          授权给 Agent 后自动通过 <code>platform_skills_*</code> 暴露给 Cursor / Claude Code / Codex
-        </span>
+        <div className="flex items-center gap-2">
+          <MirrorStatusButton />
+        </div>
       </div>
 
       {view === 'market' ? (
         <SkillMarketPanel
-          installedSlugs={installedSlugs}
+          installedBySlug={installedBySlug}
           initialRepo={marketRepoSeed}
-          onImported={(id) => {
+          onOpenSkill={(id) => {
             setSelectedId(id);
             setView('library');
           }}
@@ -340,16 +445,16 @@ export default function SkillsPage() {
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setView('market')}>
                     <Sparkles size={14} aria-hidden="true" />
-                    去 Skill 市场一键导入
+                    去 Skill 市场导入
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openDrawer('import')}>
+                  <Button size="sm" variant="outline" onClick={() => openDrawer('import')}>
                     <Upload size={14} aria-hidden="true" />
                     GitHub / ZIP 导入
                   </Button>
                 </div>
               }
             >
-              支持在线编写 SKILL.md、从 Anthropic / Cursor 开源 Skill 仓库一键导入，或上传 ZIP / 粘贴 GitHub 链接。
+              支持在线编写 SKILL.md、从 Anthropic / Cursor 开源 Skill 仓库一键导入，或上传 ZIP / 粘贴 GitHub 链接。授权给 Agent 后自动通过 <code>platform_skills_*</code> 暴露。
             </Empty>
           )}
         </Card>
@@ -484,74 +589,96 @@ export default function SkillsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {isGitHubSkill ? (
-                      <Button
-                        size="sm"
-                        variant={
-                          selectedLatestUpdate?.status === 'update_available'
-                            ? 'default'
-                            : 'outline'
-                        }
-                        onClick={() => setUpdateDialogOpen(true)}
-                      >
+                    {isGitHubSkill && selectedLatestUpdate?.status === 'update_available' ? (
+                      <Button size="sm" onClick={() => setUpdateDialogOpen(true)}>
                         <FileDiff size={13} aria-hidden="true" />
-                        {selectedLatestUpdate?.status === 'update_available'
-                          ? '查看并更新'
-                          : '检查上游更新'}
+                        查看并更新
                       </Button>
-                    ) : null}
+                    ) : (
+                      <Button size="sm" onClick={openGrantDialog}>
+                        <Bot size={13} aria-hidden="true" />
+                        授权给 Agent
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" onClick={() => setEditorMode('edit')}>
                       <Pencil size={13} aria-hidden="true" />
-                      编辑 / 新版本
+                      编辑
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openDrawer('install', selected)}
-                    >
-                      安装到设备
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      render={
-                        <a
-                          href={`/api/v1/skills/${selected.id}/export`}
-                          download={`${selected.name}.zip`}
-                        />
-                      }
-                    >
-                      <Download size={13} aria-hidden="true" />
-                      导出
-                    </Button>
-                    <Action
-                      danger
-                      variant="ghost"
-                      confirmation={{
-                        title: `删除 Skill「${selected.name}」的当前版本？`,
-                        description:
-                          '会同时从已引用该版本的 Agent 中解除授权，不影响其他版本或已安装到本机的文件。',
-                        confirmLabel: '确认删除',
-                      }}
-                      action={async () => {
-                        await api(`/skills/${selected.id}`, { method: 'DELETE' });
-                        toast.success(`已删除版本 ${selected.digest.slice(0, 10)}`);
-                      }}
-                    >
-                      删除
-                    </Action>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={<Button size="icon-sm" variant="outline" />}
+                        aria-label="更多 Skill 操作"
+                      >
+                        <MoreHorizontal size={15} aria-hidden="true" />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="min-w-44">
+                        {isGitHubSkill && selectedLatestUpdate?.status === 'update_available' ? (
+                          <DropdownMenuItem onClick={openGrantDialog}>
+                            <Bot size={14} /> 授权给 Agent
+                          </DropdownMenuItem>
+                        ) : null}
+                        {isGitHubSkill ? (
+                          <DropdownMenuItem onClick={() => setUpdateDialogOpen(true)}>
+                            <FileDiff size={14} /> 检查上游更新与 Diff
+                          </DropdownMenuItem>
+                        ) : null}
+                        <DropdownMenuItem onClick={() => openDrawer('install', selected)}>
+                          <Laptop size={14} /> 安装到本机设备
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          render={
+                            <a
+                              href={`/api/v1/skills/${selected.id}/export`}
+                              download={`${selected.name}.zip`}
+                            />
+                          }
+                        >
+                          <Download size={14} /> 导出 ZIP
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => setDeletingVersion(true)}
+                        >
+                          <Trash2 size={14} /> 删除当前版本
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </div>
+
+                {/* Version Migration / Rollback Banner when other versions are in use */}
+                {hasOtherVersionsInUse ? (
+                  <div className="attention !mb-0 flex-wrap" role="status">
+                    <ArrowUpCircle size={15} aria-hidden="true" />
+                    <span className="grow text-xs">
+                      {otherVersionsAgents.map((a) => `「${a.name}」`).join('、')} 当前正在使用该 Skill
+                      的其他版本。
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={activateVersionMutation.isPending}
+                      onClick={() => activateVersionMutation.mutate(selected.id)}
+                    >
+                      <ArrowUpCircle size={12} aria-hidden="true" />
+                      {selected.id === selectedGroup.latest.id
+                        ? '一键迁移全部 Agent 至此版'
+                        : '一键回滚全部 Agent 至此版'}
+                    </Button>
+                  </div>
+                ) : null}
 
                 {/* Version Switcher & Agent Usage Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/50 px-3 py-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1 text-muted-foreground">
                       <History size={13} aria-hidden="true" />
-                      版本历史 ({selectedGroup.versions.length})：
+                      版本 ({selectedGroup.versions.length})：
                     </span>
                     {selectedGroup.versions.length > 1 ? (
-                      <div className="w-64">
+                      <div className="w-60">
                         <SelectControl
                           value={selected.id}
                           onValueChange={(id) => setSelectedId(id)}
@@ -581,30 +708,29 @@ export default function SkillsPage() {
                             key={p.id}
                             to="/profiles"
                             search={{ workspace: p.id }}
-                            className="inline-flex items-center rounded border bg-background px-1.5 py-0.5 text-[11px] hover:border-primary"
+                            className="inline-flex items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-[11px] hover:border-primary"
                           >
                             {p.name}
                           </Link>
                         ))}
+                        <button
+                          type="button"
+                          onClick={openGrantDialog}
+                          className="text-[11px] text-primary hover:underline ml-1"
+                        >
+                          调整
+                        </button>
                       </>
                     ) : (
-                      <span className="text-[11px] text-muted-foreground">暂无 Agent 引用此版本</span>
-                    )}
-
-                    {hasOtherVersionsInUse ? (
-                      <Button
+                      <button
                         type="button"
-                        size="sm"
-                        variant="secondary"
-                        disabled={activateVersionMutation.isPending}
-                        onClick={() => activateVersionMutation.mutate(selected.id)}
+                        onClick={openGrantDialog}
+                        className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
                       >
-                        <ArrowUpCircle size={13} aria-hidden="true" />
-                        {selected.id === selectedGroup.latest.id
-                          ? '迁移全部 Agent 至此版'
-                          : '回滚全部 Agent 至此版'}
-                      </Button>
-                    ) : null}
+                        <Plus size={12} aria-hidden="true" />
+                        授权给 Agent（通过 MCP 暴露）
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -665,6 +791,115 @@ export default function SkillsPage() {
           </Card>
         </div>
       )}
+
+      {/* Direct Grant Skill to Agents Dialog */}
+      <Dialog open={grantDialogOpen} onOpenChange={setGrantDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Bot size={16} className="text-primary" aria-hidden="true" />
+              授权 Skill 给 Agent：{selected?.name}
+            </DialogTitle>
+            <DialogDescription>
+              勾选后的 Agent 将自动通过 <code>platform_skills_*</code> MCP 工具按需读取此版本内容（
+              <code>{selected?.digest.slice(0, 10)}</code>）。
+            </DialogDescription>
+          </DialogHeader>
+          {profiles.isPending ? (
+            <ListSkeleton rows={3} />
+          ) : !(profiles.data?.length ?? 0) ? (
+            <Empty
+              icon={Bot}
+              title="还没有 Agent"
+              action={
+                <Button
+                  size="sm"
+                  render={<Link to="/profiles" hash="create-profile" />}
+                  onClick={() => setGrantDialogOpen(false)}
+                >
+                  去创建第一个 Agent
+                  <ArrowRight size={13} aria-hidden="true" />
+                </Button>
+              }
+            >
+              先创建一个 Agent，再将此 Skill 授权给它使用。
+            </Empty>
+          ) : (
+            <div className="space-y-3">
+              <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                {(profiles.data ?? []).map((profile) => {
+                  const checked = grantSelection.includes(profile.id);
+                  const siblingIds = new Set(
+                    (selectedGroup?.versions ?? []).filter((v) => v.id !== selected?.id).map((v) => v.id),
+                  );
+                  const usingOtherVersion = profile.skillVersionIds.some((id) => siblingIds.has(id));
+                  return (
+                    <label
+                      key={profile.id}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs transition-colors ${
+                        checked ? 'border-primary/50 bg-primary/5' : 'bg-background/50 hover:bg-muted/40'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked;
+                            setGrantSelection((prev) =>
+                              nextChecked
+                                ? [...new Set([...prev, profile.id])]
+                                : prev.filter((id) => id !== profile.id),
+                            );
+                          }}
+                          className="size-4 accent-primary"
+                        />
+                        <span className="truncate font-medium">{profile.name}</span>
+                      </span>
+                      {usingOtherVersion ? (
+                        <Badge variant="outline" className="shrink-0 text-[10px]">
+                          当前用其他版本
+                        </Badge>
+                      ) : null}
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-end gap-2 border-t pt-3">
+                <Button variant="outline" size="sm" onClick={() => setGrantDialogOpen(false)}>
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={grantAgentsMutation.isPending || !selected || !selectedGroup}
+                  onClick={() => {
+                    if (!selected || !selectedGroup) return;
+                    grantAgentsMutation.mutate({
+                      targetSkill: selected,
+                      siblingIds: new Set(selectedGroup.versions.map((v) => v.id)),
+                      nextProfileIds: new Set(grantSelection),
+                    });
+                  }}
+                >
+                  {grantAgentsMutation.isPending ? '保存中…' : '保存授权'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={deletingVersion}
+        onOpenChange={setDeletingVersion}
+        title={`删除 Skill「${selected?.name ?? ''}」的当前版本？`}
+        description="会同时从已引用该版本的 Agent 中解除授权，不影响其他版本或已安装到本机的文件。"
+        confirmLabel="确认删除"
+        danger
+        onConfirm={() => {
+          if (selected) deleteVersionMutation.mutate(selected.id);
+        }}
+      />
 
       {/* Skill Upstream Update Diff Review Dialog */}
       <SkillUpdateDialog
@@ -846,65 +1081,83 @@ export default function SkillsPage() {
 
           {drawer === 'install' ? (
             <div className="mt-4 grid gap-4">
-              <Form
-                label="安装所选版本"
-                submit={async (data) =>
-                  setResult(
-                    await api(`/skills/${value(data, 'versionId')}/install`, {
-                      method: 'POST',
-                      body: json({
-                        profileId: value(data, 'profileId'),
-                        deviceId: value(data, 'deviceId'),
-                        target: value(data, 'target'),
+              {activeDevices.length === 0 ? (
+                <Empty
+                  icon={Laptop}
+                  title="还没有已配对的本地设备"
+                  action={
+                    <Button
+                      size="sm"
+                      render={<Link to="/devices" hash="download-client" />}
+                      onClick={() => setDrawer(undefined)}
+                    >
+                      去下载桌面端或配对设备
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </Button>
+                  }
+                >
+                  如需把 Skill 同步到本地 Cursor / Claude Code / Codex 目录，请先配对设备；或直接使用「授权给 Agent」通过 MCP 远端读取（免安装）。
+                </Empty>
+              ) : (
+                <Form
+                  label="安装所选版本"
+                  submit={async (data) =>
+                    setResult(
+                      await api(`/skills/${value(data, 'versionId')}/install`, {
+                        method: 'POST',
+                        body: json({
+                          profileId: value(data, 'profileId'),
+                          deviceId: value(data, 'deviceId'),
+                          target: value(data, 'target'),
+                        }),
                       }),
-                    }),
-                  )
-                }
-              >
-                <Field label="版本">
-                  <SelectControl
-                    name="versionId"
-                    required
-                    value={selected?.id ?? ''}
-                    onValueChange={(id) => setSelectedId(id)}
-                  >
-                    <SelectItem value="">选择版本</SelectItem>
-                    {list.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name} · {s.digest.slice(0, 10)}
-                      </SelectItem>
-                    ))}
-                  </SelectControl>
-                </Field>
-                <Field label="Agent">
-                  <SelectControl name="profileId" required>
-                    <SelectItem value="">选择配置</SelectItem>
-                    {profiles.data?.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectControl>
-                </Field>
-                <Field label="安装设备">
-                  <SelectControl name="deviceId" required>
-                    <SelectItem value="">选择设备</SelectItem>
-                    {devices.data
-                      ?.filter((d) => !d.revoked)
-                      .map((d) => (
-                        <SelectItem key={d.id} value={d.id}>
-                          {d.name}
+                    )
+                  }
+                >
+                  <Field label="版本">
+                    <SelectControl
+                      name="versionId"
+                      required
+                      value={selected?.id ?? ''}
+                      onValueChange={(id) => setSelectedId(id)}
+                    >
+                      <SelectItem value="">选择版本</SelectItem>
+                      {(selectedGroup?.versions ?? list).map((s, idx) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {idx === 0 ? '[最新] ' : ''}
+                          {s.name} · {s.digest.slice(0, 10)}
                         </SelectItem>
                       ))}
-                  </SelectControl>
-                </Field>
-                <Field
-                  label="设备本地 Skill 根目录名称"
-                  hint="在 connector.json 的 skillRoots 中配置，例如 claude-user"
-                >
-                  <Input name="target" defaultValue="claude-user" required />
-                </Field>
-              </Form>
+                    </SelectControl>
+                  </Field>
+                  <Field label="Agent">
+                    <SelectControl name="profileId" required>
+                      <SelectItem value="">选择配置</SelectItem>
+                      {profiles.data?.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectControl>
+                  </Field>
+                  <Field label="安装设备">
+                    <SelectControl name="deviceId" required>
+                      <SelectItem value="">选择设备</SelectItem>
+                      {activeDevices.map((d) => (
+                        <SelectItem key={d.id} value={d.id}>
+                          {d.name}（{d.online ? '在线' : '离线'}）
+                        </SelectItem>
+                      ))}
+                    </SelectControl>
+                  </Field>
+                  <Field
+                    label="设备本地 Skill 根目录名称"
+                    hint="在 connector.json 的 skillRoots 中配置，例如 claude-user"
+                  >
+                    <Input name="target" defaultValue="claude-user" required />
+                  </Field>
+                </Form>
+              )}
             </div>
           ) : null}
 

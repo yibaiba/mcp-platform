@@ -8,6 +8,7 @@ import type { ConnectorPreset, ConnectorAuthentication } from '@platform/contrac
 import { ArrowLeft, ArrowUpCircle, Inbox, Network, Plus, RefreshCw, Search } from 'lucide-react';
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { ImportConnections } from './ImportConnections.js';
+import { PackageUpdate } from '../updates/PackageUpdate.js';
 import { ConnectionSettings } from './ConnectionSettings.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
@@ -125,6 +126,7 @@ export default function ConnectionsPage() {
     setEditingDirty(false);
   };
   const [sharing, setSharing] = useState<Connection>();
+  const [updatingPackage, setUpdatingPackage] = useState<Connection>();
   const [show, setShow] = useState(false);
   const [sharesOpen, setSharesOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>('catalog');
@@ -322,15 +324,29 @@ export default function ConnectionsPage() {
       />
       <Feedback error={connections.error ?? devices.error} />
       {availablePackageUpdates.length > 0 ? (
-        <div className="attention" role="status">
+        <div className="attention flex-wrap" role="status">
           <ArrowUpCircle size={16} aria-hidden="true" />
           <span className="grow">
-            有 {availablePackageUpdates.length} 个托管 MCP 服务可安全升级到新稳定版：
-            {availablePackageUpdates
-              .slice(0, 4)
-              .map((u) => `${u.name} (→ ${u.latest})`)
-              .join('、')}
+            有 {availablePackageUpdates.length} 个托管 MCP 服务检测到新稳定版：
           </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {availablePackageUpdates.slice(0, 4).map((u) => {
+              const target = connections.data?.find((c) => c.id === u.connectionId);
+              if (!target) return null;
+              return (
+                <Button
+                  key={u.connectionId}
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setUpdatingPackage(target)}
+                >
+                  <ArrowUpCircle size={12} aria-hidden="true" />
+                  {u.name} → {u.latest}
+                </Button>
+              );
+            })}
+          </div>
         </div>
       ) : null}
       <SharedWithMe
@@ -413,6 +429,7 @@ export default function ConnectionsPage() {
               onNoticeDone={() => setNotice(undefined)}
               onShare={setSharing}
               onEdit={setEditing}
+              onPackageUpdate={setUpdatingPackage}
               onInspect={setInspection}
             />
           ))
@@ -510,6 +527,32 @@ export default function ConnectionsPage() {
           {inspection ? <ConnectionResult result={inspection.result} /> : null}
         </DialogContent>
       </Dialog>
+      <Dialog
+        open={Boolean(updatingPackage)}
+        onOpenChange={(open) => {
+          if (!open) setUpdatingPackage(undefined);
+        }}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ArrowUpCircle size={17} className="text-primary" aria-hidden="true" />
+              MCP 包版本与安全更新：{updatingPackage?.name}
+            </DialogTitle>
+            <DialogDescription>
+              查看当前配置版本与最新稳定版，一键安全升级并在升级后自动刷新工具与防 Rug-Pull 校验；随时支持一键回滚。
+            </DialogDescription>
+          </DialogHeader>
+          {updatingPackage ? (
+            <PackageUpdate
+              id={updatingPackage.id}
+              onMutated={() => {
+                void queryClient.invalidateQueries({ queryKey: ['connections'] });
+              }}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
       <Sheet
         open={Boolean(editing)}
         onOpenChange={(open) => {
@@ -529,6 +572,11 @@ export default function ConnectionsPage() {
               connection={editing}
               lastAttempt={editAttempt}
               onDirtyChange={setEditingDirty}
+              onPackageMutated={async () => {
+                if (!editing) return;
+                const fresh = await api<Connection>(`/connections/${editing.id}`);
+                setEditing(fresh);
+              }}
               onSaved={async (outcome) => {
                 if (!outcome.error) {
                   closeEditor();
