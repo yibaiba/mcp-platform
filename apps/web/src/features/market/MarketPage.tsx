@@ -427,117 +427,123 @@ export default function MarketPage() {
       </div>
 
       {activeTab === 'featured' ? (
-        <Card className="panel padded">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {connectorPresets.map((preset) => {
-              const existing = findPresetMatch(preset, connections);
-              const connected = existing?.status === 'connected';
-              const authSummary = preset.authentication
-                .map((auth) => connectorAuthenticationLabels[auth])
-                .join(' / ');
-              return (
-                <div
-                  key={preset.id}
-                  className="flex flex-col justify-between gap-3 rounded-md border bg-background/60 p-3.5 transition-colors hover:border-primary/40"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start gap-2.5">
-                      <ConnectorIcon presetId={preset.id} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-semibold">{preset.name}</span>
-                          {connected ? (
-                            <Badge variant="default" className="gap-1">
-                              <Check size={11} aria-hidden="true" />
-                              已连接
-                            </Badge>
-                          ) : existing ? (
-                            <Badge variant="outline">已添加</Badge>
-                          ) : null}
-                        </div>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          <Badge variant="secondary">{CATEGORY_LABELS[preset.category]}</Badge>
-                          <Badge variant="outline">{authSummary}</Badge>
-                        </div>
-                      </div>
-                    </div>
-                    <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                      {preset.description}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <a
-                      href={preset.documentationUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
-                    >
-                      文档
-                      <ExternalLink size={12} aria-hidden="true" />
-                    </a>
-                    <div className="flex items-center gap-1.5">
-                      {existing ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void navigate({ to: '/connections' })}
-                        >
-                          管理
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant={existing ? 'ghost' : 'default'}
-                        size="sm"
-                        onClick={() => {
-                          setSourcesOpen(false);
-                          setSelectedServer(undefined);
-                          setSelectedPreset(preset);
-                        }}
-                      >
-                        {existing ? '再添加' : '一键添加'}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-            {isAdmin ? (
-              <div className="flex flex-col justify-between gap-3 rounded-md border border-dashed bg-background/60 p-3.5 transition-colors hover:border-primary/40">
-                <div className="space-y-2">
-                  <div className="flex items-start gap-2.5">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-sm border bg-muted/50 text-foreground">
-                      <FolderSync size={20} aria-hidden="true" />
-                    </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {connectorPresets.map((preset) => {
+            const existing = findPresetMatch(preset, connections);
+            const connected = existing?.status === 'connected';
+            const authSummary = preset.authentication
+              .map((auth) => connectorAuthenticationLabels[auth])
+              .join(' / ');
+            return (
+              <Card
+                key={preset.id}
+                className="flex flex-col justify-between gap-3.5 rounded-xl border p-4 transition-[border-color,box-shadow] duration-150 hover:border-primary/40"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start gap-3">
+                    <ConnectorIcon presetId={preset.id} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-semibold">内置 SSH / SFTP 文件传输</span>
-                        <Badge variant="secondary">平台原生</Badge>
+                        <span className="text-[14px] font-semibold text-foreground">{preset.name}</span>
+                        {connected ? (
+                          <Badge variant="default" className="gap-1">
+                            <Check size={11} aria-hidden="true" />
+                            已连接
+                          </Badge>
+                        ) : existing ? (
+                          <Badge variant="outline">已添加</Badge>
+                        ) : null}
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        <Badge variant="outline">根目录白名单 · 默认只读</Badge>
-                      </div>
+                      <p className="m-0 mt-0.5 truncate text-xs text-muted-foreground" title={`${CATEGORY_LABELS[preset.category]} · ${authSummary}`}>
+                        {CATEGORY_LABELS[preset.category]} · {authSummary}
+                      </p>
                     </div>
                   </div>
                   <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    免装远端插件，通过 SSH 私钥安全读写服务器目录并联动平台 Artifact 流式传输。
+                    {preset.description}
                   </p>
                 </div>
-                <div className="flex items-center justify-end pt-1">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void navigate({ to: '/connections', hash: 'sftp' })}
+
+                <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+                  <a
+                    href={preset.documentationUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary hover:underline"
                   >
-                    配置 SFTP 连接
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </Button>
+                    文档
+                    <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                  <div className="flex items-center gap-1.5">
+                    {existing ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void navigate({ to: '/connections' })}
+                      >
+                        管理
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant={existing ? 'outline' : 'outline'}
+                      size="sm"
+                      className={
+                        existing
+                          ? undefined
+                          : 'border-primary/35 bg-primary/[0.06] text-primary hover:border-primary-solid hover:bg-primary-solid hover:text-primary-solid-foreground'
+                      }
+                      onClick={() => {
+                        setSourcesOpen(false);
+                        setSelectedServer(undefined);
+                        setSelectedPreset(preset);
+                      }}
+                    >
+                      {existing ? '再添加' : '一键添加'}
+                    </Button>
+                  </div>
                 </div>
+              </Card>
+            );
+          })}
+
+          {isAdmin ? (
+            <Card className="flex flex-col justify-between gap-3.5 rounded-xl border p-4 transition-[border-color,box-shadow] duration-150 hover:border-primary/40">
+              <div className="space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-primary/10 text-primary">
+                    <FolderSync size={18} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[14px] font-semibold text-foreground">
+                        SSH / SFTP 文件传输
+                      </span>
+                      <Badge variant="default">平台原生</Badge>
+                    </div>
+                    <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                      根目录白名单 · 默认只读
+                    </p>
+                  </div>
+                </div>
+                <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                  免装远端插件，通过 SSH 私钥安全读写服务器目录并联动平台 Artifact 流式传输。
+                </p>
               </div>
-            ) : null}
-          </div>
-        </Card>
+              <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+                <span className="text-xs text-muted-foreground">零远端依赖</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-primary/35 bg-primary/[0.06] text-primary hover:border-primary-solid hover:bg-primary-solid hover:text-primary-solid-foreground"
+                  onClick={() => void navigate({ to: '/connections', hash: 'sftp' })}
+                >
+                  配置 SFTP
+                  <ArrowRight size={13} aria-hidden="true" />
+                </Button>
+              </div>
+            </Card>
+          ) : null}
+        </div>
       ) : (
         <Card className="panel padded">
           <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-2">

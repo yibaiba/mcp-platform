@@ -58,24 +58,24 @@
 /* ---------- Brand ---------- */
 .brand svg {
   color: var(--primary);
-  filter: drop-shadow(0 0 8px color-mix(in oklch, var(--primary) 45%, transparent));
+  filter: drop-shadow(0 0 8px color-mix(in oklab, var(--primary) 40%, transparent));
 }
 :root[data-theme='light'] .brand svg {
   filter: none;
 }
 .nav-indicator {
-  background: linear-gradient(
-    90deg,
-    color-mix(in oklch, var(--primary) 16%, var(--accent)),
-    var(--accent) 70%
-  );
+  background: var(--accent);
+  border-radius: var(--radius-md);
   box-shadow:
-    inset 2px 0 0 var(--primary),
+    inset 3px 0 0 var(--primary),
     var(--glass-highlight);
 }
-.workspace-navigation a.active,
-.workspace-navigation a.active svg {
+.workspace-navigation a.active {
   color: var(--accent-foreground);
+  font-weight: 600;
+}
+.workspace-navigation a.active svg {
+  color: var(--primary);
 }
 .tab-indicator {
   background: linear-gradient(90deg, var(--primary), var(--brand-2));
@@ -83,6 +83,9 @@
 
 /* ---------- Bento overview tiles ---------- */
 .stat-tiles {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stat-tiles:has(.is-hero) {
   grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
   grid-template-rows: auto auto;
 }
@@ -126,46 +129,52 @@
   height: auto;
   max-height: 120px;
 }
-.stat-tiles > .stat-tile:not(.is-hero) {
+.stat-tiles:has(.is-hero) > .stat-tile:not(.is-hero) {
   grid-column: span 2;
 }
 @media (min-width: 1100px) {
-  .stat-tiles > .stat-tile:not(.is-hero) {
+  .stat-tiles:has(.is-hero) > .stat-tile:not(.is-hero) {
     grid-column: auto;
   }
-  .stat-tiles {
+  .stat-tiles:has(.is-hero) {
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   }
 }
 @media (max-width: 760px) {
-  .stat-tiles {
+  .stat-tiles,
+  .stat-tiles:has(.is-hero) {
     grid-template-columns: minmax(0, 1fr);
   }
   .stat-tile.is-hero {
     grid-row: auto;
     min-height: 0;
   }
-  .stat-tiles > .stat-tile:not(.is-hero) {
+  .stat-tiles:has(.is-hero) > .stat-tile:not(.is-hero) {
     grid-column: auto;
   }
 }
 .stat-tile-icon {
   border-color: var(--panel-border);
-  background: color-mix(in oklch, var(--primary) 10%, var(--card));
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
   box-shadow: var(--glass-highlight);
 }
 
 /* ---------- Status: dot + text, no filled pill ---------- */
 .status i {
-  box-shadow: 0 0 0 3px color-mix(in oklch, currentColor 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, currentColor 18%, transparent);
 }
 
-/* ---------- Light theme: paper, almost no shadow ---------- */
+/* ---------- Light theme: crisp architectural surface ---------- */
 :root[data-theme='light'] body {
   background: var(--background);
 }
 :root[data-theme='light'] .sidebar {
   background-color: var(--surface);
+  border-right-color: var(--border);
+}
+:root[data-theme='light'] .topbar {
+  background-color: rgb(255 255 255 / 0.88);
+  border-bottom-color: var(--border);
 }
 
 /* ---------- Keyboard hints and ⌘K ---------- */
@@ -175,13 +184,13 @@
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--foreground) 6%, transparent);
+  background: color-mix(in oklab, var(--foreground) 5%, var(--card));
   box-shadow: var(--glass-highlight);
   color: var(--muted-foreground);
   font:
-    500 12px/1 ui-monospace,
+    500 11px/1 ui-monospace,
     SFMono-Regular,
     Consolas,
     monospace;
@@ -192,20 +201,22 @@
   gap: 8px;
   height: 32px;
   padding: 0 6px 0 10px;
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--foreground) 4%, transparent);
+  background: color-mix(in oklab, var(--muted) 70%, var(--card));
   box-shadow: var(--glass-highlight);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   cursor: pointer;
   transition:
     color var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out);
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
 }
 .command-trigger:hover {
   color: var(--foreground);
   border-color: var(--control-border);
+  background: var(--card);
 }
 .command-trigger-label {
   min-width: 64px;

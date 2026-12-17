@@ -107,7 +107,7 @@ body {
   height: 2px;
   border-radius: 999px;
   background: var(--primary);
-  box-shadow: 0 0 8px color-mix(in oklch, var(--primary) 50%, transparent);
+  box-shadow: 0 0 8px color-mix(in oklab, var(--primary) 40%, transparent);
   z-index: 2;
 }
 .nav-indicator[data-ready],
@@ -125,7 +125,7 @@ body {
   transition: color var(--duration-fast) var(--ease-out);
 }
 .workspace-navigation > a:hover:not(.active) {
-  background: color-mix(in oklch, var(--muted) 70%, transparent);
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
 }
 
 /* ---------- Overlays: dialog, drawer, menu, tooltip ---------- */
@@ -222,7 +222,7 @@ body {
 [data-slot='button'].bg-primary-solid:hover:not(:disabled) {
   box-shadow:
     var(--glass-highlight),
-    0 4px 16px -6px color-mix(in oklch, var(--primary) 45%, transparent);
+    0 4px 14px -4px color-mix(in oklab, var(--primary-solid) 45%, transparent);
 }
 .row-link,
 .profile-open,
@@ -238,7 +238,7 @@ body {
   transform: scale(0.995);
 }
 .panel:hover {
-  border-color: color-mix(in oklch, var(--border) 60%, var(--subtle-foreground));
+  border-color: color-mix(in oklab, var(--border) 72%, var(--control-border));
 }
 
 /* ---------- Status badges ---------- */

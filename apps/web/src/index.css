@@ -37,14 +37,14 @@
   /* --radius-sm / --radius-md come from :root (unlayered, overrides Tailwind defaults). */
   /* 字号：Tailwind v4 用 --text-* 和 --text-*--line-height 生成 text-caption 等类 */
   --text-caption: 12px;
-  --text-caption--line-height: 16px;
-  --text-body: 13px;
-  --text-body--line-height: 20px;
-  --text-section: 15px;
-  --text-section--line-height: 22px;
-  --text-title: 18px;
+  --text-caption--line-height: 17px;
+  --text-body: 13.5px;
+  --text-body--line-height: 21px;
+  --text-section: 15.5px;
+  --text-section--line-height: 23px;
+  --text-title: 19px;
   --text-title--line-height: 26px;
-  --text-number: 24px;
+  --text-number: 26px;
   --text-number--line-height: 32px;
 }
 * {
@@ -58,12 +58,15 @@ body {
     BlinkMacSystemFont,
     'Segoe UI',
     'PingFang SC',
+    'Hiragino Sans GB',
     'Microsoft YaHei',
     sans-serif;
   font-size: var(--text-body);
-  line-height: 20px;
+  line-height: 21px;
   background: var(--background);
   color: var(--foreground);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 button,
 input,
@@ -104,7 +107,6 @@ button {
   outline-offset: 3px;
 }
 [data-slot='button'] {
-  min-height: 36px;
   font-size: var(--text-body);
 }
 [data-slot='textarea'] {
@@ -144,12 +146,13 @@ h1 {
   font-size: var(--text-title);
   line-height: 26px;
   font-weight: 600;
-  letter-spacing: 0;
+  letter-spacing: -0.02em;
 }
 h2 {
   font-size: var(--text-section);
-  line-height: 22px;
+  line-height: 23px;
   font-weight: 600;
+  letter-spacing: -0.015em;
 }
 h3 {
   font-size: var(--text-body);
@@ -224,20 +227,22 @@ code {
 .workspace-navigation a {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 36px;
   padding: 8px 12px;
   color: var(--color-muted-foreground);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   font-size: var(--text-body);
+  font-weight: 450;
 }
 .workspace-navigation a:hover {
-  background: var(--muted);
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
   color: var(--foreground);
 }
 .workspace-navigation a.active {
   background: var(--accent);
-  color: var(--primary);
+  color: var(--accent-foreground);
+  font-weight: 600;
 }
 .sidebar-bottom {
   margin-top: auto;
@@ -356,9 +361,9 @@ code {
   color: var(--foreground);
 }
 .page {
-  max-width: 1560px;
+  max-width: 1480px;
   margin: auto;
-  padding: 32px 32px 48px;
+  padding: 24px 32px 48px;
   min-height: calc(100vh - var(--topbar-height));
 }
 .page-heading {

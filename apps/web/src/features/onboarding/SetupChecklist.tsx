@@ -233,18 +233,18 @@ export function SetupChecklist() {
   ];
 
   return (
-    <Card className="panel padded space-y-4" aria-label="快速上手引导">
+    <Card className="panel padded mb-5 space-y-3.5" aria-label="快速上手引导">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="m-0 text-base font-medium">快速上手 · 3 步把 MCP 接入你的 AI 客户端</h2>
-          <Badge variant="secondary">
+          <h2 className="m-0 text-[15px] font-semibold">快速上手 · 3 步把 MCP 接入你的 AI 客户端</h2>
+          <Badge variant="default">
             已完成 {done}/{steps.length}
           </Badge>
         </div>
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="xs"
           onClick={() => setCollapsedPersisted(true)}
         >
           收起
@@ -252,54 +252,50 @@ export function SetupChecklist() {
         </Button>
       </div>
 
-      <ol className="m-0 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-3">
+      <ol className="m-0 grid list-none grid-cols-1 divide-y rounded-lg border bg-muted/25 p-0 md:grid-cols-3 md:divide-x md:divide-y-0">
         {steps.map((step, index) => {
           const isDone = complete[index];
           const isCurrent = index === nextIndex;
           return (
             <li
               key={step.title}
-              className={`flex flex-col justify-between gap-3 rounded-lg border p-3.5 transition-colors ${
-                isCurrent
-                  ? 'border-primary/60 bg-primary/5'
-                  : isDone
-                    ? 'border-border/70 bg-muted/20'
-                    : 'border-border bg-background/40'
+              className={`flex flex-col justify-between gap-2.5 p-3.5 transition-colors ${
+                isCurrent ? 'bg-primary/[0.04]' : ''
               }`}
             >
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium ${
+                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                       isDone
-                        ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                         : isCurrent
-                          ? 'bg-primary text-primary-foreground'
-                          : 'border border-border text-muted-foreground'
+                          ? 'bg-primary-solid text-primary-solid-foreground'
+                          : 'border border-border bg-card text-muted-foreground'
                     }`}
                     aria-hidden="true"
                   >
-                    {isDone ? <Check size={13} /> : index + 1}
+                    {isDone ? <Check size={12} /> : index + 1}
                   </span>
-                  <strong className="text-sm font-medium">{step.title}</strong>
+                  <strong className="text-[13px] font-semibold text-foreground">{step.title}</strong>
                 </div>
                 <p className="m-0 text-xs leading-relaxed text-muted-foreground">
                   {step.shortDescription}
                 </p>
               </div>
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex items-center pt-0.5">
                 {isDone ? (
-                  <span className="text-xs text-emerald-600 dark:text-emerald-400">
+                  <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
                     {step.ready}
                   </span>
                 ) : (
                   <Button
-                    size="sm"
+                    size="xs"
                     variant={isCurrent ? 'default' : 'outline'}
                     render={<Link to={step.to} hash={step.hash} />}
                   >
                     {step.action}
-                    <ChevronRight size={14} aria-hidden="true" />
+                    <ChevronRight size={13} aria-hidden="true" />
                   </Button>
                 )}
               </div>
@@ -309,35 +305,28 @@ export function SetupChecklist() {
       </ol>
 
       {done === 0 ? (
-        <div className="space-y-2.5 border-t border-border pt-4">
-          <div className="text-xs font-medium text-muted-foreground">
-            或按你的使用场景直接开始：
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {scenarios.map((item) => {
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.title}
-                  to={item.to}
-                  hash={item.hash}
-                  className="group flex flex-col justify-between gap-2 rounded-lg border border-border bg-background/50 p-3 no-underline transition-colors hover:border-primary/50 hover:bg-muted/30"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                      <Icon size={15} aria-hidden="true" className="shrink-0 text-primary" />
-                      <span>{item.title}</span>
-                    </div>
-                    <p className="m-0 text-xs leading-relaxed text-muted-foreground">{item.desc}</p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary group-hover:underline">
-                    {item.action}
-                    <ChevronRight size={13} aria-hidden="true" />
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <span className="text-xs text-muted-foreground">快捷场景：</span>
+          {scenarios.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.title}
+                to={item.to}
+                hash={item.hash}
+                title={item.desc}
+                className="group inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-card px-2.5 py-1.5 text-xs font-medium text-foreground no-underline transition-[border-color,background-color,color] duration-150 hover:border-primary/40 hover:bg-accent/60 hover:text-primary"
+              >
+                <Icon size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                <span>{item.title}</span>
+                <ChevronRight
+                  size={12}
+                  aria-hidden="true"
+                  className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
+                />
+              </Link>
+            );
+          })}
         </div>
       ) : null}
     </Card>

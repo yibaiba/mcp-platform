@@ -581,58 +581,60 @@ export function GuardrailsPanel() {
           </div>
         </div>
 
-        {/* 4 KPI tiles */}
-        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-md border bg-background/60 p-3">
+        {/* 4 KPI strip */}
+        <div className="mt-3.5 grid divide-y overflow-hidden rounded-lg border bg-muted/20 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+          <div className="p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>待人工审批</span>
+              <span className="font-medium">待人工审批</span>
               <Badge variant={pendingList.length > 0 ? 'destructive' : 'secondary'}>
                 {approvalEnabled ? '防火墙开启' : '未启用'}
               </Badge>
             </div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{pendingList.length} 项</div>
-            <p className="m-0 text-[11px] text-muted-foreground">
+            <div className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums">
+              {pendingList.length} 项
+            </div>
+            <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
               24h 已放行 {summary?.approvedCalls24h ?? 0} · 已拦截 {summary?.blockedCalls24h ?? 0}
             </p>
           </div>
 
-          <div className="rounded-md border bg-background/60 p-3">
+          <div className="p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>24h DLP 敏感脱敏</span>
+              <span className="font-medium">24h DLP 敏感脱敏</span>
               <Badge variant={dlpEnabled ? 'default' : 'secondary'}>
                 {dlpEnabled ? (dlpMode === 'block' ? '阻断模式' : '脱敏模式') : '未启用'}
               </Badge>
             </div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">
+            <div className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums">
               {summary?.dlpRedactions24h ?? 0} 处
             </div>
-            <p className="m-0 text-[11px] text-muted-foreground">
+            <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
               已启用 {detectors.length} 项内置规则 + {customPatterns.filter((c) => c.enabled).length} 项自定义规则
             </p>
           </div>
 
-          <div className="rounded-md border bg-background/60 p-3">
+          <div className="p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Webhook 告警通道</span>
+              <span className="font-medium">Webhook 告警通道</span>
               <Badge variant={(summary?.activeChannels ?? 0) > 0 ? 'default' : 'secondary'}>
                 {(summary?.activeChannels ?? 0) > 0 ? '已接入' : '未配置'}
               </Badge>
             </div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">
+            <div className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums">
               {summary?.activeChannels ?? 0} 个活跃
             </div>
-            <p className="m-0 text-[11px] text-muted-foreground">
+            <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
               支持飞书卡片、钉钉加签、Slack 与通用 Webhook
             </p>
           </div>
 
-          <div className="rounded-md border bg-background/60 p-3">
+          <div className="p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>零重放安全承诺</span>
-              <ShieldCheck size={14} className="text-emerald-500" aria-hidden="true" />
+              <span className="font-medium">零重放安全承诺</span>
+              <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             </div>
-            <div className="mt-1 text-sm font-semibold">执行前阻断 · 明文不落盘</div>
-            <p className="m-0 text-[11px] text-muted-foreground">
+            <div className="mt-1.5 text-sm font-semibold">执行前阻断 · 明文不落盘</div>
+            <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
               超时/拒绝绝不调用上游；Webhook 密钥 AES-GCM 加密存储
             </p>
           </div>
@@ -660,34 +662,36 @@ export function GuardrailsPanel() {
       ) : null}
 
       {/* Section Switcher */}
-      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="安全防火墙配置分区">
-        {[
-          { id: 'approval' as const, label: '高危审批防火墙', icon: ShieldAlert },
-          { id: 'dlp' as const, label: 'DLP 敏感脱敏与演练', icon: EyeOff },
-          { id: 'notifications' as const, label: `通知通道 (${channels.length})`, icon: Bell },
-          {
-            id: 'audit' as const,
-            label: `审计记录 (${eventsQuery.data?.length ?? 0})`,
-            icon: ShieldCheck,
-          },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = section === tab.id;
-          return (
-            <Button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              size="sm"
-              variant={active ? 'default' : 'outline'}
-              onClick={() => setSection(tab.id)}
-            >
-              <Icon size={14} aria-hidden="true" />
-              {tab.label}
-            </Button>
-          );
-        })}
+      <div className="flex flex-wrap items-center">
+        <div className="segmented flex-wrap" role="tablist" aria-label="安全防火墙配置分区">
+          {[
+            { id: 'approval' as const, label: '高危审批防火墙', icon: ShieldAlert },
+            { id: 'dlp' as const, label: 'DLP 敏感脱敏与演练', icon: EyeOff },
+            { id: 'notifications' as const, label: `通知通道 (${channels.length})`, icon: Bell },
+            {
+              id: 'audit' as const,
+              label: `审计记录 (${eventsQuery.data?.length ?? 0})`,
+              icon: ShieldCheck,
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = section === tab.id;
+            return (
+              <Button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                size="sm"
+                variant="ghost"
+                onClick={() => setSection(tab.id)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                {tab.label}
+              </Button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Tab 1: Pre-call Approval Policy */}
@@ -700,12 +704,18 @@ export function GuardrailsPanel() {
                 命中规则的 MCP / REST / Code Mode 工具调用会在触达上游前暂停，等待你在控制台或飞书/钉钉点击放行。
               </p>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+            <label
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                approvalEnabled
+                  ? 'border-primary/40 bg-accent text-accent-foreground'
+                  : 'border-border bg-muted/40 text-foreground hover:bg-muted'
+              }`}
+            >
               <input
                 type="checkbox"
                 checked={approvalEnabled}
                 onChange={(e) => setApprovalEnabled(e.target.checked)}
-                className="size-4 accent-primary"
+                className="size-3.5 accent-primary"
               />
               启用执行前审批防火墙
             </label>
@@ -717,8 +727,10 @@ export function GuardrailsPanel() {
               return (
                 <label
                   key={opt.id}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-3 transition-colors ${
-                    checked ? 'border-primary/60 bg-primary/5' : 'bg-background/50'
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors ${
+                    checked
+                      ? 'border-primary/45 bg-accent/60'
+                      : 'border-border bg-card hover:bg-muted/40'
                   }`}
                 >
                   <input
@@ -728,8 +740,10 @@ export function GuardrailsPanel() {
                     className="mt-0.5 size-4 accent-primary"
                   />
                   <div>
-                    <div className="text-xs font-medium">{opt.label}</div>
-                    <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">{opt.desc}</p>
+                    <div className="text-xs font-semibold text-foreground">{opt.label}</div>
+                    <p className="m-0 mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                      {opt.desc}
+                    </p>
                   </div>
                 </label>
               );
@@ -738,9 +752,14 @@ export function GuardrailsPanel() {
 
           <div className="grid gap-4 md:grid-cols-2">
             <div>
-              <div className="text-xs font-medium">按工具名通配符强制审批（支持 * 和 ?）</div>
-              <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
-                即使工具标记为只读，命中这些模式时也会触发人工审批（例如 `*delete*`、`sftp_write*`、`drop_*`）。
+              <div className="text-xs font-semibold text-foreground">
+                按工具名通配符强制审批（支持 * 和 ?）
+              </div>
+              <p className="m-0 mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                即使工具标记为只读，命中这些模式时也会触发人工审批（例如{' '}
+                <code className="rounded bg-muted px-1 py-0.5 text-[11px]">*delete*</code>、
+                <code className="rounded bg-muted px-1 py-0.5 text-[11px]">sftp_write*</code>、
+                <code className="rounded bg-muted px-1 py-0.5 text-[11px]">drop_*</code>）。
               </p>
               <div className="mt-2 flex gap-2">
                 <Input
@@ -780,35 +799,46 @@ export function GuardrailsPanel() {
             </div>
 
             <div>
-              <label className="text-xs font-medium" htmlFor="approval-timeout">
+              <label className="text-xs font-semibold text-foreground" htmlFor="approval-timeout">
                 审批等待超时（秒）
               </label>
-              <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
+              <p className="m-0 mt-1 text-[11px] leading-relaxed text-muted-foreground">
                 超时未处理将自动拦截并向调用方返回明确超时错误，绝不静默执行。
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                {[30, 60, 120, 300].map((sec) => (
-                  <Button
-                    key={sec}
-                    type="button"
-                    size="sm"
-                    variant={timeoutSeconds === sec ? 'default' : 'outline'}
-                    onClick={() => setTimeoutSeconds(sec)}
-                  >
-                    {sec} 秒
-                  </Button>
-                ))}
-                <Input
-                  id="approval-timeout"
-                  type="number"
-                  min={15}
-                  max={600}
-                  value={timeoutSeconds}
-                  onChange={(e) =>
-                    setTimeoutSeconds(Math.max(15, Math.min(600, Number(e.target.value) || 120)))
-                  }
-                  className="h-8 w-24 text-xs tabular-nums"
-                />
+                {[30, 60, 120, 300].map((sec) => {
+                  const selected = timeoutSeconds === sec;
+                  return (
+                    <Button
+                      key={sec}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className={
+                        selected
+                          ? 'border-primary bg-accent font-semibold text-accent-foreground hover:bg-accent'
+                          : undefined
+                      }
+                      onClick={() => setTimeoutSeconds(sec)}
+                    >
+                      {sec} 秒
+                    </Button>
+                  );
+                })}
+                <div className="inline-flex items-center gap-1.5">
+                  <Input
+                    id="approval-timeout"
+                    type="number"
+                    min={15}
+                    max={600}
+                    value={timeoutSeconds}
+                    onChange={(e) =>
+                      setTimeoutSeconds(Math.max(15, Math.min(600, Number(e.target.value) || 120)))
+                    }
+                    className="h-8 w-20 text-xs tabular-nums"
+                  />
+                  <span className="text-xs text-muted-foreground">秒</span>
+                </div>
               </div>
             </div>
           </div>
@@ -836,35 +866,45 @@ export function GuardrailsPanel() {
                   在工具返回内容发送给大模型或写入产物前自动扫描并脱敏密钥、连接串与个人隐私，防止上下文泄密。
                 </p>
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+              <label
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  dlpEnabled
+                    ? 'border-primary/40 bg-accent text-accent-foreground'
+                    : 'border-border bg-muted/40 text-foreground hover:bg-muted'
+                }`}
+              >
                 <input
                   type="checkbox"
                   checked={dlpEnabled}
                   onChange={(e) => setDlpEnabled(e.target.checked)}
-                  className="size-4 accent-primary"
+                  className="size-3.5 accent-primary"
                 />
                 启用 DLP 防护
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-xs text-muted-foreground">命中后的处置动作：</span>
-              <Button
-                type="button"
-                size="sm"
-                variant={dlpMode === 'mask' ? 'default' : 'outline'}
-                onClick={() => setDlpMode('mask')}
-              >
-                自动打码脱敏（推荐）
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={dlpMode === 'block' ? 'destructive' : 'outline'}
-                onClick={() => setDlpMode('block')}
-              >
-                直接阻断整条返回
-              </Button>
+              <div className="segmented" role="group" aria-label="DLP 处置模式">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={dlpMode === 'mask'}
+                  onClick={() => setDlpMode('mask')}
+                >
+                  自动打码脱敏（推荐）
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={dlpMode === 'block'}
+                  onClick={() => setDlpMode('block')}
+                >
+                  直接阻断整条返回
+                </Button>
+              </div>
             </div>
 
             <div className="grid gap-2 sm:grid-cols-2">
