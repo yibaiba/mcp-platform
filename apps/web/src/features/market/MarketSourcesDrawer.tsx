@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import { safeHttpUrl } from '../../lib/url.js';
 import { api, json } from '../../lib/api.js';
 import { useMe } from '../../lib/me.js';
 import { toast } from '../../components/shared/Toast.js';
@@ -188,15 +189,21 @@ export function MarketSourcesDrawer({
                       </Badge>
                     ) : null}
                   </div>
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
-                  >
-                    <span className="truncate">{shortSourceAddress(item)}</span>
-                    <ExternalLink size={11} className="shrink-0" aria-hidden="true" />
-                  </a>
+                  {safeHttpUrl(item.url) ? (
+                    <a
+                      href={safeHttpUrl(item.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      <span className="truncate">{shortSourceAddress(item)}</span>
+                      <ExternalLink size={11} className="shrink-0" aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">
+                      {shortSourceAddress(item)}
+                    </span>
+                  )}
                 </div>
               </div>
 

@@ -184,12 +184,12 @@ func (s *Service) isInstalledBundleLaunch(command string, args []string, env map
 	if !isAllowedInterpreterName(manifest.Server.Type, command) {
 		return false
 	}
-	// Never allow a command pointing inside the bundle storage directory.
+	// Never allow a relative command path or a command pointing inside the bundle storage directory.
 	if strings.ContainsAny(command, `/\`) {
-		cmdAbs, err := filepath.Abs(command)
-		if err != nil {
+		if !filepath.IsAbs(command) {
 			return false
 		}
+		cmdAbs := filepath.Clean(command)
 		if cmdReal, err := filepath.EvalSymlinks(cmdAbs); err == nil {
 			cmdAbs = cmdReal
 		}

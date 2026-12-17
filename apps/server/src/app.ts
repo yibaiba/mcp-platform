@@ -41,7 +41,7 @@ import { skillRoutes } from './modules/skills/routes.js';
 import { SkillDiscoveryService } from './modules/skills/skillDiscovery.js';
 import { artifactRoutes } from './modules/artifacts/routes.js';
 import { importGit } from './modules/skills/gitImporter.js';
-import { previewOwnedImport, applyImport } from './modules/mcp/importService.js';
+import { previewOwnedImport, applyImport, exportMcpJson } from './modules/mcp/importService.js';
 import { appRoutes } from './modules/apps/routes.js';
 import { interactionRoutes } from './modules/interactions/routes.js';
 import { openApiRoutes } from './modules/openapi/routes.js';
@@ -438,6 +438,9 @@ function registerManagement(
   );
   app.post('/api/v1/import/apply', async (c) =>
     c.json(await applyImport(s.connections, owner(c), await c.req.json()), 201),
+  );
+  app.get('/api/v1/import/export-mcp-json', async (c) =>
+    c.json(await exportMcpJson(s.connections, owner(c))),
   );
   app.get('/api/v1/calls', async (c) =>
     c.json(

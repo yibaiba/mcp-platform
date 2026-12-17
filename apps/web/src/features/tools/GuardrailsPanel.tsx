@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -41,6 +41,7 @@ import { Badge } from '../../components/ui/badge.js';
 import { Input } from '../../components/ui/input.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { Feedback, ListSkeleton, relativeTime } from '../../components/shared/Controls.js';
+import { useDraftProtection } from '../../components/shared/useDraftProtection.js';
 import { toast } from '../../components/shared/Toast.js';
 
 type GuardrailsSummary = {
@@ -361,6 +362,68 @@ export function GuardrailsPanel() {
 
   const [channels, setChannels] = useState<DraftChannel[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [savedSnapshot, setSavedSnapshot] = useState<string>('');
+
+  const buildSnapshot = (state: {
+    approvalEnabled: boolean;
+    levels: GuardrailSafetyLevel[];
+    toolPatterns: string[];
+    timeoutSeconds: number;
+    dlpEnabled: boolean;
+    dlpMode: 'mask' | 'block';
+    detectors: DlpDetectorId[];
+    customPatterns: DlpCustomPattern[];
+    quotasEnabled: boolean;
+    quotaRules: QuotaRule[];
+    circuitEnabled: boolean;
+    failureThreshold: number;
+    cooldownSeconds: number;
+    countToolErrors: boolean;
+    ignoreToolPatterns: string[];
+    channels: DraftChannel[];
+  }) => JSON.stringify(state);
+
+  const currentSnapshot = useMemo(
+    () =>
+      buildSnapshot({
+        approvalEnabled,
+        levels,
+        toolPatterns,
+        timeoutSeconds,
+        dlpEnabled,
+        dlpMode,
+        detectors,
+        customPatterns,
+        quotasEnabled,
+        quotaRules,
+        circuitEnabled,
+        failureThreshold,
+        cooldownSeconds,
+        countToolErrors,
+        ignoreToolPatterns,
+        channels,
+      }),
+    [
+      approvalEnabled,
+      levels,
+      toolPatterns,
+      timeoutSeconds,
+      dlpEnabled,
+      dlpMode,
+      detectors,
+      customPatterns,
+      quotasEnabled,
+      quotaRules,
+      circuitEnabled,
+      failureThreshold,
+      cooldownSeconds,
+      countToolErrors,
+      ignoreToolPatterns,
+      channels,
+    ],
+  );
+  const isDirty = hydrated && Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot;
+  const draftProtection = useDraftProtection(isDirty);
 
   // DLP Playground state
   const [dlpSample, setDlpSample] = useState(buildSyntheticSample);
@@ -388,13 +451,32 @@ export function GuardrailsPanel() {
     setCooldownSeconds(p.circuitBreaker?.cooldownSeconds ?? 60);
     setCountToolErrors(p.circuitBreaker?.countToolErrors ?? true);
     setIgnoreToolPatterns(p.circuitBreaker?.ignoreToolPatterns ?? []);
-    setChannels(
-      p.channels.map((c) => ({
-        ...c,
-        webhookUrl: '',
-        secret: '',
-        clearSecret: false,
-      })),
+    const nextChannels: DraftChannel[] = p.channels.map((c) => ({
+      ...c,
+      webhookUrl: '',
+      secret: '',
+      clearSecret: false,
+    }));
+    setChannels(nextChannels);
+    setSavedSnapshot(
+      buildSnapshot({
+        approvalEnabled: p.approval.enabled,
+        levels: p.approval.levels,
+        toolPatterns: p.approval.toolPatterns,
+        timeoutSeconds: p.approval.timeoutSeconds,
+        dlpEnabled: p.dlp.enabled,
+        dlpMode: p.dlp.mode,
+        detectors: p.dlp.detectors,
+        customPatterns: p.dlp.customPatterns,
+        quotasEnabled: p.quotas?.enabled ?? false,
+        quotaRules: p.quotas?.rules ?? [],
+        circuitEnabled: p.circuitBreaker?.enabled ?? false,
+        failureThreshold: p.circuitBreaker?.failureThreshold ?? 5,
+        cooldownSeconds: p.circuitBreaker?.cooldownSeconds ?? 60,
+        countToolErrors: p.circuitBreaker?.countToolErrors ?? true,
+        ignoreToolPatterns: p.circuitBreaker?.ignoreToolPatterns ?? [],
+        channels: nextChannels,
+      }),
     );
     setHydrated(true);
   }, [policyQuery.data, hydrated]);
@@ -448,15 +530,34 @@ export function GuardrailsPanel() {
       }),
     onSuccess: (saved) => {
       toast.success('安全防火墙策略已保存并即时生效');
+      const nextChannels: DraftChannel[] = saved.channels.map((c) => ({
+        ...c,
+        webhookUrl: '',
+        secret: '',
+        clearSecret: false,
+      }));
       setApprovalEnabled(saved.approval.enabled);
       setDlpEnabled(saved.dlp.enabled);
-      setChannels(
-        saved.channels.map((c) => ({
-          ...c,
-          webhookUrl: '',
-          secret: '',
-          clearSecret: false,
-        })),
+      setChannels(nextChannels);
+      setSavedSnapshot(
+        buildSnapshot({
+          approvalEnabled: saved.approval.enabled,
+          levels,
+          toolPatterns,
+          timeoutSeconds,
+          dlpEnabled: saved.dlp.enabled,
+          dlpMode,
+          detectors,
+          customPatterns,
+          quotasEnabled,
+          quotaRules,
+          circuitEnabled,
+          failureThreshold,
+          cooldownSeconds,
+          countToolErrors,
+          ignoreToolPatterns,
+          channels: nextChannels,
+        }),
       );
       void qc.invalidateQueries({ queryKey: ['guardrails-policy'] });
       void qc.invalidateQueries({ queryKey: ['guardrails-summary'] });
@@ -693,9 +794,14 @@ export function GuardrailsPanel() {
               <Sparkles size={14} aria-hidden="true" />
               {bothOn ? '暂停全部防护' : '一键开启防护'}
             </Button>
+            {isDirty ? (
+              <Badge variant="outline" className="text-[11px] text-amber-600 dark:text-amber-400">
+                有未保存更改
+              </Badge>
+            ) : null}
             <Button
               size="sm"
-              variant="secondary"
+              variant={isDirty ? 'default' : 'secondary'}
               disabled={savePolicy.isPending}
               onClick={() => savePolicy.mutate(undefined)}
             >
@@ -703,6 +809,7 @@ export function GuardrailsPanel() {
             </Button>
           </div>
         </div>
+        {draftProtection.confirmation}
 
         {/* 4 KPI tiles */}
         <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

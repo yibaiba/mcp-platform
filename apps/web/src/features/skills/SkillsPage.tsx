@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { toast } from '../../components/shared/Toast.js';
 import { copyToClipboard } from '../../lib/clipboard.js';
+import { safeHttpUrl } from '../../lib/url.js';
 import {
   Dialog,
   DialogContent,
@@ -572,11 +573,11 @@ export default function SkillsPage() {
                     ) : null}
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                       <span>来源：{skillSourceLabel(selected.source)}</span>
-                      {selected.source.startsWith('https://') ? (
+                      {safeHttpUrl(selected.source) ? (
                         <a
-                          href={selected.source}
+                          href={safeHttpUrl(selected.source)}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="inline-flex items-center gap-0.5 text-primary hover:underline"
                         >
                           查看仓库

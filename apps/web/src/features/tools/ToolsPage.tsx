@@ -1,5 +1,5 @@
 import { PageHeader } from '../../components/shared/PageHeader.js';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronRight, Wrench } from 'lucide-react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
@@ -71,6 +71,25 @@ export default function ToolsPage() {
   const connection = selected ? connectionById.get(selected.connectionId) : undefined;
   const profile = profiles.data?.find((item) => item.id === profileId);
   const [view, setView] = useState<'tools' | 'content'>('tools');
+  const [contentCount, setContentCount] = useState<{
+    filtered: number;
+    total: number;
+    pending: boolean;
+    error: boolean;
+  }>({ filtered: 0, total: 0, pending: false, error: false });
+  const handleContentCountChange = useCallback(
+    (next: { filtered: number; total: number; pending: boolean; error: boolean }) => {
+      setContentCount((prev) =>
+        prev.filtered === next.filtered &&
+        prev.total === next.total &&
+        prev.pending === next.pending &&
+        prev.error === next.error
+          ? prev
+          : next,
+      );
+    },
+    [],
+  );
   const update = (patch: ToolSearch) =>
     void navigate({ replace: true, search: (previous) => ({ ...previous, ...patch }) });
   if (filters.tab === 'guardrails') {
@@ -98,7 +117,19 @@ export default function ToolsPage() {
         onChange={update}
       >
         <p role="status" className="filter-count">
-          {tools.isPending ? (
+          {view === 'content' ? (
+            contentCount.pending ? (
+              <span className="sr-only">正在读取提示词与资源</span>
+            ) : contentCount.error ? (
+              '读取失败'
+            ) : (
+              <>
+                <span className="sr-only">显示 </span>
+                {contentCount.filtered} / {contentCount.total}
+                <span className="sr-only"> 个条目</span>
+              </>
+            )
+          ) : tools.isPending ? (
             <span className="sr-only">正在读取工具列表</span>
           ) : tools.isError ? (
             '读取失败'
@@ -157,6 +188,7 @@ export default function ToolsPage() {
           deviceId={filters.deviceId}
           q={filters.q}
           onClearFilters={() => update({ connectionId: '', deviceId: '', q: '' })}
+          onCountChange={handleContentCountChange}
         />
       ) : (
         <div className="tool-layout">

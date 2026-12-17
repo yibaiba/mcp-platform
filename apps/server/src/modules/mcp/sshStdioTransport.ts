@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -10,6 +10,7 @@ import { ManagedStdioTransport } from '@platform/mcp';
 import type { ConnectionInput } from '@platform/contracts';
 import { AppError } from '../../shared/errors.js';
 import { allowPrivateGeneralEgress, assertSafeHostAddress } from '../../shared/ssrf.js';
+import { parseKnownHostKey } from '../sftp/hostVerifier.js';
 
 const execFileAsync = promisify(execFile);
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -117,15 +118,22 @@ export class SshStdioTransport implements Transport {
   onmessage?: (message: JSONRPCMessage) => void;
   private inner?: ManagedStdioTransport;
   private tempDir?: string;
+  private knownHostsPath?: string;
+  private knownHostPersisted = false;
   private stopping?: Promise<void>;
 
-  constructor(private readonly config: ConnectionInput) {}
+  constructor(
+    private readonly config: ConnectionInput,
+    private readonly options?: { onKnownHostObserved?: (knownHost: string) => void | Promise<void> },
+  ) {}
 
   async start() {
     if (this.inner) throw new Error('SSH 托管进程已启动');
     const ssh = this.config.ssh;
     if (!ssh || !this.config.command)
       throw new AppError('VALIDATION', 'ssh-stdio 缺少 SSH 连接配置或启动命令');
+    if (!ssh.knownHost && !ssh.trustFirstUse)
+      throw new AppError('SSH_HOST_KEY_MISMATCH', '未配置 known_hosts 主机指纹且未开启首次信任', 403);
     try {
       await assertSafeHostAddress(ssh.host, { allowPrivate: allowPrivateGeneralEgress() });
     } catch (error) {
@@ -149,6 +157,7 @@ export class SshStdioTransport implements Transport {
       if (process.platform !== 'win32') await chmod(tempDir, 0o700);
       const keyPath = join(tempDir, 'id_key');
       const knownHostsPath = join(tempDir, 'known_hosts');
+      this.knownHostsPath = knownHostsPath;
       const normalizedKey = `${ssh.privateKey.replace(/\r\n/g, '\n').trimEnd()}\n`;
       await writeFile(keyPath, normalizedKey, { mode: 0o600, encoding: 'utf8' });
       await lockPrivateKeyPermissions(keyPath);
@@ -175,10 +184,13 @@ export class SshStdioTransport implements Transport {
       });
       this.inner = inner;
       inner.stderr.pipe(this.stderr);
-      inner.onmessage = (message) => this.onmessage?.(message);
+      inner.onmessage = (message) => {
+        void this.captureLearnedKnownHost();
+        this.onmessage?.(message);
+      };
       inner.onerror = (error) => this.onerror?.(error);
       inner.onclose = () => {
-        void this.cleanupTempDir();
+        void this.captureLearnedKnownHost().finally(() => void this.cleanupTempDir());
         this.onclose?.();
       };
       await inner.start();
@@ -203,8 +215,31 @@ export class SshStdioTransport implements Transport {
       await this.inner?.close();
     } finally {
       this.inner = undefined;
+      await this.captureLearnedKnownHost();
       await this.cleanupTempDir();
       this.stderr.end();
+    }
+  }
+
+  private async captureLearnedKnownHost() {
+    if (this.knownHostPersisted) return;
+    const ssh = this.config.ssh;
+    const path = this.knownHostsPath;
+    if (!ssh || ssh.knownHost || !ssh.trustFirstUse || !path) return;
+    try {
+      const content = await readFile(path, 'utf8');
+      const line = content
+        .split(/\r?\n/)
+        .map((item) => item.trim())
+        .find((item) => item.length > 0 && !item.startsWith('#'));
+      if (!line) return;
+      parseKnownHostKey(line);
+      this.knownHostPersisted = true;
+      ssh.knownHost = line;
+      ssh.trustFirstUse = false;
+      await this.options?.onKnownHostObserved?.(line);
+    } catch {
+      // Ignore if file has not been written yet or contains an unreadable entry.
     }
   }
 
@@ -212,6 +247,7 @@ export class SshStdioTransport implements Transport {
     const dir = this.tempDir;
     if (!dir) return;
     this.tempDir = undefined;
+    this.knownHostsPath = undefined;
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

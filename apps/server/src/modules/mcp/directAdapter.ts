@@ -29,6 +29,7 @@ type DirectEffects = {
   logStderr: (message: string) => void;
   fetch?: typeof fetch;
   beforeCall?: () => Promise<unknown>;
+  persistKnownHost?: (knownHost: string) => Promise<void>;
 };
 type DirectSession = ReturnType<typeof createSession>;
 
@@ -36,6 +37,7 @@ function createTransport(input: {
   config: ConnectionInput;
   authProvider: OAuthClientProvider;
   fetch: typeof fetch;
+  persistKnownHost?: (knownHost: string) => Promise<void>;
 }) {
   const { config, authProvider } = input;
   if (config.transport === 'stdio')
@@ -46,7 +48,10 @@ function createTransport(input: {
       cwd: config.cwd,
       shutdownGraceMs: config.lifecycle.shutdownGraceMs,
     });
-  if (config.transport === 'ssh-stdio') return new SshStdioTransport(config);
+  if (config.transport === 'ssh-stdio')
+    return new SshStdioTransport(config, {
+      onKnownHostObserved: input.persistKnownHost,
+    });
   const guardedFetch: typeof fetch = async (target, init) => {
     const rawUrl =
       typeof target === 'string'
@@ -95,6 +100,7 @@ function createSession(input: {
     config,
     authProvider: input.authProvider,
     fetch: input.effects.fetch ?? fetch,
+    persistKnownHost: input.effects.persistKnownHost,
   });
   const interactive = new InteractiveClient(
     client,

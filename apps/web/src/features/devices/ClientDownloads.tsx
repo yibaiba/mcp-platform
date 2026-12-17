@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import { Download, ExternalLink, Laptop, Terminal } from 'lucide-react';
-import { connectorTargets } from '@platform/contracts';
 import { Button } from '../../components/ui/button.js';
 import { Disclosure } from '../../components/shared/Disclosure.js';
 import { Feedback } from '../../components/shared/Controls.js';
@@ -67,7 +66,7 @@ export function DesktopDownloadActions({ compact = false }: { compact?: boolean 
           variant="outline"
           size="sm"
           render={
-            <a href={DESKTOP_RELEASES_URL} target="_blank" rel="noreferrer">
+            <a href={DESKTOP_RELEASES_URL} target="_blank" rel="noopener noreferrer">
               <ExternalLink size={14} aria-hidden="true" />
               GitHub Releases
             </a>
@@ -85,7 +84,7 @@ export function DesktopDownloadActions({ compact = false }: { compact?: boolean 
       ) : desktopAssets.isSuccess ? (
         <p className="m-0 text-xs text-muted-foreground">
           当前服务器暂未打包桌面端二进制，可前往 GitHub Releases 下载，或在宿主机运行{' '}
-          <code>connector/scripts/build-desktop.sh</code> 构建后刷新。
+          <code>pnpm connector:desktop:build</code> 构建后刷新。
         </p>
       ) : null}
     </div>
@@ -146,26 +145,6 @@ export function ClientDownloads({ onStartPairing }: { onStartPairing?: () => voi
           终端 CLI 连接器（服务器 / 无界面环境）
         </h3>
         <DeviceInstaller />
-        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          <span>直链下载：</span>
-          {connectorTargets.map((target) => (
-            <a
-              key={target.filename}
-              href={`/api/v1/connector/downloads/${target.filename}`}
-              download={target.filename}
-              className="text-primary hover:underline"
-            >
-              {target.label}
-            </a>
-          ))}
-          <a
-            href="/api/v1/connector/downloads/SHA256SUMS"
-            download="SHA256SUMS"
-            className="hover:underline"
-          >
-            SHA256SUMS
-          </a>
-        </div>
       </section>
     </div>
   );

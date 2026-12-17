@@ -25,6 +25,7 @@ export class NetworkService {
   private current?: { revision: number; client: NetworkClient };
   private currentUser?: { revision: number; client: NetworkClient };
   private currentStrict?: { revision: number; client: NetworkClient };
+  private currentMarket?: { revision: number; client: NetworkClient };
   private cachedSnapshot?: { revision: number; config: NetworkConfig };
   private readonly retired = new Set<NetworkClient>();
   constructor(
@@ -172,6 +173,21 @@ export class NetworkService {
     }
     return this.currentStrict.client.fetch(input, init);
   };
+  /** Outbound HTTP fetch for MCP Registry market sources: pins DNS via SSRF policy and never injects admin GitHub mirror tokens. */
+  marketFetch: typeof fetch = async (input, init) => {
+    const snapshot = await this.snapshot();
+    if (this.currentMarket?.revision !== snapshot.revision) {
+      this.retireClient(this.currentMarket?.client);
+      this.currentMarket = {
+        revision: snapshot.revision,
+        client: new NetworkClient(snapshot.config, this.deps.fetch, {
+          rewriteGithub: false,
+          ssrfPolicy: () => ({ allowPrivate: process.env.ALLOW_PRIVATE_MARKET_SOURCES === 'true' }),
+        }),
+      };
+    }
+    return this.currentMarket.client.fetch(input, init);
+  };
   async process<T extends { command?: string; args: string[]; env: Record<string, string> }>(
     input: T,
   ) {
@@ -210,6 +226,7 @@ export class NetworkService {
       this.current?.client.close(),
       this.currentUser?.client.close(),
       this.currentStrict?.client.close(),
+      this.currentMarket?.client.close(),
       ...[...this.retired].map((client) => client.close()),
     ]);
   }

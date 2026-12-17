@@ -66,7 +66,7 @@ cask "mcp-platform-connector" do
   version "0.1.0"
   sha256 "<SHA256_OF_UNIVERSAL_DMG_FROM_DESKTOP-SHA256SUMS>"
 
-  url "https://github.com/yibaiba/mcp-platform/releases/download/v#{version}/mcplatform-connector-#{version}-darwin-universal.dmg"
+  url "https://github.com/yibaiba/mcp-platform/releases/download/v#{version}/mcplatform-connector_#{version}_macos-universal.dmg"
   name "MCP Platform Connector"
   desc "Zero-Electron native MCP & Skills manager and cross-device connector"
   homepage "https://github.com/yibaiba/mcp-platform"

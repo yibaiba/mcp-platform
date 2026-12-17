@@ -33,6 +33,7 @@ import {
 import { SelectControl } from '../../components/shared/SelectControl.js';
 import { SelectItem } from '../../components/ui/select.js';
 import { PageHeader } from '../../components/shared/PageHeader.js';
+import { safeHttpUrl } from '../../lib/url.js';
 import { ApiError, api, json, type Connection, type Device } from '../../lib/api.js';
 import { useMe } from '../../lib/me.js';
 import { toast } from '../../components/shared/Toast.js';
@@ -467,15 +468,19 @@ export default function MarketPage() {
                   </div>
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <a
-                      href={preset.documentationUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
-                    >
-                      文档
-                      <ExternalLink size={12} aria-hidden="true" />
-                    </a>
+                    {safeHttpUrl(preset.documentationUrl) ? (
+                      <a
+                        href={safeHttpUrl(preset.documentationUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
+                      >
+                        文档
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span />
+                    )}
                     <div className="flex items-center gap-1.5">
                       {existing ? (
                         <Button
@@ -629,14 +634,20 @@ export default function MarketPage() {
             ) : (
               <span className="text-xs text-muted-foreground">
                 来源仓库：
-                <a
-                  href={activeSource?.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-mono text-foreground hover:underline"
-                >
-                  {activeSource?.url.replace(/^https?:\/\/github\.com\//i, '')}
-                </a>
+                {safeHttpUrl(activeSource?.url) ? (
+                  <a
+                    href={safeHttpUrl(activeSource?.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono text-foreground hover:underline"
+                  >
+                    {activeSource?.url.replace(/^https?:\/\/github\.com\//i, '')}
+                  </a>
+                ) : (
+                  <span className="font-mono text-foreground">
+                    {activeSource?.url.replace(/^https?:\/\/github\.com\//i, '')}
+                  </span>
+                )}
               </span>
             )}
             {listing.data ? (
@@ -755,22 +766,22 @@ export default function MarketPage() {
 
                     <div className="flex items-center justify-between gap-2 border-t pt-2.5">
                       <div className="flex items-center gap-3 text-xs">
-                        {server.websiteUrl ? (
+                        {safeHttpUrl(server.websiteUrl) ? (
                           <a
-                            href={server.websiteUrl}
+                            href={safeHttpUrl(server.websiteUrl)}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
                           >
                             官网
                             <ExternalLink size={11} aria-hidden="true" />
                           </a>
                         ) : null}
-                        {repoUrl ? (
+                        {safeHttpUrl(repoUrl) ? (
                           <a
-                            href={repoUrl}
+                            href={safeHttpUrl(repoUrl)}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
                           >
                             仓库
@@ -911,24 +922,24 @@ function MarketDetail({ name, sourceId }: { name: string; sourceId: string }) {
       {detail.data?.server.description ? (
         <p className="text-sm text-muted-foreground">{detail.data.server.description}</p>
       ) : null}
-      {detail.data?.server.websiteUrl || repoUrl ? (
+      {safeHttpUrl(detail.data?.server.websiteUrl) || safeHttpUrl(repoUrl) ? (
         <div className="mb-3 flex flex-wrap gap-3 text-xs">
-          {detail.data?.server.websiteUrl ? (
+          {safeHttpUrl(detail.data?.server.websiteUrl) ? (
             <a
-              href={detail.data.server.websiteUrl}
+              href={safeHttpUrl(detail.data?.server.websiteUrl)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
               服务官网
               <ExternalLink size={12} aria-hidden="true" />
             </a>
           ) : null}
-          {repoUrl ? (
+          {safeHttpUrl(repoUrl) ? (
             <a
-              href={repoUrl}
+              href={safeHttpUrl(repoUrl)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
               源码仓库

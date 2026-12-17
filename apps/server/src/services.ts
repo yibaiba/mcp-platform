@@ -194,6 +194,14 @@ export function createServices(db: Database, config: Config) {
               id,
             );
           },
+          persistKnownHost: async (knownHost) => {
+            await connections.persistKnownHost(
+              context.resourceOwnerId ?? context.ownerId,
+              context.id,
+              'sftp',
+              knownHost,
+            );
+          },
         });
       if (context.config.adapter === 'device')
         return createDeviceAdapter(context, broker, async (): Promise<Record<string, string>> => {
@@ -213,6 +221,17 @@ export function createServices(db: Database, config: Config) {
         beforeCall: () => upstreamOAuth.headers(context),
         version: protocolVersion,
         logStderr: () => logger.report('MCP_STDERR', context.ownerId),
+        persistKnownHost:
+          context.config.transport === 'ssh-stdio'
+            ? async (knownHost) => {
+                await connections.persistKnownHost(
+                  context.resourceOwnerId ?? context.ownerId,
+                  context.id,
+                  'ssh',
+                  knownHost,
+                );
+              }
+            : undefined,
       });
     },
   });
@@ -455,10 +474,15 @@ export function createServices(db: Database, config: Config) {
     secrets,
     configExport: new ConfigExportService({ db, vault }),
     market: new MarketService({
-      registry: new RegistryClient({ fetch, baseUrl: OFFICIAL_REGISTRY, enforceSsrf: true }),
+      registry: new RegistryClient({
+        fetch: network.marketFetch,
+        baseUrl: OFFICIAL_REGISTRY,
+        enforceSsrf: true,
+      }),
       connections,
       sources: new MarketSourcesService({ db, vault }),
       fetch,
+      registryFetch: network.marketFetch,
       source: (ownerId, config) =>
         config.command || config.deviceResourceId
           ? packageUpdates.preview(ownerId, config)

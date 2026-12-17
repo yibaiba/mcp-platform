@@ -1,5 +1,6 @@
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { useQuery } from '@tanstack/react-query';
+import { safeHttpUrl } from '../../lib/url.js';
 import { api, json } from '../../lib/api.js';
 import { Action, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
 import { ClientDownloads } from '../devices/ClientDownloads.js';
@@ -97,10 +98,19 @@ export default function AboutPage() {
               <h3>{info.result.release.tag_name}</h3>
               {info.result.previousStale ? <p>上次成功查询的发布说明，已过期。</p> : null}
               <p>
-                {new Date(info.result.release.published_at).toLocaleString()} ·{' '}
-                <a href={info.result.release.html_url} target="_blank" rel="noreferrer">
-                  查看 GitHub Release
-                </a>
+                {new Date(info.result.release.published_at).toLocaleString()}
+                {safeHttpUrl(info.result.release.html_url) ? (
+                  <>
+                    {' '}·{' '}
+                    <a
+                      href={safeHttpUrl(info.result.release.html_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      查看 GitHub Release
+                    </a>
+                  </>
+                ) : null}
               </p>
               <pre className="whitespace-pre-wrap break-words font-sans text-sm">
                 {info.result.release.body || '此版本没有发布说明。'}

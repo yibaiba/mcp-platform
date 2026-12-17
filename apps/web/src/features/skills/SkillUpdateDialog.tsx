@@ -10,6 +10,7 @@ import {
   FileDiff,
   ShieldCheck,
 } from 'lucide-react';
+import { safeHttpUrl } from '../../lib/url.js';
 import { api, json } from '../../lib/api.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
@@ -356,15 +357,17 @@ export function SkillUpdateDialog({
                     {data.upToDate ? '文件内容无变化' : `${data.changes.length} 个文件有变更`}
                   </Badge>
                 </div>
-                <a
-                  href={data.sourceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-primary hover:underline"
-                >
-                  查看上游目录
-                  <ExternalLink size={12} aria-hidden="true" />
-                </a>
+                {safeHttpUrl(data.sourceUrl) ? (
+                  <a
+                    href={safeHttpUrl(data.sourceUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline"
+                  >
+                    查看上游目录
+                    <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                ) : null}
               </div>
 
               {data.upToDate ? (

@@ -1,6 +1,7 @@
 package local
 
 import (
+	"mcplatform/connector/internal/bundles"
 	"mcplatform/connector/internal/local/documents"
 	"mcplatform/connector/internal/local/model"
 	"os"
@@ -78,4 +79,35 @@ func dedicatedResource(t *testing.T, s *Service, base model.Resource) model.Reso
 	}
 	t.Fatal("dedicated resource missing")
 	return model.Resource{}
+}
+
+func TestIsInstalledBundleLaunchRejectsRelativeCommandPaths(t *testing.T) {
+	baseDir := t.TempDir()
+	svc := &Service{options: Options{Bundles: &bundles.Store{Dir: baseDir}}}
+
+	digest := strings.Repeat("a", 64)
+	bundleDir := filepath.Join(baseDir, "packages", digest)
+	if err := os.MkdirAll(bundleDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if realDir, err := filepath.EvalSymlinks(bundleDir); err == nil {
+		bundleDir = realDir
+	}
+	for _, relCmd := range []string{"./node", "../node", "bin/node"} {
+		manifest := `{"server":{"type":"node","mcp_config":{"command":"` + relCmd + `","args":["${__dirname}/index.js"]}}}`
+		if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if svc.isInstalledBundleLaunch(relCmd, []string{filepath.Join(bundleDir, "index.js")}, nil, bundleDir) {
+			t.Fatalf("expected relative command %q to be rejected", relCmd)
+		}
+	}
+	// Bare allowed interpreter name matching manifest.json should still pass.
+	manifest := `{"server":{"type":"node","mcp_config":{"command":"node","args":["${__dirname}/index.js"]}}}`
+	if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.isInstalledBundleLaunch("node", []string{filepath.Join(bundleDir, "index.js")}, nil, bundleDir) {
+		t.Fatal("expected bare allowed interpreter 'node' matching manifest to pass")
+	}
 }

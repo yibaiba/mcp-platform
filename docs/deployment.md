@@ -17,7 +17,7 @@ docker compose -f docker-compose.yml up -d
 3. `migrate`（一次性）：执行数据库迁移，可重复执行。server 启动时也会检查并自动迁移（[启动时自动迁移](#启动时自动迁移)），两者用同一把锁，重复执行时已应用的迁移直接跳过。
 4. `server`：迁移成功后启动。没有设置的 `BETTER_AUTH_SECRET`、`ENCRYPTION_KEY`、`DEVICE_AUTH_ENCRYPTION_KEY`、`PI_MCP_ADAPTER_OAUTH_FILE_KEY` 在第一次启动时生成，保存在 `files` 卷的 `/app/.data/secrets/`（目录 0700，文件 0600），之后每次启动都读取同一份。详见下面的[密钥](#密钥)。
 
-从其他机器访问前，复制 `.env.docker.example` 为 `.env`，把 `PUBLIC_URL`（以及不同时的 `WEB_ORIGIN`）设为实际访问地址，例如 `http://服务器IP:4300` 或 Nginx 提供的 HTTPS 域名，再执行一次 `up -d`。未设置时默认 `http://localhost:4300`，启动日志会提示。镜像来自本仓库的 `ghcr.io/yibaiba/mcp-platform`，`PLATFORM_VERSION` 默认 `latest`；生产环境建议固定为 `sha-<完整提交号>` 或 Release 标签。
+从其他机器访问前，复制 `.env.docker.example` 为 `.env`，把 `PUBLIC_URL`（以及不同时的 `WEB_ORIGIN`）设为实际访问地址，例如 `http://服务器IP:4300` 或 Nginx 提供的 HTTPS 域名，并按需设置 `BIND_HOST=0.0.0.0`（Compose 默认绑定 `127.0.0.1`，仅允许本机或本机反向代理访问），再执行一次 `up -d`。未设置时默认 `http://localhost:4300`，启动日志会提示。镜像来自本仓库的 `ghcr.io/yibaiba/mcp-platform`，`PLATFORM_VERSION` 默认 `latest`；生产环境建议固定为 `sha-<完整提交号>` 或 Release 标签。
 
 ```sh
 docker compose -f docker-compose.yml logs --tail=100 server
@@ -58,7 +58,7 @@ docker compose -f docker-compose.yml logs --tail=100 server
 
 ## 请求限流
 
-> **注意**：局域网内直连 4300、不经过反向代理的部署，必须设置 `TRUSTED_PROXIES=none`。默认值 `loopback,private` 会信任来自内网地址的 `X-Forwarded-For`，内网客户端可以伪造这个头，每次换一个地址计数，绕过按地址的限流。详见下面的[客户端地址与反向代理](#客户端地址与反向代理)。
+> **注意**：`TRUSTED_PROXIES` 默认值为 `none`（最安全，适合局域网内直连 4300、不经过反向代理的部署，防止客户端伪造 `X-Forwarded-For` 绕过按地址限流）。如果部署在 Nginx / Caddy 等反向代理后面，请将其显式设为代理所在地址或网段（如 `loopback` 或具体 CIDR）。详见下面的[客户端地址与反向代理](#客户端地址与反向代理)。
 
 服务端默认开启限流（`RATE_LIMIT_ENABLED=true`），计数保存在单个服务进程的内存里，重启后清零。超过限制时返回 HTTP 429 和 `Retry-After`（秒），等待这段时间后即可继续，被拒绝的请求不计入次数。
 
@@ -78,8 +78,8 @@ docker compose -f docker-compose.yml logs --tail=100 server
 
 按地址计数时使用 TCP 对端地址；只有对端属于 `TRUSTED_PROXIES` 时才读取 `X-Forwarded-For`，并从右往左跳过受信任的代理，取第一个不受信任的地址。客户端自己写的 `X-Forwarded-For` 不能越过第一个不受信任的地址。
 
-- 默认 `TRUSTED_PROXIES=loopback,private`：适合同一台主机或同一 Docker 网络里的 Nginx/Caddy。代理需要追加 `X-Forwarded-For`（Nginx：`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`）；没有这个头时，所有人都会被算作代理这一个地址。
-- 客户端直接从内网访问 4300（没有代理）时，内网客户端可以伪造 `X-Forwarded-For` 换地址计数，应设为 `TRUSTED_PROXIES=none`。
+- 默认 `TRUSTED_PROXIES=none`：忽略客户端传入的 `X-Forwarded-For`，直接使用 TCP 对端地址，适合不经过反向代理的局域网/直连部署。
+- 同机或同 Docker 网络里的 Nginx/Caddy：设为 `TRUSTED_PROXIES=loopback` 或精确代理网段（避免盲目信任整个内网），并由代理追加 `X-Forwarded-For`（Nginx：`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`）；没有这个头时，所有人都会被算作代理这一个地址。
 - 代理在其他网段时，列出它的地址或网段，例如 `TRUSTED_PROXIES=203.0.113.10,198.51.100.0/24`。
 
 ### 多实例

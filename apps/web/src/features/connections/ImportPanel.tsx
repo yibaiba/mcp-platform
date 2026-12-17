@@ -256,10 +256,14 @@ export function ImportPanel({
     <Disclosure defaultOpen={defaultOpen} title="批量导入 mcp.json / Cursor 配置" className="panel padded">
       <div className="grid gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <FileJson size={14} aria-hidden="true" />
-            兼容 Claude Desktop / Cursor / MCPHub（<code>mcpServers</code>）、VS Code（<code>servers</code>）、Windsurf（<code>serverUrl</code>）与 <code>cursor://</code> 链接
-          </span>
+          <div className="flex items-start gap-1.5 leading-relaxed">
+            <FileJson size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              兼容 Claude Desktop / Cursor / MCPHub（<code>mcpServers</code>）、VS Code（
+              <code>servers</code>）、Windsurf（<code>serverUrl</code>）与{' '}
+              <code>cursor://</code> 链接
+            </span>
+          </div>
           <div className="flex items-center gap-1.5">
             <input
               ref={fileInputRef}

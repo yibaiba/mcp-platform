@@ -233,3 +233,109 @@ export async function applyImport(service: ConnectionService, ownerId: string, i
     preview.map((row) => row.config),
   );
 }
+
+export type McpJsonExportResult = {
+  mcpServers: Record<string, Record<string, unknown>>;
+  exportedCount: number;
+  skipped: { name: string; reason: string }[];
+  notes: string[];
+};
+
+const REDACTED_PLACEHOLDER = '<REDACTED>';
+
+export async function exportMcpJson(
+  service: ConnectionService,
+  ownerId: string,
+): Promise<McpJsonExportResult> {
+  const items = await service.listForMcpExport(ownerId);
+  const mcpServers: Record<string, Record<string, unknown>> = {};
+  const skipped: { name: string; reason: string }[] = [];
+  const notes: string[] = [];
+  const usedNames = new Set<string>();
+
+  const uniqueKey = (raw: string) => {
+    const base = raw.trim() || 'mcp-server';
+    if (!usedNames.has(base)) {
+      usedNames.add(base);
+      return base;
+    }
+    let idx = 2;
+    while (usedNames.has(`${base} (${idx})`)) idx += 1;
+    const candidate = `${base} (${idx})`;
+    usedNames.add(candidate);
+    return candidate;
+  };
+
+  let hadRedactedSecrets = false;
+  let hadStrippedQuery = false;
+
+  for (const item of items) {
+    if (item.source === 'library') {
+      skipped.push({ name: item.name, reason: '平台内置提示词/资源库，不属于外部 MCP 服务' });
+      continue;
+    }
+    if (item.source === 'openapi') {
+      skipped.push({ name: item.name, reason: 'OpenAPI 转 MCP 仅由平台运行时提供，无法直接导出为标准 mcp.json' });
+      continue;
+    }
+    if (item.source === 'sftp') {
+      skipped.push({ name: item.name, reason: '内置 SFTP MCP 仅由平台运行时提供，无法直接导出为标准 mcp.json' });
+      continue;
+    }
+    if (item.transport === 'ssh-stdio') {
+      skipped.push({ name: item.name, reason: 'SSH Stdio 依赖平台 SSH 隧道，无法直接导出为标准 mcp.json' });
+      continue;
+    }
+
+    if (item.transport === 'http' || item.transport === 'sse') {
+      if (!item.url) {
+        skipped.push({ name: item.name, reason: '缺少远程 URL（可能是仅绑定本机设备的资源）' });
+        continue;
+      }
+      const entry: Record<string, unknown> = {
+        url: item.url,
+        type: item.transport === 'sse' ? 'sse' : 'streamable-http',
+      };
+      if (item.headerKeys.length > 0) {
+        entry.headers = Object.fromEntries(item.headerKeys.map((k) => [k, REDACTED_PLACEHOLDER]));
+        hadRedactedSecrets = true;
+      }
+      if (item.urlHasQuery) hadStrippedQuery = true;
+      mcpServers[uniqueKey(item.name)] = entry;
+      continue;
+    }
+
+    if (item.transport === 'stdio') {
+      if (!item.command) {
+        skipped.push({ name: item.name, reason: '缺少本地启动命令（设备本机托管资源请通过连接器配置同步）' });
+        continue;
+      }
+      const entry: Record<string, unknown> = { command: item.command };
+      if (item.args.length > 0) entry.args = item.args;
+      if (item.cwd) entry.cwd = item.cwd;
+      if (item.envKeys.length > 0) {
+        entry.env = Object.fromEntries(item.envKeys.map((k) => [k, REDACTED_PLACEHOLDER]));
+        hadRedactedSecrets = true;
+      }
+      mcpServers[uniqueKey(item.name)] = entry;
+      continue;
+    }
+
+    skipped.push({ name: item.name, reason: `暂不支持导出传输类型 ${item.transport}` });
+  }
+
+  if (hadRedactedSecrets) {
+    notes.push('出于安全要求，所有环境变量与请求头值均已替换为 <REDACTED> 占位符，导入目标客户端前请重新填入密钥。');
+  }
+  if (hadStrippedQuery) {
+    notes.push('部分连接 URL 含查询参数（可能带 Token），导出时已自动剥离查询串。');
+  }
+  notes.push('OAuth 凭证与平台权限配置不会随 mcp.json 导出。');
+
+  return {
+    mcpServers,
+    exportedCount: Object.keys(mcpServers).length,
+    skipped,
+    notes,
+  };
+}

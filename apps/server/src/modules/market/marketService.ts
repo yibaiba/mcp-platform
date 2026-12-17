@@ -54,6 +54,7 @@ export class MarketService {
       connections: ConnectionService;
       sources?: MarketSourcesService;
       fetch?: typeof fetch;
+      registryFetch?: typeof fetch;
       prepare?: (config: ConnectionInput) => Promise<ConnectionInput>;
       source?: (ownerId: string, config: ConnectionInput) => Promise<unknown>;
     },
@@ -82,7 +83,7 @@ export class MarketService {
     let client = this.clients.get(source.url);
     if (!client) {
       client = new RegistryClient({
-        fetch: this.deps.fetch ?? fetch,
+        fetch: this.deps.registryFetch ?? this.deps.fetch ?? fetch,
         baseUrl: source.url,
         enforceSsrf: true,
       });
@@ -168,7 +169,7 @@ export class MarketService {
       throw new AppError('MARKET_SOURCE_EXISTS', '该 Registry 地址已在市场源列表中', 409);
     }
     const client = new RegistryClient({
-      fetch: this.deps.fetch ?? fetch,
+      fetch: this.deps.registryFetch ?? this.deps.fetch ?? fetch,
       baseUrl: normalizedUrl,
       enforceSsrf: true,
     });

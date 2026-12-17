@@ -7,6 +7,23 @@ export function hostKeyFingerprint(key: Buffer): string {
 }
 
 /**
+ * Formats an SSH wire-format public key blob as a standard OpenSSH `known_hosts` entry:
+ * `<host> <key-type> <base64-key>` (or `[<host>]:<port> <key-type> <base64-key>` for non-22 ports).
+ */
+export function formatKnownHostEntry(host: string, port: number, key: Buffer): string {
+  if (key.length < 8)
+    throw new AppError('VALIDATION', '远端 SSH 公钥数据过短，无法生成 known_hosts 条目');
+  const typeLen = key.readUInt32BE(0);
+  if (typeLen < 3 || typeLen > 128 || 4 + typeLen > key.length)
+    throw new AppError('VALIDATION', '远端 SSH 公钥算法标识无效，无法生成 known_hosts 条目');
+  const keyType = key.subarray(4, 4 + typeLen).toString('ascii');
+  if (!/^[A-Za-z0-9@._-]+$/.test(keyType))
+    throw new AppError('VALIDATION', '远端 SSH 公钥算法名称包含非法字符');
+  const hostPattern = port === 22 ? host : `[${host}]:${port}`;
+  return `${hostPattern} ${keyType} ${key.toString('base64')}`;
+}
+
+/**
  * Extracts the raw SSH public key blob from a standard OpenSSH `known_hosts` entry:
  * `<host-pattern> <key-type> <base64-key> [comment]`
  * or a bare `<key-type> <base64-key>` pair.
@@ -40,13 +57,30 @@ export function parseKnownHostKey(knownHost: string): { keyType: string; key: Bu
 /**
  * Builds an ssh2 `hostVerifier` callback with constant-time key verification and clear diagnostics.
  */
-export function createHostVerifier(options: { knownHost?: string; trustFirstUse: boolean }) {
+export function createHostVerifier(options: {
+  knownHost?: string;
+  trustFirstUse: boolean;
+  host?: string;
+  port?: number;
+  onFirstUse?: (knownHostLine: string) => void;
+}) {
   let failure: string | undefined;
-  const expected = options.knownHost ? parseKnownHostKey(options.knownHost) : undefined;
+  let expected = options.knownHost ? parseKnownHostKey(options.knownHost) : undefined;
   return {
     verify(key: Buffer): boolean {
       if (!expected) {
-        if (options.trustFirstUse) return true;
+        if (options.trustFirstUse) {
+          const pinned = Buffer.from(key);
+          expected = { keyType: 'pinned', key: pinned };
+          if (options.host && options.port && options.onFirstUse) {
+            try {
+              options.onFirstUse(formatKnownHostEntry(options.host, options.port, pinned));
+            } catch {
+              // Keep the in-memory pin even if formatting fails for an exotic key blob.
+            }
+          }
+          return true;
+        }
         failure = `未配置 known_hosts 主机指纹且未开启首次信任（远端指纹：${hostKeyFingerprint(key)}）`;
         return false;
       }

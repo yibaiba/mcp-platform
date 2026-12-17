@@ -50,6 +50,7 @@ COPY connector/go.mod connector/go.sum ./connector/
 RUN cd connector && go mod download
 COPY connector ./connector
 COPY scripts/build-connector.mjs ./scripts/build-connector.mjs
+COPY scripts/connector-packaging ./scripts/connector-packaging
 COPY packages/contracts/src/connectorDistribution.ts ./packages/contracts/src/connectorDistribution.ts
 COPY --from=build /app/connector/internal/localhttp/assets ./connector/internal/localhttp/assets
 RUN node scripts/build-connector.mjs --assets-built

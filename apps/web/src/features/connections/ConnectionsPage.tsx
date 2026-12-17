@@ -8,6 +8,7 @@ import type { ConnectorPreset, ConnectorAuthentication } from '@platform/contrac
 import {
   ArrowLeft,
   ArrowUpCircle,
+  Download,
   FileJson,
   Inbox,
   Network,
@@ -16,6 +17,7 @@ import {
   Search,
 } from 'lucide-react';
 import { PageHeader } from '../../components/shared/PageHeader.js';
+import { ExportMcpJsonDialog } from './ExportMcpJsonDialog.js';
 import { ImportConnections, type ImportMethod } from './ImportConnections.js';
 import { PackageUpdate } from '../updates/PackageUpdate.js';
 import { ConnectionSettings } from './ConnectionSettings.js';
@@ -137,6 +139,7 @@ export default function ConnectionsPage() {
   const [sharing, setSharing] = useState<Connection>();
   const [updatingPackage, setUpdatingPackage] = useState<Connection>();
   const [show, setShow] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [sharesOpen, setSharesOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>('catalog');
   const [importMethod, setImportMethod] = useState<ImportMethod>('mcpb');
@@ -330,6 +333,12 @@ export default function ConnectionsPage() {
               <FileJson size={15} aria-hidden="true" />
               导入 mcp.json
             </Button>
+            {(connections.data?.length ?? 0) > 0 ? (
+              <Button variant="outline" onClick={() => setExportOpen(true)}>
+                <Download size={15} aria-hidden="true" />
+                导出 mcp.json
+              </Button>
+            ) : null}
             <Button onClick={() => openAdd()}>
               <Plus aria-hidden="true" />
               添加连接
@@ -626,6 +635,7 @@ export default function ConnectionsPage() {
           {sharing && <ConnectionShares connectionId={sharing.id} />}
         </SheetContent>
       </Sheet>
+      <ExportMcpJsonDialog open={exportOpen} onOpenChange={setExportOpen} />
       <p className="page-footnote">
         找不到需要的服务？去 <Link to="/market">市场</Link> 搜索。
       </p>

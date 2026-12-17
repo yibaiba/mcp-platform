@@ -184,6 +184,7 @@ export function createSftpAdapter(
   deps: {
     artifacts: ArtifactService;
     authorizeArtifact: (id: string) => Promise<void>;
+    persistKnownHost?: (knownHost: string) => Promise<void>;
   },
 ): ConnectionAdapter {
   const config = context.config.sftp;
@@ -199,7 +200,13 @@ export function createSftpAdapter(
     signal?.throwIfAborted();
     if (session && !session.closed) return session;
     if (connecting) return connecting;
-    connecting = connectSftp(config!, canonicalRoot, context.config.connectTimeoutMs, lifetime.signal)
+    connecting = connectSftp(
+      config!,
+      canonicalRoot,
+      context.config.connectTimeoutMs,
+      lifetime.signal,
+      deps.persistKnownHost,
+    )
       .then((created) => {
         session = created;
         created.client.once('close', () => {
@@ -298,11 +305,18 @@ async function connectSftp(
   canonicalRoot: string,
   connectTimeoutMs: number,
   signal: AbortSignal,
+  persistKnownHost?: (knownHost: string) => Promise<void>,
 ): Promise<SftpSession> {
   const client = new Client();
+  let observedKnownHost: string | undefined;
   const verifier = createHostVerifier({
     knownHost: config.knownHost,
     trustFirstUse: config.trustFirstUse,
+    host: config.host,
+    port: config.port,
+    onFirstUse: (entry) => {
+      observedKnownHost = entry;
+    },
   });
   const normalizedKey = `${config.privateKey.replace(/\r\n/g, '\n').trimEnd()}\n`;
   try {
@@ -371,6 +385,13 @@ async function connectSftp(
       }
     });
   });
+
+  // Persist first-observed host key (true TOFU) once handshake & SFTP subsystem succeed.
+  if (observedKnownHost && !config.knownHost) {
+    config.knownHost = observedKnownHost;
+    config.trustFirstUse = false;
+    await persistKnownHost?.(observedKnownHost).catch(() => undefined);
+  }
 
   try {
     const realRoot = await sftpRealpath(sftp, canonicalRoot);
@@ -632,7 +653,8 @@ async function handleUpload(
       throw new AppError('VALIDATION', '目标路径已存在同名目录，无法覆盖写入');
   }
 
-  let dataBuffer: Buffer;
+  let bytesWritten = 0;
+  const flags = input.overwrite ? 'w' : 'wx';
   if (input.artifactId) {
     await deps.authorizeArtifact(input.artifactId);
     const blob = await deps.artifacts.blob(context.ownerId, input.artifactId);
@@ -643,9 +665,18 @@ async function handleUpload(
         413,
       );
     }
-    dataBuffer = Buffer.from(await blob.arrayBuffer());
+    bytesWritten = await writeWebStream(
+      session.sftp,
+      target,
+      blob.stream(),
+      blob.size,
+      config.maxFileBytes,
+      signal,
+      onprogress,
+      flags,
+    );
   } else {
-    dataBuffer = Buffer.from(input.content!, 'utf8');
+    const dataBuffer = Buffer.from(input.content!, 'utf8');
     if (dataBuffer.length > config.maxFileBytes) {
       throw new AppError(
         'FILE_TOO_LARGE',
@@ -653,19 +684,13 @@ async function handleUpload(
         413,
       );
     }
+    await writeBuffer(session.sftp, target, dataBuffer, signal, onprogress, flags);
+    bytesWritten = dataBuffer.length;
   }
 
-  await writeBuffer(
-    session.sftp,
-    target,
-    dataBuffer,
-    signal,
-    onprogress,
-    input.overwrite ? 'w' : 'wx',
-  );
   return toolJson({
     path: toRelativeDisplayPath(canonicalRoot, jailed),
-    bytesWritten: dataBuffer.length,
+    bytesWritten,
     overwritten: existed,
   });
 }
@@ -855,5 +880,72 @@ function writeBuffer(
       stream.end();
     };
     push();
+  });
+}
+
+function writeWebStream(
+  sftp: SFTPWrapper,
+  p: string,
+  readable: ReadableStream<Uint8Array>,
+  totalBytes: number,
+  maxBytes: number,
+  signal: AbortSignal,
+  onprogress?: (progress: Progress) => void,
+  flags: 'w' | 'wx' = 'w',
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const stream = sftp.createWriteStream(p, { flags, highWaterMark: 64 * 1024 });
+    const reader = readable.getReader();
+    let settled = false;
+    let written = 0;
+    const done = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      if (error) {
+        void reader.cancel(error).catch(() => undefined);
+        reject(error);
+      } else {
+        resolve(written);
+      }
+    };
+    const onAbort = () => {
+      const err = new Error('SFTP 上传已取消');
+      stream.destroy();
+      done(err);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    stream.once('close', () => done());
+    stream.once('error', (error: Error) => done(error));
+
+    void (async () => {
+      try {
+        while (!settled) {
+          if (signal.aborted) return;
+          const { done: eof, value } = await reader.read();
+          if (eof) {
+            stream.end();
+            return;
+          }
+          if (!value || value.byteLength === 0) continue;
+          written += value.byteLength;
+          if (written > maxBytes) {
+            const err = new AppError('FILE_TOO_LARGE', '上传文件超出单文件大小上限', 413);
+            stream.destroy();
+            done(err);
+            return;
+          }
+          const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+          onprogress?.({ progress: written, total: totalBytes });
+          if (!stream.write(buf)) {
+            await new Promise<void>((res) => stream.once('drain', res));
+          }
+        }
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(errorMessage(error));
+        stream.destroy();
+        done(err);
+      }
+    })();
   });
 }

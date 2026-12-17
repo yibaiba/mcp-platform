@@ -10,6 +10,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
+import { safeHttpUrl } from '../../lib/url.js';
 import { api, json } from '../../lib/api.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
@@ -299,15 +300,19 @@ export function SkillMarketPanel({
                 </div>
 
                 <div className="flex items-center justify-between gap-2 border-t pt-2.5">
-                  <a
-                    href={item.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                  >
-                    查看源码
-                    <ExternalLink size={11} aria-hidden="true" />
-                  </a>
+                  {safeHttpUrl(item.sourceUrl) ? (
+                    <a
+                      href={safeHttpUrl(item.sourceUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      查看源码
+                      <ExternalLink size={11} aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span />
+                  )}
                   <div className="flex items-center gap-1.5">
                     {installed && installedId ? (
                       <Button

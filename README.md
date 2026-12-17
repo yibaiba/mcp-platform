@@ -19,12 +19,12 @@ When you connect dozens of MCP servers across Cursor, Claude Code, Codex, VS Cod
 MCP Platform combines a **single-container self-hosted control plane** with a **pure Go native desktop connector (`CGO_ENABLED=0`, zero Electron / zero WebView)**:
 
 - **Live Topology & Token Savings Dashboard**: Real-time interactive Agent → Gateway → Upstream/Device topology map on the Overview page with animated traffic flows, click-to-highlight permission boundaries, exact `o200k_base` Token Savings & 24h cost-savings telemetry, and P95 latency / Rug-Pull guard status.
-- **Context Token Compression (Search + Code Mode)**: Switch any Agent Profile from `direct` to `search` discovery (zero-config local `lexical` BM25/token matching, or pgvector `exact` / `hnsw` embeddings) or **`code` mode** (isolated `vm` JS sandbox chaining multiple MCP tools in a single call to cut context tokens by up to 90%+), plus structured long-result excerpting (`resultPresentation`) that stores full originals safely as authorized artifacts.
+- **Context Token Compression (Search + Code Mode)**: Switch any Agent Profile from `direct` to `search` discovery (zero-config local `lexical` BM25/token matching, or pgvector `exact` / `hnsw` embeddings) or **`code` mode** (isolated Worker Thread + QuickJS WebAssembly sandbox chaining multiple MCP tools in a single call to cut context tokens by up to 90%+), plus structured long-result excerpting (`resultPresentation`) that stores full originals safely as authorized artifacts.
 - **Cross-Device Local Execution & Built-in SFTP**: Pair macOS, Windows, and Linux machines over outbound HMAC-SHA256 authenticated WSS (no inbound firewall ports needed), or connect remote Linux hosts directly via **SSH Stdio** and the **built-in SFTP MCP server** (zero external MCP install needed). Run local stdio MCP servers, MCPB bundles, and versioned **Skills over MCP** while keeping `PLATFORM_STDIO_ENABLED` off by default on the server (with optional Linux `bubblewrap` sandboxing).
 - **Native Go Desktop Connector & 1-Click Local IDE Config Push**: Pure Go (`CGO_ENABLED=0`) desktop app works offline out of the box to scan and manage local MCP servers and Skills; once paired, push Agent gateway configs directly into **Cursor / Claude Code / Codex / Pi** in 1 click (atomic write, automatic backup, JSONC/TOML comment preservation, and conflict confirmation). Native `.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm` installers for 6 targets (`darwin`/`linux`/`windows` × `amd64`/`arm64`).
 - **Skills Studio, Multi-Source Marketplace & Safe Update Loops**:
   - **Full Skills lifecycle**: Built-in online `SKILL.md` preview/editor, smart GitHub URL/repo import, Skills Marketplace batch import, direct Skill-to-Agent grants, and diff-backed version upgrades with Agent migration & 1-click rollback.
-  - **Unified MCP Market & China Mirror Acceleration**: Browse curated presets, the official **MCP Registry**, and live **GitHub Plugin Marketplaces** (`cursor/plugins` + custom repos/registries) with `cursor://` deeplink import, safe MCP package update checks, and 1-click npm / PyPI / GitHub mirror presets.
+  - **Unified MCP Market, Batch `mcp.json` Import/Export & Online Playground**: Browse curated presets, the official **MCP Registry**, and live **GitHub Plugin Marketplaces** (`cursor/plugins` + custom repos/registries) with `cursor://` deeplink import, 1-click batch `mcp.json` / `servers` / `serverUrl` import & secret-redacted `mcp.json` export, an **Online Tool & Prompt/Resource Playground** (schema-driven form, sample generator, smart result renderer, latency & DLP telemetry, and run history), safe MCP package update checks, and 1-click npm / PyPI / GitHub mirror presets.
 - **AI Tool Security Guardrails (Approval Firewall + DLP + Quotas/Circuit Breaker + Alerts)**:
   - **Pre-execution human approval firewall**: Pause destructive, undeclared, or wildcard-matched tool calls *before* they reach any upstream MCP server; approve or deny in 1 click from the Overview banner or `/tools?tab=guardrails` (with strict timeout & zero silent replay).
   - **Response DLP auto-redaction**: Automatically scan and mask (or block) AWS keys, API tokens, PEM private keys, JWTs, DB URIs, phone/ID numbers, Luhn-verified payment cards, and custom regexes in tool outputs before they reach the LLM or artifact vault.
@@ -67,7 +67,7 @@ No `.env`, database password, or encryption keys required: on first boot, missin
 docker compose -f docker-compose.yml up -d
 ```
 
-**Option B — Local source zero-config quickstart (builds locally, open registration for instant evaluation):**
+**Option B — Local source zero-config quickstart (builds locally; first account becomes admin, subsequent sign-ups default to `ALLOW_REGISTRATION=false`):**
 
 ```sh
 docker compose -f docker-compose.quickstart.yml up -d --build
@@ -77,8 +77,7 @@ Open `http://localhost:4300` — the first registered account automatically beco
 
 > **Important Security Notes**
 > - Back up your PostgreSQL database, persistent `DATA_DIR` (including `DATA_DIR/secrets/`), and encryption keys together before upgrading.
-> - If clients connect directly to port `4300` on a LAN **without** a reverse proxy, set `TRUSTED_PROXIES=none` so `X-Forwarded-For` cannot be spoofed to bypass IP rate limits.
-> - Before pairing remote machines, set `PUBLIC_URL` to the HTTPS origin reachable by those devices.
+> - Compose files bind `127.0.0.1:4300` by default (`BIND_HOST=127.0.0.1`) and default `TRUSTED_PROXIES=none`. For LAN/remote access, set `BIND_HOST=0.0.0.0` (or front with Nginx/Caddy and set `TRUSTED_PROXIES` to your proxy IP/CIDR) and set `PUBLIC_URL` to the actual reachable origin.
 
 ### 2. Run Locally from Source
 

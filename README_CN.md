@@ -19,12 +19,12 @@
 MCP Platform 将**单容器自托管控制面**与**纯 Go 原生桌面连接器（`CGO_ENABLED=0`，无 Electron / 无 WebView）**合二为一：
 
 - **实时全景拓扑与 Token 省钱大盘**：概览页内置交互式「Agent → Gateway → 上游 MCP / 跨设备」实时拓扑画布，支持动态脉冲流量连线、点击节点高亮权限边界与真实 `o200k_base` 省 Token / 省钱基准对比，同时展示 24h P95 延迟与防 Rug-Pull 锁定状态。
-- **上下文省 Token 引擎（智能发现 + Code Mode）**：任意 Agent Profile 支持在 `direct`、`search`（免 Embedding 零配置本地 `lexical` 词法检索，或 pgvector `exact` / `hnsw` 语义检索）与 **`code` 代码编排模式**（隔离 `vm` 沙箱单次编排多个 MCP 工具，把 100+ 工具上下文压缩最高 90%+）间自由切换；内置结构化长结果节选（完整原文受控保存为产物）。
+- **上下文省 Token 引擎（智能发现 + Code Mode）**：任意 Agent Profile 支持在 `direct`、`search`（免 Embedding 零配置本地 `lexical` 词法检索，或 pgvector `exact` / `hnsw` 语义检索）与 **`code` 代码编排模式**（Worker 线程 + QuickJS WebAssembly 隔离沙箱单次编排多个 MCP 工具，把 100+ 工具上下文压缩最高 90%+）间自由切换；内置结构化长结果节选（完整原文受控保存为产物）。
 - **跨设备本地执行与内置 SFTP**：macOS / Windows / Linux 设备通过主动外连的 HMAC-SHA256 认证 WSS 隧道接入平台（无需暴露内网入站端口），也支持直连远端 Linux 的 **SSH Stdio** 与平台**内置 SFTP 文件传输 MCP**（零外部安装）。本地 stdio MCP、MCPB 扩展包与版本化 **Skills over MCP** 均可安全跨机运行；服务端默认关闭宿主机 stdio（`PLATFORM_STDIO_ENABLED=false`），开启后仅管理员可用并支持 Linux `bubblewrap` 沙箱隔离。
 - **原生桌面连接器 & 一键写入本机 IDE 配置**：纯 Go 零 Electron 桌面端，无需部署服务端即可离线扫描、开关与管理本机各编辑器的 MCP 和 Skills；配对接入后，可在 Agent 接入页**一键原子写入 Cursor / Claude Code / Codex / Pi 本机配置文件**（自动备份、保留 JSONC/TOML 注释、同名冲突确认）。提供 6 架构原生安装包（`.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm`）。
 - **Skills Studio、多源市场与安全升级闭环**：
   - **Skills 全生命周期管理**：内置 `SKILL.md` 在线预览与可视化编辑器、智能 GitHub URL/仓库导入、精选 Skills 市场批量安装、单步授权给 Agent，以及带文件级 Diff 对比的升级、Agent 批量迁移与一键回滚。
-  - **多源 MCP 服务市场 & 国内镜像一键加速**：统一整合精选预设、官方 **MCP Registry**、实时 **GitHub 插件市场**（默认接入 `cursor/plugins`，支持添加任意自定义 GitHub 仓库或 Registry 源）与 `cursor://` 导入；支持 MCP 包更新检查与 Diff 复核，内置 npm / PyPI / GitHub 国内镜像加速预设。
+  - **多源 MCP 市场、批量 `mcp.json` 导入/导出与在线 Playground**：统一整合精选预设、官方 **MCP Registry**、实时 **GitHub 插件市场**（默认接入 `cursor/plugins`，支持添加任意自定义 GitHub 仓库或 Registry 源）与 `cursor://` 导入；支持批量导入 `mcp.json` / VS Code `servers` / Windsurf `serverUrl` 与脱敏 `mcp.json` 导出、内置**在线工具/Prompt/Resource 调试台**（Schema 表单、一键填入示例、智能结果视图、耗时与 DLP 标记、历史重放）、MCP 包更新检查与 npm / PyPI / GitHub 国内镜像一键加速。
 - **AI 工具安全防火墙（审批 + DLP + 配额熔断 + 实时告警）**：
   - **高危工具执行前人工审批防火墙**：命中破坏性/未声明安全等级或自定义通配符（如 `*delete*`、`sftp_write*`）的工具调用会在触达上游前自动暂停，支持概览页横幅与「工具 → 安全防火墙」一键放行/拦截（超时自动拒绝，绝不隐式重放）。
   - **返回值敏感信息 DLP 自动脱敏**：在工具结果进入大模型上下文或落盘为产物前，自动检测并打码（或阻断）AWS 密钥、各类 API Token、PEM 私钥、JWT、数据库连接串、中国大陆身份证/手机号、Luhn 校验银行卡号及自定义正则；内置实时脱敏演练场。
@@ -67,7 +67,7 @@ MCP Platform 将**单容器自托管控制面**与**纯 Go 原生桌面连接器
 docker compose -f docker-compose.yml up -d
 ```
 
-**方式 B — 源码本地零配置体验（本地构建，默认开启注册与局域网直连安全设置）：**
+**方式 B — 源码本地零配置体验（本地构建；空库首个账号自动成为管理员，后续注册默认 `ALLOW_REGISTRATION=false`，按需开启）：**
 
 ```sh
 docker compose -f docker-compose.quickstart.yml up -d --build
@@ -77,8 +77,7 @@ docker compose -f docker-compose.quickstart.yml up -d --build
 
 > **安全与运维提示**
 > - 升级前请同时备份 PostgreSQL 数据库、持久目录（含 `DATA_DIR/secrets/`）与加密密钥；不要假设旧版本程序可读取新授权数据。
-> - 局域网内客户端**不经反向代理直接访问 4300** 时，务必设置 `TRUSTED_PROXIES=none`，避免内网伪造 `X-Forwarded-For` 绕过按 IP 限流。
-> - 跨电脑接入设备或外部客户端前，请将 `PUBLIC_URL` 设为目标机器可访问的 HTTPS 地址（设备认证签名绑定 `PUBLIC_URL`）。
+> - Compose 默认仅监听本机回环（`BIND_HOST=127.0.0.1`）且 `TRUSTED_PROXIES=none`。需要局域网或远程访问时，请设置 `BIND_HOST=0.0.0.0`（或经 Nginx/Caddy 反向代理并将 `TRUSTED_PROXIES` 设为精确代理网段），同时将 `PUBLIC_URL` 设为目标机器可访问的地址（设备认证签名绑定 `PUBLIC_URL`）。
 > - 在平台服务器上执行本地 stdio 默认关闭；设置 `PLATFORM_STDIO_ENABLED=true` 后仅管理员可用，Linux 宿主机可配合 `STDIO_SANDBOX=bwrap` 启用沙箱（详情见 [部署说明](docs/deployment.md)）。
 
 ### 2. 源码本地开发

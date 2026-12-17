@@ -30,6 +30,7 @@ import { diffToolDefinition, toolDefinitionHash } from './toolPinning.js';
 import { compileDocument } from '../openapi/compile.js';
 import type { ApiDocument } from '../openapi/types.js';
 import { validateOpenApiDocument } from '../openapi/importService.js';
+import { parseKnownHostKey } from '../sftp/hostVerifier.js';
 import {
   assertHostStdioAllowed,
   assertSftpAllowed,
@@ -332,6 +333,47 @@ export class ConnectionService {
       .where(and(eq(connections.id, id), eq(connections.ownerId, ownerId)));
     return requireValue(row);
   }
+  /**
+   * Persists a first-observed SSH/SFTP host public key (true TOFU) without bumping `revision`
+   * so the active session continues uninterrupted while every future connection enforces the key.
+   */
+  async persistKnownHost(
+    ownerId: string,
+    id: string,
+    kind: 'sftp' | 'ssh',
+    knownHostLine: string,
+  ): Promise<boolean> {
+    const trimmed = knownHostLine.trim();
+    parseKnownHostKey(trimmed);
+    const [row] = await this.deps.db
+      .select()
+      .from(connections)
+      .where(and(eq(connections.id, id), eq(connections.ownerId, ownerId)));
+    if (!row) return false;
+    const config = this.deps.vault.open<ConnectionInput>(row.config, `${ownerId}:${id}`);
+    const section = config[kind];
+    if (!section || section.knownHost || !section.trustFirstUse) return false;
+    const updated: ConnectionInput = {
+      ...config,
+      [kind]: {
+        ...section,
+        knownHost: trimmed,
+        trustFirstUse: false,
+      },
+    };
+    const result = await this.deps.db
+      .update(connections)
+      .set({ config: this.deps.vault.seal(updated, `${ownerId}:${id}`) })
+      .where(
+        and(
+          eq(connections.id, id),
+          eq(connections.ownerId, ownerId),
+          eq(connections.revision, row.revision),
+        ),
+      )
+      .returning({ id: connections.id });
+    return result.length > 0;
+  }
   context(ownerId: string, id: string): Promise<ConnectionContext> {
     return connectionContext({ ...this.deps, bindings: this.bindings }, { ownerId, id });
   }
@@ -465,6 +507,31 @@ export class ConnectionService {
       .from(connections)
       .where(eq(connections.ownerId, ownerId));
     return Promise.all(rows.map((row) => this.formatConnection(ownerId, row)));
+  }
+  /** Returns redacted connection metadata suitable for exporting a secret-free standard mcp.json. */
+  async listForMcpExport(ownerId: string) {
+    const rows = await this.deps.db
+      .select()
+      .from(connections)
+      .where(eq(connections.ownerId, ownerId));
+    return rows.map((row) => {
+      const value = this.deps.vault.open<ConnectionInput>(row.config, `${ownerId}:${row.id}`);
+      const parsedUrl = value.url ? new URL(value.url) : undefined;
+      return {
+        id: row.id,
+        name: row.name,
+        source: value.source ?? 'mcp',
+        adapter: row.adapter,
+        transport: value.transport,
+        url: parsedUrl ? parsedUrl.origin + parsedUrl.pathname : undefined,
+        urlHasQuery: Boolean(parsedUrl?.search),
+        command: value.command,
+        args: maskArguments(value.args ?? [], value.sensitiveArguments),
+        cwd: value.cwd,
+        envKeys: Object.keys(value.env ?? {}),
+        headerKeys: Object.keys(value.headers ?? {}),
+      };
+    });
   }
   /** Lists owner-managed tools whose upstream definition drifted from the last approved hash. */
   async pendingToolReviews(ownerId: string) {
