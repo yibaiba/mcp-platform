@@ -6,6 +6,7 @@ import {
   isInitializeRequest,
   WebStandardStreamableHTTPServerTransport,
   readRequestBody,
+  type JSONRPCMessage,
   type McpHttpHandler,
   type Server,
 } from '@modelcontextprotocol/server';
@@ -17,6 +18,7 @@ import { ResourceSubscriptions } from './resourceSubscriptions.js';
 import { streamFinally } from './gatewayStream.js';
 import { withExecution } from './executionContext.js';
 import { AppError } from '../../shared/errors.js';
+import { WebStandardLegacySseTransport } from './legacySseTransport.js';
 
 type Session = {
   principal: Principal;
@@ -31,6 +33,13 @@ type Modern = {
   channels: Set<string>;
   lastActiveAt: number;
 };
+type SseSession = {
+  principal: Principal;
+  transport: WebStandardLegacySseTransport;
+  server: Server;
+  channel: string;
+  lastActiveAt: number;
+};
 const GATEWAY_IDLE_TTL_MS = 30 * 60_000;
 const GATEWAY_SWEEP_MS = 5 * 60_000;
 const listenRequest = z.object({
@@ -42,6 +51,7 @@ const listenRequest = z.object({
 
 export class Gateway {
   private readonly sessions = new Map<string, Session>();
+  private readonly sseSessions = new Map<string, SseSession>();
   private readonly modern = new Map<string, Modern>();
   private readonly subscriptions: ResourceSubscriptions;
   private readonly handlers: GatewayHandlers;
@@ -66,6 +76,12 @@ export class Gateway {
     for (const [id, session] of this.sessions) {
       if (now - session.lastActiveAt <= GATEWAY_IDLE_TTL_MS) continue;
       this.sessions.delete(id);
+      await session.server.close();
+      await this.subscriptions.release(session.channel);
+    }
+    for (const [id, session] of this.sseSessions) {
+      if (now - session.lastActiveAt <= GATEWAY_IDLE_TTL_MS) continue;
+      this.sseSessions.delete(id);
       await session.server.close();
       await this.subscriptions.release(session.channel);
     }
@@ -230,8 +246,94 @@ export class Gateway {
     await server.connect(transport);
     return transport.handleRequest(request, { parsedBody: parsed });
   }
+  async handleLegacySse(request: Request, principal: Principal, messagesPath: string) {
+    const channel = randomUUID();
+    const transport = new WebStandardLegacySseTransport(messagesPath, request.signal);
+    const server = await withExecution(
+      {
+        identity: principal.credentialId,
+        ownerId: principal.ownerId,
+        profileId: principal.profileId,
+        credentialId: principal.credentialId,
+        entry: 'gateway',
+        sessionId: channel,
+        capabilities: {},
+        headers: requestHeaders(request.headers),
+      },
+      () =>
+        createGatewayServer({
+          ...this.handlers,
+          principal,
+          channel,
+          era: 'legacy',
+        }),
+    );
+    const entry: SseSession = {
+      principal,
+      transport,
+      server,
+      channel,
+      lastActiveAt: Date.now(),
+    };
+    this.sseSessions.set(transport.sessionId, entry);
+    transport.onclose = () => {
+      if (this.sseSessions.get(transport.sessionId) === entry) {
+        this.sseSessions.delete(transport.sessionId);
+      }
+      void this.subscriptions
+        .release(channel)
+        .catch(() => this.deps.logger.report('RESOURCE_SUBSCRIPTION_CLEANUP_FAILED'));
+    };
+    await server.connect(transport);
+    return transport.response();
+  }
+  async handleLegacySseMessage(request: Request, principal: Principal, sessionId: string) {
+    const session = this.sseSessions.get(sessionId);
+    if (
+      !session ||
+      session.principal.credentialId !== principal.credentialId ||
+      session.principal.profileId !== principal.profileId
+    ) {
+      return Response.json({ error: 'SSE 会话无效或已过期，请重新连接' }, { status: 404 });
+    }
+    const body = await readRequestBody(request.clone());
+    if (body.tooLarge) return new Response('Request too large', { status: 413 });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body.text);
+    } catch {
+      return Response.json(
+        { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
+        { status: 400 },
+      );
+    }
+    if (!parsed || typeof parsed !== 'object') {
+      return Response.json(
+        { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
+        { status: 400 },
+      );
+    }
+    session.lastActiveAt = Date.now();
+    session.principal.token = principal.token;
+    await withExecution(
+      {
+        identity: principal.credentialId,
+        ownerId: principal.ownerId,
+        profileId: principal.profileId,
+        credentialId: principal.credentialId,
+        entry: 'gateway',
+        sessionId: session.channel,
+        capabilities: session.server.getClientCapabilities() ?? {},
+        headers: requestHeaders(request.headers),
+      },
+      async () => {
+        session.transport.receive(parsed as JSONRPCMessage);
+      },
+    );
+    return new Response('Accepted', { status: 202 });
+  }
   private async notify(event: ConnectionEvent) {
-    for (const session of this.sessions.values()) {
+    for (const session of [...this.sessions.values(), ...this.sseSessions.values()]) {
       if (
         event.sessionId &&
         event.sessionId !== `gateway:${session.principal.credentialId}:${session.channel}`
@@ -308,7 +410,7 @@ export class Gateway {
     const matches = (credentialId: string, channel: string) =>
       !context.sessionId || context.sessionId === `gateway:${credentialId}:${channel}`;
     const affected = new Set<string>();
-    for (const session of this.sessions.values()) {
+    for (const session of [...this.sessions.values(), ...this.sseSessions.values()]) {
       if (!matches(session.principal.credentialId, session.channel)) continue;
       if (this.subscriptions.includesConnection(session.channel, connectionId))
         affected.add(session.principal.credentialId);
@@ -326,7 +428,7 @@ export class Gateway {
     await this.remove((principal) => affected.has(principal.credentialId));
   }
   async permissionsChanged(profileId: string) {
-    for (const session of this.sessions.values()) {
+    for (const session of [...this.sessions.values(), ...this.sseSessions.values()]) {
       if (session.principal.profileId !== profileId) continue;
       await session.server.notification({ method: 'notifications/tools/list_changed' });
       await session.server.notification({ method: 'notifications/prompts/list_changed' });
@@ -347,6 +449,12 @@ export class Gateway {
     for (const [id, session] of this.sessions) {
       if (!matches(session.principal)) continue;
       this.sessions.delete(id);
+      await session.server.close();
+      await this.subscriptions.release(session.channel);
+    }
+    for (const [id, session] of this.sseSessions) {
+      if (!matches(session.principal)) continue;
+      this.sseSessions.delete(id);
       await session.server.close();
       await this.subscriptions.release(session.channel);
     }

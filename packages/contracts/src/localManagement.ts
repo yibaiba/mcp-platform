@@ -92,6 +92,7 @@ export const localRequest = z
       'edit',
       'delete',
       'restore',
+      'mcp.upsert',
       'start',
       'stop',
       'identity.bind',

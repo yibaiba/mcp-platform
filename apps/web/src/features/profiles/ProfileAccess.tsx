@@ -1,8 +1,9 @@
 import { Link } from '@tanstack/react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
-import type { ClientAuthMode } from '@platform/contracts';
-import { api, json, type Profile } from '../../lib/api.js';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, CheckCircle2, Laptop, Send } from 'lucide-react';
+import type { ClientAuthMode, ClientPreset } from '@platform/contracts';
+import { api, json, type Device, type Profile } from '../../lib/api.js';
 import {
   Action,
   Code,
@@ -12,11 +13,30 @@ import {
   ListSkeleton,
 } from '../../components/shared/Controls.js';
 import { Disclosure } from '../../components/shared/Disclosure.js';
+import { SelectControl } from '../../components/shared/SelectControl.js';
+import { SelectItem } from '../../components/ui/select.js';
 import { Button } from '../../components/ui/button.js';
+import { Badge } from '../../components/ui/badge.js';
+import { ConfirmDialog } from '../../components/shared/ConfirmDialog.js';
 import { ClientExportBody, ClientPicker, useClientPreset, type Export } from './ClientExport.js';
 import { OriginNotice } from '../../components/shared/OriginNotice.js';
 import { toast } from '../../components/shared/Toast.js';
 import { useMe } from '../../lib/me.js';
+
+type DirectPushClient = 'cursor' | 'claude' | 'codex' | 'pi';
+const DIRECT_PUSH_CLIENTS: { value: DirectPushClient; label: string; file: string }[] = [
+  { value: 'cursor', label: 'Cursor', file: '~/.cursor/mcp.json' },
+  { value: 'claude', label: 'Claude Code', file: '~/.claude.json' },
+  { value: 'codex', label: 'Codex', file: '~/.codex/config.toml' },
+  { value: 'pi', label: 'Pi', file: '~/.pi/agent/mcp.json' },
+];
+
+function presetToPushClient(preset: ClientPreset): DirectPushClient | null {
+  if (preset === 'cursor') return 'cursor';
+  if (preset === 'claude-code') return 'claude';
+  if (preset === 'codex') return 'codex';
+  return null;
+}
 
 export type IssuedAccess = { profileId: string; exports?: Export[]; revoked?: string[] };
 export type AccessKey = { id: string; profileId: string; revoked: boolean };
@@ -41,14 +61,90 @@ export function ProfileAccess({
     queryKey: ['keys'],
     queryFn: () => api<AccessKey[]>('/profiles/keys/all'),
   });
+  const devices = useQuery({
+    queryKey: ['devices'],
+    queryFn: () => api<Device[]>('/devices'),
+  });
+  const onlineDevices = useMemo(
+    () => (devices.data ?? []).filter((d) => !d.revoked && d.online),
+    [devices.data],
+  );
   const active = keys.data?.filter((key) => key.profileId === profile.id && !key.revoked);
   // Client configs must point at PUBLIC_URL, not whatever origin this page was opened from.
   const platformOrigin = useMe().data?.platformOrigin;
   const [preset, setPreset] = useClientPreset();
   const [auth, setAuth] = useState<ClientAuthMode>('oauth');
+  const [pushDeviceId, setPushDeviceId] = useState('');
+  const [pushClient, setPushClient] = useState<DirectPushClient>(
+    () => presetToPushClient(preset) ?? 'cursor',
+  );
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [pushResult, setPushResult] = useState<{
+    client: string;
+    serverName: string;
+    path: string | null;
+    replaced: boolean;
+  } | null>(null);
   const [confirmingKey, setConfirmingKey] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [issueError, setIssueError] = useState<Error | null>(null);
+
+  useEffect(() => {
+    const matched = presetToPushClient(preset);
+    if (matched) setPushClient(matched);
+  }, [preset]);
+
+  useEffect(() => {
+    if (!onlineDevices.length) {
+      setPushDeviceId('');
+      return;
+    }
+    if (!pushDeviceId || !onlineDevices.some((d) => d.id === pushDeviceId)) {
+      setPushDeviceId(onlineDevices[0]!.id);
+    }
+  }, [onlineDevices, pushDeviceId]);
+
+  const pushConfigMutation = useMutation({
+    mutationFn: (overwrite: boolean) =>
+      api<{
+        pushed: boolean;
+        client: string;
+        serverName: string;
+        path: string | null;
+        replaced: boolean;
+        issuedKeyId: string | null;
+      }>(`/profiles/${profile.id}/push-client-config`, {
+        method: 'POST',
+        body: json({
+          deviceId: pushDeviceId,
+          client: pushClient,
+          auth,
+          issueKey: auth === 'key',
+          overwrite,
+        }),
+      }),
+    onSuccess: (res) => {
+      setConfirmOverwrite(false);
+      setPushResult({
+        client: res.client,
+        serverName: res.serverName,
+        path: res.path,
+        replaced: res.replaced,
+      });
+      if (res.issuedKeyId) void queryClient.invalidateQueries({ queryKey: ['keys'] });
+      toast.success(
+        `已写入本机 ${res.client} 配置（${res.serverName}），请在客户端刷新 MCP 列表生效`,
+      );
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('已存在名为') || msg.includes('CONFLICT')) {
+        setConfirmOverwrite(true);
+        return;
+      }
+      toast.error(msg || '写入本机配置失败');
+    },
+  });
   const issue = async (replace: boolean) => {
     if (issuing) return;
     setIssuing(true);
@@ -109,9 +205,17 @@ export function ProfileAccess({
               里撤销。
             </p>
             <OriginNotice platformOrigin={platformOrigin} />
-            <Field label="MCP 地址">
-              <Code value={`${platformOrigin ?? ''}/mcp/${profile.id}`} />
-            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Streamable HTTP 地址（推荐）">
+                <Code value={`${platformOrigin ?? ''}/mcp/${profile.id}`} />
+              </Field>
+              <Field
+                label="Legacy SSE 地址（Dify / FastGPT / n8n）"
+                hint="兼容旧版 MCP 2024-11-05 HTTP+SSE 协议"
+              >
+                <Code value={`${platformOrigin ?? ''}/mcp/${profile.id}/sse`} />
+              </Field>
+            </div>
             <ClientExportBody profileId={profile.id} auth="oauth" preset={preset} />
           </>
         ) : (
@@ -162,6 +266,101 @@ export function ProfileAccess({
             </Disclosure>
           </>
         )}
+
+        {/* 1-click direct push to local IDE config via paired Go Connector */}
+        <div className="rounded-lg border bg-background/60 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Laptop size={15} className="text-primary shrink-0" aria-hidden="true" />
+              <strong className="text-xs font-semibold">一键写入本机 IDE 配置文件</strong>
+              <Badge variant="secondary" className="text-[10px]">
+                自动备份原文件
+              </Badge>
+            </div>
+            {onlineDevices.length > 0 ? (
+              <span className="text-[11px] text-muted-foreground">
+                {onlineDevices.length} 台设备在线
+              </span>
+            ) : null}
+          </div>
+          {onlineDevices.length > 0 ? (
+            <>
+              <p className="m-0 text-xs text-muted-foreground">
+                通过本机已配对的桌面/CLI 连接器直接把「{profile.name}」写入目标 IDE 配置（
+                {auth === 'oauth' ? '浏览器 OAuth 无密钥模式' : '自动签发专用接入密钥并直接写入'}
+                ），保留已有注释与其他服务。
+              </p>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[170px] flex-1">
+                  <Field label="目标设备">
+                    <SelectControl value={pushDeviceId} onValueChange={setPushDeviceId}>
+                      {onlineDevices.map((d) => (
+                        <SelectItem key={d.id} value={d.id}>
+                          {d.name}（在线）
+                        </SelectItem>
+                      ))}
+                    </SelectControl>
+                  </Field>
+                </div>
+                <div className="min-w-[190px] flex-1">
+                  <Field label="目标客户端">
+                    <SelectControl
+                      value={pushClient}
+                      onValueChange={(v) => setPushClient(v as DirectPushClient)}
+                    >
+                      {DIRECT_PUSH_CLIENTS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label} · {item.file}
+                        </SelectItem>
+                      ))}
+                    </SelectControl>
+                  </Field>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!pushDeviceId || pushConfigMutation.isPending}
+                  onClick={() => pushConfigMutation.mutate(false)}
+                >
+                  <Send size={13} aria-hidden="true" />
+                  {pushConfigMutation.isPending ? '正在写入…' : '一键写入本机配置'}
+                </Button>
+              </div>
+              {pushResult ? (
+                <div className="flex flex-wrap items-center gap-1.5 rounded border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-2 text-xs">
+                  <CheckCircle2 size={14} className="text-emerald-500 shrink-0" aria-hidden="true" />
+                  <span>
+                    已{pushResult.replaced ? '更新' : '写入'} <code>{pushResult.serverName}</code> 到{' '}
+                    <code>{pushResult.path ?? pushResult.client}</code>，请在客户端刷新或重启以加载工具。
+                  </span>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                配对并启动本机 Go 桌面端 / CLI 连接器后，可直接一键写入 Cursor、Claude Code、Codex、Pi 的配置文件，免手动复制粘贴。
+              </span>
+              <Link
+                to="/devices"
+                hash="download-client"
+                className="inline-flex items-center gap-1 text-primary hover:underline shrink-0"
+              >
+                下载桌面端 / 配对设备
+                <ArrowRight size={12} aria-hidden="true" />
+              </Link>
+            </div>
+          )}
+        </div>
+
+        <ConfirmDialog
+          open={confirmOverwrite}
+          onOpenChange={setConfirmOverwrite}
+          title="覆盖本机同名 MCP 配置？"
+          description="目标客户端配置文件中已存在同名的 MCP 服务条目。确认后将先自动备份原文件，再用当前 Agent 配置覆盖更新。"
+          confirmLabel="备份并覆盖写入"
+          onConfirm={() => pushConfigMutation.mutate(true)}
+        />
       </section>
       <Button
         variant="outline"

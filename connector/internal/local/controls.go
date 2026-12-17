@@ -85,6 +85,8 @@ func (s *Service) mutate(ctx context.Context, input mutation) (any, error) {
 		return map[string]bool{"selected": r.Selected}, nil
 	case "edit", "delete", "restore":
 		return s.write(ctx, input)
+	case "mcp.upsert":
+		return s.upsertMCP(ctx, input)
 	default:
 		return nil, fmt.Errorf("unsupported local action: %s", r.Action)
 	}

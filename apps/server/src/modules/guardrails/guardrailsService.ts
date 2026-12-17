@@ -656,6 +656,32 @@ export class GuardrailsService {
     );
   }
 
+  /** Aggregated cross-owner counters for Prometheus `/metrics`. */
+  metricsSnapshot() {
+    const cutoff = Date.now() - WINDOW_24H_MS;
+    const eventsByKind: Record<string, number> = {
+      approval_approved: 0,
+      approval_denied: 0,
+      approval_timeout: 0,
+      dlp_redacted: 0,
+      dlp_blocked: 0,
+      rug_pull_alert: 0,
+    };
+    let dlpRedactions24h = 0;
+    for (const list of this.events.values()) {
+      for (const ev of list) {
+        if (Date.parse(ev.at) < cutoff) continue;
+        eventsByKind[ev.kind] = (eventsByKind[ev.kind] ?? 0) + 1;
+        if (ev.redactedCount) dlpRedactions24h += ev.redactedCount;
+      }
+    }
+    return {
+      pendingApprovals: this.pending.size,
+      eventsByKind,
+      dlpRedactions24h,
+    };
+  }
+
   /** Cancels any live waiting approvals on graceful server shutdown so waiters never hang. */
   shutdown() {
     for (const rec of this.pending.values()) {

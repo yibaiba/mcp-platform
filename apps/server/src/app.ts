@@ -13,7 +13,7 @@ import { marketRoutes } from './modules/market/routes.js';
 import { configurationRoutes } from './modules/configuration/routes.js';
 import { workspaceRoutes } from './modules/workspace/routes.js';
 import { withExecution } from './modules/mcp/executionContext.js';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { z, ZodError } from 'zod';
 import { desc, eq, sql, and } from 'drizzle-orm';
@@ -100,7 +100,14 @@ export function createApp(deps: {
   app.use('/mcp/*', requestLogging(s.logger));
   app.route(
     '/',
-    metricsRoutes({ db, config, runtime: s.metrics, online: (id) => s.broker.online(id) }),
+    metricsRoutes({
+      db,
+      config,
+      runtime: s.metrics,
+      online: (id) => s.broker.online(id),
+      guardrails: s.guardrails,
+      profiles: s.profiles,
+    }),
   );
   app.use(
     '*',
@@ -213,6 +220,39 @@ export function createApp(deps: {
         limits.principal(await s.profiles.authenticate(profileId, token)),
     }),
   );
+  const respondGatewayUnauthorized = (c: Context<ApiEnv>, profileId: string, error: AppError) => {
+    c.header(
+      'WWW-Authenticate',
+      `Bearer resource_metadata="${config.PUBLIC_URL}/.well-known/oauth-protected-resource/mcp/${profileId}"`,
+    );
+    return c.json({ error: error.message }, 401);
+  };
+  app.get('/mcp/:profileId/sse', async (c) => {
+    const profileId = paramId(c, 'profileId');
+    try {
+      const principal = limits.principal(
+        await s.profiles.authenticate(profileId, bearer(c.req.raw.headers)),
+      );
+      return await s.gateway.handleLegacySse(c.req.raw, principal, `/mcp/${profileId}/messages`);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.status !== 401) throw error;
+      return respondGatewayUnauthorized(c, profileId, error);
+    }
+  });
+  app.post('/mcp/:profileId/messages', async (c) => {
+    const profileId = paramId(c, 'profileId');
+    const sessionId = (c.req.query('sessionId') ?? '').trim();
+    if (!sessionId) return c.json({ error: '缺少 sessionId 参数' }, 400);
+    try {
+      const principal = limits.principal(
+        await s.profiles.authenticate(profileId, bearer(c.req.raw.headers)),
+      );
+      return await s.gateway.handleLegacySseMessage(c.req.raw, principal, sessionId);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.status !== 401) throw error;
+      return respondGatewayUnauthorized(c, profileId, error);
+    }
+  });
   app.all('/mcp/:profileId', async (c) => {
     const profileId = paramId(c, 'profileId');
     try {
@@ -222,11 +262,7 @@ export function createApp(deps: {
       );
     } catch (error) {
       if (!(error instanceof AppError) || error.status !== 401) throw error;
-      c.header(
-        'WWW-Authenticate',
-        `Bearer resource_metadata="${config.PUBLIC_URL}/.well-known/oauth-protected-resource/mcp/${profileId}"`,
-      );
-      return c.json({ error: error.message }, 401);
+      return respondGatewayUnauthorized(c, profileId, error);
     }
   });
   app.use('/api/v1/*', async (c, next) => {

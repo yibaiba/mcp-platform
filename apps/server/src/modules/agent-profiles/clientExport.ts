@@ -99,6 +99,14 @@ export function exportClient(input: {
             : {}),
         };
   if (input.preset === 'generic-http') config = typed;
+  if (input.preset === 'legacy-sse') {
+    const sseUrl = `${input.url.replace(/\/+$/, '')}/sse`;
+    config = wrapped({
+      transport: 'sse',
+      url: sseUrl,
+      ...(headers ? { headers } : {}),
+    });
+  }
   if (input.preset === 'opencode') config = wrapped({ ...plain, type: 'remote' }, 'mcp');
   if (input.preset === 'cherry-studio')
     config = wrapped({
@@ -165,8 +173,12 @@ export function exportClient(input: {
         'cherry-studio': `${oauthNote} 尚未在实际客户端完成导入验收。`,
         trae: `${oauthNote} 兼容模板，尚未完成客户端验收。`,
         workbuddy: `${oauthNote} 兼容模板，尚未完成客户端验收。`,
+        'legacy-sse':
+          '适用于仅支持传统 MCP HTTP+SSE（2024-11-05）的工作流平台（如 Dify、FastGPT、n8n）。多数旧版工作流不支持浏览器 OAuth，建议切换至「接入密钥」模式获取带 Authorization 头的配置。',
       }
     : {
+        'legacy-sse':
+          '适用于 Dify / FastGPT / n8n 等支持传统 HTTP+SSE（GET /sse + POST /messages）的客户端；将 url 与 Authorization 请求头填入目标平台即可。',
         codex:
           'CLI 从 MCP_PLATFORM_TOKEN 环境变量读取密钥，请在客户端启动环境中设置；TOML 可独立使用。',
         vscode:

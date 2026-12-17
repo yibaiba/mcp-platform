@@ -13,6 +13,7 @@ export const clientPresets = [
   'zcode',
   'workbuddy',
   'generic-http',
+  'legacy-sse',
   'claude-desktop',
 ] as const;
 export type ClientPreset = (typeof clientPresets)[number];
@@ -39,6 +40,10 @@ export const clientPresetInfo: Record<ClientPreset, { label: string; description
   workbuddy: { label: 'WorkBuddy', description: 'mcpServers 兼容模板' },
   'generic-mcp-servers': { label: '其他客户端（mcpServers JSON）', description: '通用模板' },
   'generic-http': { label: '其他客户端（单个 HTTP 服务）', description: '单服务 {type,url} 对象' },
+  'legacy-sse': {
+    label: 'Dify / FastGPT / n8n（Legacy SSE）',
+    description: '兼容旧版 HTTP+SSE 协议的 /sse 端点',
+  },
 };
 /** Cards shown first; the rest stay one click away under "其他客户端". */
 export const featuredClientPresets = [

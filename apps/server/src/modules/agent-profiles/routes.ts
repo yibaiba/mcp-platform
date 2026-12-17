@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { withExecution } from '../mcp/executionContext.js';
 import { searchInput } from '../discovery/tools.js';
 import { artifactToolset } from '../artifacts/artifactTools.js';
@@ -8,6 +9,7 @@ import { z } from 'zod';
 import { clientAuthModes, clientPresets, clientServerName, exportClient } from './clientExport.js';
 import { Hono } from 'hono';
 import { owner, paramId, type ApiEnv } from '../../shared/http.js';
+import { AppError } from '../../shared/errors.js';
 import type { ProfileService } from './profileService.js';
 import type { InvocationService } from '../mcp/invocationService.js';
 import type { Gateway } from '../mcp/gateway.js';
@@ -19,6 +21,7 @@ export function profileRoutes(deps: {
   connections: Services['connections'];
   access: Services['access'];
   requests: Services['requests'];
+  local: Services['local'];
   invocations: InvocationService;
   gateway: Gateway;
   pi: PiService;
@@ -156,6 +159,89 @@ export function profileRoutes(deps: {
       },
       201,
     );
+  });
+  app.post('/:id/push-client-config', async (c) => {
+    const actor = owner(c);
+    const profileId = paramId(c);
+    const input = z
+      .object({
+        deviceId: z.uuid(),
+        client: z.enum(['cursor', 'claude', 'codex', 'pi']),
+        auth: z.enum(['oauth', 'key']).default('oauth'),
+        token: z.string().min(1).optional(),
+        issueKey: z.boolean().default(false),
+        serverName: z.string().min(1).max(64).optional(),
+        overwrite: z.boolean().default(false),
+      })
+      .strict()
+      .parse(await c.req.json());
+
+    const profile = await deps.profiles.owned(actor, profileId);
+    await deps.local.assert(actor, input.deviceId);
+    const state = await deps.local.state(actor, input.deviceId);
+
+    let token = input.token?.trim() || undefined;
+    let issuedKeyId: string | undefined;
+    if (input.auth === 'key' && !token) {
+      if (!input.issueKey) {
+        throw new AppError(
+          'KEY_REQUIRED',
+          '接入密钥模式需要传入已有密钥或勾选自动签发新密钥',
+          400,
+        );
+      }
+      const issued = await deps.profiles.issue(actor, profileId);
+      token = issued.token;
+      issuedKeyId = issued.id;
+    }
+
+    const serverName = input.serverName?.trim() || clientServerName(profile);
+    const url = `${deps.publicUrl}/mcp/${profile.id}`;
+    const authHeader = input.auth === 'key' && token ? `Bearer ${token}` : undefined;
+    const entry: Record<string, unknown> =
+      input.client === 'claude'
+        ? { type: 'http', url, ...(authHeader ? { headers: { Authorization: authHeader } } : {}) }
+        : input.client === 'codex'
+          ? { url, ...(authHeader ? { http_headers: { Authorization: authHeader } } : {}) }
+          : { url, ...(authHeader ? { headers: { Authorization: authHeader } } : {}) };
+
+    try {
+      const op = (await deps.local.request(actor, input.deviceId, {
+        action: 'mcp.upsert',
+        id: input.client,
+        identity: serverName,
+        operationId: randomUUID(),
+        expectedRevision: state.revision,
+        confirm: input.overwrite,
+        content: entry,
+      })) as { result?: Record<string, unknown> } | Record<string, unknown>;
+      const result =
+        op && typeof op === 'object' && 'result' in op && op.result && typeof op.result === 'object'
+          ? (op.result as Record<string, unknown>)
+          : (op as Record<string, unknown>);
+      return c.json({
+        pushed: true,
+        client: input.client,
+        serverName,
+        url,
+        auth: input.auth,
+        issuedKeyId: issuedKeyId ?? null,
+        path: typeof result?.path === 'string' ? result.path : null,
+        format: typeof result?.format === 'string' ? result.format : null,
+        replaced: Boolean(result?.replaced),
+        reloadRequired: true,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('CONFLICT:')) {
+        throw new AppError(
+          'CONFIG_CONFLICT',
+          `目标客户端配置文件中已存在名为「${serverName}」的 MCP 服务；勾选覆盖或确认后可安全更新（写入前会自动备份原文件）。`,
+          409,
+        );
+      }
+      throw error;
+    }
   });
   app.get('/keys/all', async (c) => c.json(await deps.profiles.keys(owner(c))));
   app.delete('/keys/:id', async (c) => {
