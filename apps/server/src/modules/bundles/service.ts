@@ -9,6 +9,7 @@ import { mcpbPackages, mcpbInstalls, type Database } from '@platform/db';
 import { z } from 'zod';
 import { compileBundle, mcpbManifest, type BundleEnvironment } from '@platform/contracts';
 import type { ConnectionService } from '../mcp/connectionService.js';
+import type { StdioSandbox } from '../mcp/stdioSandbox.js';
 import type { DeviceService } from '../devices/deviceService.js';
 import type { DeviceBroker } from '../devices/deviceBroker.js';
 import type { FileStore } from '../artifacts/fileStore.js';
@@ -40,6 +41,8 @@ export class BundleService {
       devices: DeviceService;
       broker: DeviceBroker;
       vault: Vault;
+      sandbox?: StdioSandbox;
+      dataDir?: string;
       changed: (ids: string[]) => Promise<void>;
     },
   ) {
@@ -263,13 +266,16 @@ export class BundleService {
           archive: Buffer.from(bytes).toString('base64'),
           operationId: input.operationId,
           runtimeCommand: launch.command,
-          runtimeEnv: launch.env,
         },
       });
     } else {
       await this.deps.disk.extract({ ownerId, sha256: row.sha256, ...pkg });
       await this.phase(input.operationId, 'runtime');
-      await verifyRuntime(pkg.manifest, launch);
+      await verifyRuntime(pkg.manifest, launch, {
+        sandbox: this.deps.sandbox,
+        dataDir: this.deps.dataDir,
+        ownerId,
+      });
     }
     await this.phase(input.operationId, 'connection');
     const config = {

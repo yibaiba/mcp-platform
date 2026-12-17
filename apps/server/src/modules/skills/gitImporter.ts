@@ -7,7 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { parse } from 'yaml';
-import { safeRelativePath } from './packageService.js';
+import {
+  MAX_SKILL_ENTRIES,
+  MAX_SKILL_FILE_BYTES,
+  MAX_SKILL_TOTAL_BYTES,
+  safeRelativePath,
+} from './packageService.js';
 import { AppError } from '../../shared/errors.js';
 import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 const execute = promisify(execFile);
@@ -45,13 +50,17 @@ export async function importGit(input: unknown, network?: Pick<NetworkService, '
         '-c',
         'core.hooksPath=/dev/null',
         '-c',
+        'protocol.allow=never',
+        '-c',
+        'protocol.https.allow=always',
+        '-c',
         'protocol.file.allow=never',
         ...args,
       ],
       {
         cwd: directory,
         timeout: 60_000,
-        maxBuffer: 32 * 1024 * 1024,
+        maxBuffer: MAX_SKILL_FILE_BYTES + 1024 * 1024,
         encoding: 'buffer',
         env: {
           ...gitEnvironment(target),
@@ -62,7 +71,15 @@ export async function importGit(input: unknown, network?: Pick<NetworkService, '
       },
     );
   try {
-    await run(['clone', '--no-checkout', '--', target.url, 'repo']);
+    await run([
+      'clone',
+      '--no-checkout',
+      '--no-tags',
+      '--filter=blob:limit=5m',
+      '--',
+      target.url,
+      'repo',
+    ]);
     const prefix = value.path ? `${value.path}/` : '';
     const { stdout } = await run([
       '-C',
@@ -74,15 +91,29 @@ export async function importGit(input: unknown, network?: Pick<NetworkService, '
       '--',
       value.path || '.',
     ]);
+    const entries = stdout.toString('utf8').split('\0').filter(Boolean);
+    if (entries.length > MAX_SKILL_ENTRIES)
+      throw new AppError('SKILL_TOO_LARGE', 'Git Skill 文件数量超出 500 个限制', 413);
     const files: Record<string, string> = {};
-    for (const entry of stdout.toString('utf8').split('\0').filter(Boolean)) {
+    const seen = new Set<string>();
+    let totalBytes = 0;
+    for (const entry of entries) {
       const match = /^(\d+) blob ([a-f0-9]+)\t(.+)$/.exec(entry);
       if (!match || !['100644', '100755'].includes(match[1]!))
         throw new AppError('UNSAFE_GIT_ENTRY', '不支持符号链接、子模块或特殊文件');
       const path = match[3]!;
       if (!path.startsWith(prefix)) throw new AppError('INVALID_PATH', 'Git 路径不匹配');
+      const rel = safeRelativePath(path.slice(prefix.length));
+      const key = rel.toLowerCase();
+      if (seen.has(key)) throw new AppError('INVALID_PATH', `Git Skill 包含大小写冲突路径：${rel}`);
+      seen.add(key);
       const content = await run(['-C', 'repo', 'cat-file', 'blob', match[2]!]);
-      files[safeRelativePath(path.slice(prefix.length))] = content.stdout.toString('base64');
+      if (content.stdout.byteLength > MAX_SKILL_FILE_BYTES)
+        throw new AppError('SKILL_TOO_LARGE', `Git Skill 文件 ${rel} 超过 5 MiB 限制`, 413);
+      totalBytes += content.stdout.byteLength;
+      if (totalBytes > MAX_SKILL_TOTAL_BYTES)
+        throw new AppError('SKILL_TOO_LARGE', 'Git Skill 总内容体积超出 20 MiB 限制', 413);
+      files[rel] = content.stdout.toString('base64');
     }
     const source = Buffer.from(files['SKILL.md'] ?? '', 'base64').toString('utf8');
     const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);

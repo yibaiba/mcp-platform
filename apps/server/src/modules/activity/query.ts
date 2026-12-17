@@ -21,7 +21,7 @@ export const filtersSchema = z
   );
 export type CallFilters = z.infer<typeof filtersSchema>;
 export const pageSchema = z.object({
-  limit: z.coerce.number().int().positive().default(50),
+  limit: z.coerce.number().int().positive().max(500).default(50),
   cursor: z.string().optional(),
 });
 const cursorSchema = z

@@ -154,7 +154,8 @@ export async function connectionValues(
     secret: input.secret,
     directory: async (name) => {
       const path = external(input.mappings, 'directories', name);
-      if (declaration.config.adapter !== 'device') await input.directory(path);
+      if (declaration.config.adapter !== 'device' && declaration.config.transport === 'stdio')
+        await input.directory(path);
       return path;
     },
   })) as Record<string, unknown>;

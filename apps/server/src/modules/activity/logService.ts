@@ -75,6 +75,14 @@ export class LogService {
     } catch {
       throw new AppError('CLEANUP_PREVIEW', '清理预览无效，请重新预览');
     }
+    const preparedAtMs = Date.parse(value.preparedAt);
+    if (
+      !Number.isFinite(preparedAtMs) ||
+      Date.now() - preparedAtMs > 10 * 60_000 ||
+      preparedAtMs - Date.now() > 60_000
+    ) {
+      throw new AppError('CLEANUP_PREVIEW', '清理预览已过期，请重新预览', 400);
+    }
     const result = await this.deps.db
       .delete(systemLogs)
       .where(and(where(value.filters), lte(systemLogs.at, new Date(value.preparedAt))));

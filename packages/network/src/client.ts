@@ -2,15 +2,38 @@ import { Agent, ProxyAgent, type Dispatcher } from 'undici';
 import type { NetworkConfig } from '@platform/contracts';
 import { bypassProxy } from './noProxy.js';
 import { githubTarget, stripCrossOriginHeaders } from './github.js';
+import { assertSafeOutboundUrl, createPinnedSsrfLookup } from './ssrf.js';
+
 const MAX_REDIRECTS = 20; // Fetch standard redirect limit; loops must fail explicitly.
+
+export type NetworkClientOptions = {
+  /** Rewrite GET/HEAD GitHub API/download URLs using admin mirror settings & mirror tokens. Default true. */
+  rewriteGithub?: boolean;
+  /** Enforce DNS-pinned SSRF protection on direct connections and pre-check outbound URLs. */
+  ssrfPolicy?: () => { allowPrivate: boolean };
+};
+
 export class NetworkClient {
   private readonly agents = new Map<string, Dispatcher>();
-  private readonly direct = new Agent();
+  private readonly direct: Agent;
   private readonly shutdown = new AbortController();
+  private readonly rewriteGithub: boolean;
+  private readonly ssrfPolicy?: () => { allowPrivate: boolean };
   constructor(
     private readonly config: NetworkConfig,
     private readonly request: typeof fetch = fetch,
-  ) {}
+    options?: NetworkClientOptions,
+  ) {
+    this.rewriteGithub = options?.rewriteGithub ?? true;
+    this.ssrfPolicy = options?.ssrfPolicy;
+    this.direct = this.ssrfPolicy
+      ? new Agent({
+          connect: {
+            lookup: createPinnedSsrfLookup(() => this.ssrfPolicy!().allowPrivate),
+          },
+        })
+      : new Agent();
+  }
   private dispatcher(url: URL) {
     const secure = url.protocol === 'https:';
     const proxy = secure ? this.config.httpsProxy || this.config.httpProxy : this.config.httpProxy;
@@ -35,8 +58,13 @@ export class NetworkClient {
     request = new Request(request, {
       signal: AbortSignal.any([request.signal, this.shutdown.signal]),
     });
-    request = rewriteRequest(request, this.config);
+    if (this.rewriteGithub) {
+      request = rewriteRequest(request, this.config);
+    }
     for (let redirects = 0; ; redirects++) {
+      if (this.ssrfPolicy) {
+        await assertSafeOutboundUrl(request.url, this.ssrfPolicy());
+      }
       const replay =
         request.body !== null && request.redirect === 'follow' ? request.clone() : undefined;
       let response: Response;

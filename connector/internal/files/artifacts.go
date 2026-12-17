@@ -121,11 +121,15 @@ func (a *ArtifactTransfer) receive(ctx context.Context, input TransferInput, pat
 		return nil, err
 	}
 	defer os.Remove(temporary.Name())
+	const maxArtifactBytes int64 = 500 << 20
 	hash := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(temporary, hash), response.Body)
+	size, copyErr := io.Copy(io.MultiWriter(temporary, hash), io.LimitReader(response.Body, maxArtifactBytes+1))
 	closeErr := temporary.Close()
 	if copyErr != nil {
 		return nil, copyErr
+	}
+	if size > maxArtifactBytes {
+		return nil, fmt.Errorf("artifact download exceeds %d byte limit", maxArtifactBytes)
 	}
 	if closeErr != nil {
 		return nil, closeErr

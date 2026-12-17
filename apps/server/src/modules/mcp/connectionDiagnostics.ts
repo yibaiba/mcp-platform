@@ -14,10 +14,24 @@ export function redactConnectionText(message: string, config: ConnectionInput) {
         .map((line) => line.trim())
         .filter((line) => line.length >= 12),
     );
+  const urlQuerySecrets: string[] = [];
+  if (config.url) {
+    try {
+      const parsed = new URL(config.url);
+      if (parsed.search.length > 1) urlQuerySecrets.push(parsed.search.slice(1));
+      for (const [, val] of parsed.searchParams) {
+        if (val.length >= 4) urlQuerySecrets.push(val);
+      }
+      if (parsed.password) urlQuerySecrets.push(parsed.password);
+    } catch {
+      /* ignore unparseable url */
+    }
+  }
   const secrets = [
     ...(config.sensitiveArguments ?? []).map((index) => config.args[index]),
     ...Object.values(config.headers),
     ...Object.values(config.env),
+    ...urlQuerySecrets,
     config.oauth?.clientSecret,
     config.ssh?.privateKey,
     config.sftp?.privateKey,
@@ -34,7 +48,10 @@ export function redactConnectionText(message: string, config: ConnectionInput) {
     if (secret) result = result.replaceAll(secret, '[redacted]');
   }
   return result
-    .replace(/([?&](?:code|token|key|state|client_secret|access_token)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(
+      /([?&](?:code|token|key|state|client_secret|access_token|refresh_token|api[-_]?key|apikey|access[-_]?key|secret|pass(?:word)?|pwd|auth|sig|signature|session|x-api-key)=)[^&\s]+/gi,
+      '$1[redacted]',
+    )
     .replace(/(\bauthorization\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^\s,;]+/gi, '$1[redacted]')
     .replace(/(\bbearer\s+)[^\s,;]+/gi, '$1[redacted]');
 }

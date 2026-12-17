@@ -10,16 +10,19 @@ export class Vault {
   }
   seal(value: unknown, scope: string) {
     const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
+    const cipher = createCipheriv('aes-256-gcm', this.key, iv, { authTagLength: 16 });
     cipher.setAAD(Buffer.from(scope));
     const data = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
     return [iv, cipher.getAuthTag(), data].map((v) => v.toString('base64')).join('.');
   }
   open<T>(value: string, scope: string): T {
-    const parts = value.split('.').map((v) => Buffer.from(v, 'base64'));
+    const rawParts = value.split('.');
+    if (rawParts.length !== 3) throw new Error('Invalid credential envelope');
+    const parts = rawParts.map((v) => Buffer.from(v, 'base64'));
     const [iv, tag, data] = parts;
-    if (!iv || !tag || !data || parts.length !== 3) throw new Error('Invalid credential envelope');
-    const decipher = createDecipheriv('aes-256-gcm', this.key, iv);
+    if (!iv || !tag || !data || iv.length !== 12 || tag.length !== 16)
+      throw new Error('Invalid credential envelope');
+    const decipher = createDecipheriv('aes-256-gcm', this.key, iv, { authTagLength: 16 });
     decipher.setAAD(Buffer.from(scope));
     decipher.setAuthTag(tag);
     return JSON.parse(Buffer.concat([decipher.update(data), decipher.final()]).toString()) as T;

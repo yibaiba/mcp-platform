@@ -9,10 +9,12 @@ import {
   type RegistryServer,
 } from '@platform/contracts';
 import { AppError } from '../../shared/errors.js';
+import { readResponseTextWithLimit } from '../../shared/ssrf.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
 const DEFAULT_CACHE_TTL_MS = 300_000;
 const PAGE_SIZE = 30;
+const MAX_GITHUB_MARKET_BYTES = 10 * 1024 * 1024;
 
 const marketplaceEntrySchema = z
   .object({
@@ -375,6 +377,7 @@ export class GitHubMarketplaceClient {
     try {
       response = await this.deps.fetch(url, {
         headers: { Accept: 'application/json' },
+        redirect: 'error',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
     } catch {
@@ -393,7 +396,12 @@ export class GitHubMarketplaceClient {
       );
     }
     try {
-      return (await response.json()) as unknown;
+      const text = await readResponseTextWithLimit(
+        response,
+        MAX_GITHUB_MARKET_BYTES,
+        'GitHub 插件市场响应超过 10 MiB 限制',
+      );
+      return JSON.parse(text) as unknown;
     } catch {
       return null;
     }

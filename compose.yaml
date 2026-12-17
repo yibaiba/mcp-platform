@@ -10,6 +10,10 @@ services:
     command: [pnpm, db:migrate]
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to an external PostgreSQL database}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: 'no'
   server:
     build:
@@ -50,9 +54,13 @@ services:
       RATE_LIMIT_MCP_PER_IP: ${RATE_LIMIT_MCP_PER_IP:-}
       RATE_LIMIT_AUTH_PER_IP: ${RATE_LIMIT_AUTH_PER_IP:-}
       RATE_LIMIT_LOGIN_PER_IP: ${RATE_LIMIT_LOGIN_PER_IP:-}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-none}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - '4300:4300'
+      - '${BIND_HOST:-127.0.0.1}:${PORT:-4300}:4300'
     volumes:
       - files:/app/.data
     depends_on:

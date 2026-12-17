@@ -80,9 +80,11 @@ function authenticateSocket(ws: WebSocket, services: Services, onAuthenticated?:
 }
 const MAX_DEVICE_WS_PAYLOAD = 16 * 1024 * 1024;
 const MAX_PENDING_HANDSHAKES = 64;
+const MAX_PENDING_HANDSHAKES_PER_IP = 8;
 export function attachDeviceSocket(server: Server, services: Services) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_DEVICE_WS_PAYLOAD });
   let pendingHandshakes = 0;
+  const pendingByIp = new Map<string, number>();
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/api/v1/devices/channel') {
       socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -92,16 +94,25 @@ export function attachDeviceSocket(server: Server, services: Services) {
       socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
       return;
     }
-    if (pendingHandshakes >= MAX_PENDING_HANDSHAKES) {
+    const remoteIp = request.socket.remoteAddress ?? 'unknown';
+    const ipPending = pendingByIp.get(remoteIp) ?? 0;
+    if (
+      pendingHandshakes >= MAX_PENDING_HANDSHAKES ||
+      ipPending >= MAX_PENDING_HANDSHAKES_PER_IP
+    ) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n');
       return;
     }
     pendingHandshakes += 1;
+    pendingByIp.set(remoteIp, ipPending + 1);
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
       pendingHandshakes = Math.max(0, pendingHandshakes - 1);
+      const count = pendingByIp.get(remoteIp) ?? 0;
+      if (count <= 1) pendingByIp.delete(remoteIp);
+      else pendingByIp.set(remoteIp, count - 1);
     };
     socket.once('close', release);
     socket.once('error', release);

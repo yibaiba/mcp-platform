@@ -119,6 +119,7 @@ export async function createGatewayServer(
         const output = await executeCodeMode({
           code: parsed.code,
           timeoutMs: parsed.timeoutMs,
+          scopeKey: `${principal.ownerId}:${principal.profileId}`,
           signal: context.mcpReq.signal,
           search: (query, limit) =>
             execution(() =>
@@ -136,17 +137,20 @@ export async function createGatewayServer(
                 arguments: { toolId },
               }),
             ),
-          call: (toolId, args) =>
+          call: (toolId, args, execSignal) =>
             execution(async () => {
               await input.profiles.access!.assert(access(), 'toolIds', toolId);
+              const callSignal = execSignal
+                ? AbortSignal.any([context.mcpReq.signal, execSignal])
+                : context.mcpReq.signal;
               return input.invocations
                 .dispatch({
                   ...access(),
                   toolId,
                   arguments: args,
                   ...(input.era === 'legacy'
-                    ? { signal: context.mcpReq.signal }
-                    : { requestSignal: context.mcpReq.signal }),
+                    ? { signal: callSignal }
+                    : { requestSignal: callSignal }),
                 })
                 .catch((error: unknown) => {
                   if (error instanceof AppError && error.code === 'CONNECTION_UNAVAILABLE')

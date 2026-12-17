@@ -6,7 +6,13 @@ import { compileDocument, jsonSchema } from './compile.js';
 import { serializeParameter } from './serialization.js';
 import { applySecurity } from './security.js';
 import { AppError } from '../../shared/errors.js';
-import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
+import {
+  allowPrivateGeneralEgress,
+  assertSafeOutboundUrl,
+  readResponseTextWithLimit,
+} from '../../shared/ssrf.js';
+
+const MAX_OPENAPI_TEXT_RESPONSE_BYTES = 10 * 1024 * 1024;
 import { validateToolValue, parseTool } from '@platform/mcp';
 
 export function createOpenApiAdapter(
@@ -99,14 +105,25 @@ export function createOpenApiAdapter(
         throw new AppError('OPENAPI_HTTP', `${operation.key} 返回 HTTP ${response.status}`, 502);
       const type = response.headers.get('content-type') ?? '';
       if (type.includes('application/json') || type.includes('+json')) {
-        const result: unknown = await response.json();
+        const rawText = await readResponseTextWithLimit(
+          response,
+          MAX_OPENAPI_TEXT_RESPONSE_BYTES,
+          `${operation.key} JSON 响应超过 10 MiB 安全上限`,
+        );
+        const result: unknown = JSON.parse(rawText);
         return {
           content: [{ type: 'text', text: JSON.stringify(result) }],
           structuredContent: { response: result, status: response.status },
         };
       }
-      if (type.startsWith('text/') || !response.body)
-        return { content: [{ type: 'text', text: await response.text() }] };
+      if (type.startsWith('text/') || !response.body) {
+        const rawText = await readResponseTextWithLimit(
+          response,
+          MAX_OPENAPI_TEXT_RESPONSE_BYTES,
+          `${operation.key} 文本响应超过 10 MiB 安全上限`,
+        );
+        return { content: [{ type: 'text', text: rawText }] };
+      }
       signal.throwIfAborted();
       const artifact = await storeResult({
         name: `${context.config.name}-response`,

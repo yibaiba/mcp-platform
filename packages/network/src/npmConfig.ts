@@ -79,20 +79,10 @@ function authorizationAt(config: Record<string, string>, prefix: string) {
 
 async function readNpmConfiguration(input: PackageCommand & { cwd?: string }, files: Files) {
   const env = input.env ?? {};
-  const home = env.HOME || files.home;
+  // Never let untrusted connection env/cwd override host config paths (.npmrc / globalconfig / userconfig).
   const config: Record<string, string> = {};
-  const global = env.npm_config_globalconfig || env.NPM_CONFIG_GLOBALCONFIG;
-  if (global) Object.assign(config, parseNpmrc(await files.read(resolve(global)), env));
-  Object.assign(
-    config,
-    parseNpmrc(
-      await files.read(
-        resolve(env.npm_config_userconfig || env.NPM_CONFIG_USERCONFIG || join(home, '.npmrc')),
-      ),
-      env,
-    ),
-  );
-  Object.assign(config, await projectConfiguration(input.cwd || files.cwd, files.read, env));
+  Object.assign(config, parseNpmrc(await files.read(resolve(join(files.home, '.npmrc'))), env));
+  Object.assign(config, await projectConfiguration(files.cwd, files.read, env));
   return config;
 }
 

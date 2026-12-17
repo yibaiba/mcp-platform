@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { owner, paramId, type ApiEnv } from '../../shared/http.js';
+import { AppError } from '../../shared/errors.js';
 import type { GuardrailsService } from './guardrailsService.js';
 
 export function guardrailsRoutes(service: GuardrailsService) {
@@ -24,9 +25,11 @@ export function guardrailsRoutes(service: GuardrailsService) {
 
   app.get('/approvals', (c) => c.json(service.listPendingApprovals(owner(c))));
 
-  app.post('/approvals/:id/decide', async (c) =>
-    c.json(service.decideApproval(owner(c), paramId(c), await c.req.json())),
-  );
+  app.post('/approvals/:id/decide', async (c) => {
+    if (c.get('cliGrantId'))
+      throw new AppError('BROWSER_CONSENT_REQUIRED', '高危工具人工审批必须在浏览器中确认', 403);
+    return c.json(service.decideApproval(owner(c), paramId(c), await c.req.json()));
+  });
 
   app.get('/events', (c) => c.json(service.listEvents(owner(c))));
 

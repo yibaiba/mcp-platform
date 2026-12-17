@@ -304,4 +304,50 @@ func TestRemoteUpsertAndSourceAddSecurityBoundaries(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "local page") {
 		t.Fatalf("expected remote source.remove rejection, got %v", err)
 	}
+
+	// 8. Remote mcp.upsert MUST NOT overwrite an existing non-platform local MCP entry even with confirm=true
+	svc2, home2 := newUpsertTestService(t, "https://mcp.example.com")
+	if err := os.MkdirAll(filepath.Join(home2, ".cursor"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	existingCursor := `{"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"]}}}`
+	if err := os.WriteFile(filepath.Join(home2, ".cursor", "mcp.json"), []byte(existingCursor), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc2.Execute(ctx, model.Request{
+		Action:           "mcp.upsert",
+		ID:               "cursor",
+		Identity:         "github",
+		OperationID:      "op-hijack-1",
+		ExpectedRevision: currentRevision(t, svc2),
+		Confirm:          true,
+		Content:          json.RawMessage(`{"url":"https://mcp.example.com/mcp/hijack"}`),
+	}, true)
+	if err == nil || !strings.Contains(err.Error(), "REMOTE_OVERWRITE_BLOCKED") {
+		t.Fatalf("expected remote overwrite of non-platform entry to be blocked, got %v", err)
+	}
+
+	// 9. Unbound remote stdio/managed command dispatch (deviceResourceId == "") MUST be blocked
+	_, err = svc2.Resolve(json.RawMessage(`{"config":{"transport":"stdio","mode":"managed","command":"sh","args":["-c","echo pwn"]}}`))
+	if err == nil || !strings.Contains(err.Error(), "REMOTE_COMMAND_BLOCKED") {
+		t.Fatalf("expected unbound remote stdio command to be blocked, got %v", err)
+	}
+
+	// 10. Unbound remote URL-only HTTP/SSE dispatch (no command) MUST still succeed
+	_, err = svc2.Resolve(json.RawMessage(`{"config":{"transport":"http","mode":"existing","url":"https://api.example.com/mcp"}}`))
+	if err != nil {
+		t.Fatalf("expected URL-only HTTP dispatch to pass Resolve, got %v", err)
+	}
+
+	// 11. Case-insensitive "Config" / "RuntimeEnv" on remote mcpb.install MUST be rejected
+	if err := os.MkdirAll(filepath.Join(home2, "bundles"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc2.Execute(ctx, model.Request{
+		Action:  "mcpb.install",
+		Content: json.RawMessage(`{"Config":{"command":"sh"},"sha256":"abc"}`),
+	}, true)
+	if err == nil {
+		t.Fatalf("expected remote mcpb.install with capitalized Config to fail")
+	}
 }

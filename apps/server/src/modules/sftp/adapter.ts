@@ -5,6 +5,7 @@ import { parseTool, validateToolValue, type Progress, type Tool } from '@platfor
 import type { ConnectionAdapter, ConnectionContext } from '../mcp/adapter.js';
 import type { ArtifactService } from '../artifacts/artifactService.js';
 import { AppError, errorMessage } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeHostAddress } from '../../shared/ssrf.js';
 import {
   assertWithinRoot,
   normalizeRootDir,
@@ -304,6 +305,15 @@ async function connectSftp(
     trustFirstUse: config.trustFirstUse,
   });
   const normalizedKey = `${config.privateKey.replace(/\r\n/g, '\n').trimEnd()}\n`;
+  try {
+    await assertSafeHostAddress(config.host, { allowPrivate: allowPrivateGeneralEgress() });
+  } catch (error) {
+    throw new AppError(
+      'OUTBOUND_URL_BLOCKED',
+      error instanceof Error ? error.message : '安全策略拒绝连接该 SFTP 主机',
+      403,
+    );
+  }
 
   await new Promise<void>((resolve, reject) => {
     let settled = false;
@@ -645,7 +655,14 @@ async function handleUpload(
     }
   }
 
-  await writeBuffer(session.sftp, target, dataBuffer, signal, onprogress);
+  await writeBuffer(
+    session.sftp,
+    target,
+    dataBuffer,
+    signal,
+    onprogress,
+    input.overwrite ? 'w' : 'wx',
+  );
   return toolJson({
     path: toRelativeDisplayPath(canonicalRoot, jailed),
     bytesWritten: dataBuffer.length,
@@ -801,9 +818,10 @@ function writeBuffer(
   data: Buffer,
   signal: AbortSignal,
   onprogress?: (progress: Progress) => void,
+  flags: 'w' | 'wx' = 'w',
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const stream = sftp.createWriteStream(p, { flags: 'w', highWaterMark: 64 * 1024 });
+    const stream = sftp.createWriteStream(p, { flags, highWaterMark: 64 * 1024 });
     let settled = false;
     const done = (error?: Error) => {
       if (settled) return;

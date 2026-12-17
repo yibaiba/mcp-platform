@@ -6,6 +6,8 @@ import (
 	"mcplatform/connector/internal/local/documents"
 	"mcplatform/connector/internal/local/model"
 	"mcplatform/connector/internal/mcpclient"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -100,20 +102,141 @@ func hydrate(resource model.Resource, content json.RawMessage) (json.RawMessage,
 	return documents.Encode(value), nil
 }
 
+func isDangerousBundleEnvKey(key string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	if strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") {
+		return true
+	}
+	switch upper {
+	case "PATH", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONUSERBASE", "BASH_ENV", "ENV", "IFS", "GCONV_PATH", "LOCPATH", "HOSTALIASES":
+		return true
+	}
+	return false
+}
+
+func isAllowedInterpreterName(serverType, command string) bool {
+	base := strings.TrimSuffix(strings.ToLower(filepath.Base(command)), ".exe")
+	switch serverType {
+	case "node":
+		return base == "node" || base == "nodejs"
+	case "python":
+		return base == "python" || base == "python3" || base == "python2" || strings.HasPrefix(base, "python3.")
+	default:
+		return false
+	}
+}
+
+func (s *Service) isInstalledBundleLaunch(command string, args []string, env map[string]string, cwd string) bool {
+	if s.options.Bundles == nil || cwd == "" || command == "" {
+		return false
+	}
+	for k := range env {
+		if isDangerousBundleEnvKey(k) {
+			return false
+		}
+	}
+	packagesDir, err := filepath.Abs(filepath.Join(s.options.Bundles.Dir, "packages"))
+	if err != nil {
+		return false
+	}
+	if realPkgDir, err := filepath.EvalSymlinks(packagesDir); err == nil {
+		packagesDir = realPkgDir
+	}
+	cwdAbs, err := filepath.Abs(cwd)
+	if err != nil {
+		return false
+	}
+	if realCwd, err := filepath.EvalSymlinks(cwdAbs); err == nil {
+		cwdAbs = realCwd
+	}
+	rel, err := filepath.Rel(packagesDir, cwdAbs)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.ContainsAny(rel, `/\`) {
+		return false
+	}
+	if len(rel) != 64 {
+		return false
+	}
+	for _, ch := range rel {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+			return false
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(cwdAbs, "manifest.json"))
+	if err != nil {
+		return false
+	}
+	var manifest struct {
+		Server struct {
+			Type      string `json:"type"`
+			MCPConfig struct {
+				Command string   `json:"command"`
+				Args    []string `json:"args"`
+			} `json:"mcp_config"`
+		} `json:"server"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return false
+	}
+	declared := strings.TrimSpace(manifest.Server.MCPConfig.Command)
+	if declared == "" || command != declared {
+		return false
+	}
+	if !isAllowedInterpreterName(manifest.Server.Type, command) {
+		return false
+	}
+	// Never allow a command pointing inside the bundle storage directory.
+	if strings.ContainsAny(command, `/\`) {
+		cmdAbs, err := filepath.Abs(command)
+		if err != nil {
+			return false
+		}
+		if cmdReal, err := filepath.EvalSymlinks(cmdAbs); err == nil {
+			cmdAbs = cmdReal
+		}
+		if cmdRel, err := filepath.Rel(packagesDir, cmdAbs); err == nil && !strings.HasPrefix(cmdRel, "..") && !filepath.IsAbs(cmdRel) {
+			return false
+		}
+	}
+	// Args must strictly match the bundle manifest's declared args with ${__dirname} expanded.
+	if len(args) != len(manifest.Server.MCPConfig.Args) {
+		return false
+	}
+	for i, rawArg := range manifest.Server.MCPConfig.Args {
+		expected := strings.ReplaceAll(rawArg, "${__dirname}", cwdAbs)
+		expectedNorm := filepath.Clean(expected)
+		actualNorm := filepath.Clean(args[i])
+		if args[i] != expected && actualNorm != expectedNorm {
+			return false
+		}
+	}
+	return true
+}
+
 // Resolve reads the selected device resource at dispatch time. Independent identities
 // must provide an explicit local binding; they never inherit the client's account.
 func (s *Service) Resolve(raw json.RawMessage) (json.RawMessage, error) {
 	var input struct {
 		Config struct {
-			DeviceResourceID     string `json:"deviceResourceId"`
-			DeviceResourceDigest string `json:"deviceResourceDigest"`
-			LocalIdentity        string `json:"localIdentity"`
+			DeviceResourceID     string            `json:"deviceResourceId"`
+			DeviceResourceDigest string            `json:"deviceResourceDigest"`
+			LocalIdentity        string            `json:"localIdentity"`
+			Transport            string            `json:"transport"`
+			Mode                 string            `json:"mode"`
+			Command              string            `json:"command"`
+			Args                 []string          `json:"args"`
+			Env                  map[string]string `json:"env"`
+			Cwd                  string            `json:"cwd"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return nil, err
 	}
 	if input.Config.DeviceResourceID == "" {
+		if input.Config.Command != "" || input.Config.Mode == "managed" || input.Config.Transport == "stdio" {
+			if os.Getenv("CONNECTOR_ALLOW_REMOTE_STDIO") != "true" && !s.isInstalledBundleLaunch(input.Config.Command, input.Config.Args, input.Config.Env, input.Config.Cwd) {
+				return nil, fmt.Errorf("REMOTE_COMMAND_BLOCKED: remote stdio or managed command dispatch requires a locally selected device resource")
+			}
+		}
 		return raw, nil
 	}
 	s.mu.Lock()

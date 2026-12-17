@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"mcplatform/connector/internal/local/model"
+	"strings"
 )
 
 func (s *Service) bundleRequest(ctx context.Context, request model.Request, remote bool) (any, error) {
@@ -20,8 +21,17 @@ func (s *Service) bundleRequest(ctx context.Context, request model.Request, remo
 			if err := json.Unmarshal(request.Content, &input); err != nil {
 				return nil, err
 			}
-			if len(input["config"]) > 0 {
-				return nil, fmt.Errorf("local bundle credentials must be configured on this device")
+			for key, rawVal := range input {
+				trimmed := strings.TrimSpace(string(rawVal))
+				if trimmed == "" || trimmed == "null" {
+					continue
+				}
+				if strings.EqualFold(key, "config") {
+					return nil, fmt.Errorf("local bundle credentials must be configured on this device")
+				}
+				if strings.EqualFold(key, "runtimeEnv") && trimmed != "{}" {
+					return nil, fmt.Errorf("remote mcpb.install cannot pass runtimeEnv")
+				}
 			}
 		}
 		if remote {

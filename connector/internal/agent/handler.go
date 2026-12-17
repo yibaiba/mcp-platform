@@ -61,6 +61,13 @@ func (d *Dispatch) Execute(ctx context.Context, method string, params json.RawMe
 		}
 		return d.Local.CheckPackage(ctx, params)
 	case "oauth.request":
+		if d.Local != nil {
+			resolved, err := d.Local.Resolve(params)
+			if err != nil {
+				return nil, err
+			}
+			params = resolved
+		}
 		return d.MCP.OAuthRequest(ctx, params)
 	case "discover", "catalog", "mcp.request", "call", "close", "check", "interaction.cancel":
 		if d.Local != nil && method != "close" && method != "interaction.cancel" {

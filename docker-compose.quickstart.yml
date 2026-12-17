@@ -83,7 +83,7 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - '${PORT:-4300}:4300'
+      - '${BIND_HOST:-127.0.0.1}:${PORT:-4300}:4300'
     volumes:
       - files:/app/.data
       - secrets:/run/platform-secrets:ro

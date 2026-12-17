@@ -8,6 +8,7 @@ import {
 } from '@platform/contracts';
 import {
   NetworkClient,
+  allowPrivateGeneralEgress,
   processNetwork,
   githubClone,
   pythonDeclaration,
@@ -22,6 +23,8 @@ import { adminUser } from '../users/userAccess.js';
 const ID = 'platform';
 export class NetworkService {
   private current?: { revision: number; client: NetworkClient };
+  private currentUser?: { revision: number; client: NetworkClient };
+  private currentStrict?: { revision: number; client: NetworkClient };
   private cachedSnapshot?: { revision: number; config: NetworkConfig };
   private readonly retired = new Set<NetworkClient>();
   constructor(
@@ -120,23 +123,54 @@ export class NetworkService {
     this.cachedSnapshot = undefined;
     return this.view(actor);
   }
+  private retireClient(client?: NetworkClient) {
+    if (!client) return;
+    this.retired.add(client);
+    void client
+      .retire()
+      .catch(this.deps.failed)
+      .finally(() => this.retired.delete(client));
+  }
   fetch: typeof fetch = async (input, init) => {
     const snapshot = await this.snapshot();
     if (this.current?.revision !== snapshot.revision) {
-      if (this.current) {
-        const previous = this.current.client;
-        this.retired.add(previous);
-        void previous
-          .retire()
-          .catch(this.deps.failed)
-          .finally(() => this.retired.delete(previous));
-      }
+      this.retireClient(this.current?.client);
       this.current = {
         revision: snapshot.revision,
         client: new NetworkClient(snapshot.config, this.deps.fetch),
       };
     }
     return this.current.client.fetch(input, init);
+  };
+  /** User-controlled outbound HTTP fetch: never attaches admin GitHub mirror tokens and pins DNS via SSRF policy. */
+  userFetch: typeof fetch = async (input, init) => {
+    const snapshot = await this.snapshot();
+    if (this.currentUser?.revision !== snapshot.revision) {
+      this.retireClient(this.currentUser?.client);
+      this.currentUser = {
+        revision: snapshot.revision,
+        client: new NetworkClient(snapshot.config, this.deps.fetch, {
+          rewriteGithub: false,
+          ssrfPolicy: () => ({ allowPrivate: allowPrivateGeneralEgress() }),
+        }),
+      };
+    }
+    return this.currentUser.client.fetch(input, init);
+  };
+  /** Strict outbound HTTP fetch for webhooks: never attaches admin GitHub tokens and blocks private/loopback IPs unless ALLOW_PRIVATE_WEBHOOKS=true. */
+  strictFetch: typeof fetch = async (input, init) => {
+    const snapshot = await this.snapshot();
+    if (this.currentStrict?.revision !== snapshot.revision) {
+      this.retireClient(this.currentStrict?.client);
+      this.currentStrict = {
+        revision: snapshot.revision,
+        client: new NetworkClient(snapshot.config, this.deps.fetch, {
+          rewriteGithub: false,
+          ssrfPolicy: () => ({ allowPrivate: process.env.ALLOW_PRIVATE_WEBHOOKS === 'true' }),
+        }),
+      };
+    }
+    return this.currentStrict.client.fetch(input, init);
   };
   async process<T extends { command?: string; args: string[]; env: Record<string, string> }>(
     input: T,
@@ -172,7 +206,11 @@ export class NetworkService {
     };
   }
   async close() {
-    await this.current?.client.close();
-    await Promise.all([...this.retired].map((client) => client.close()));
+    await Promise.all([
+      this.current?.client.close(),
+      this.currentUser?.client.close(),
+      this.currentStrict?.client.close(),
+      ...[...this.retired].map((client) => client.close()),
+    ]);
   }
 }

@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { identifyPackage, type PackageCommand } from './sources.js';
 export async function pythonDeclaration<T extends PackageCommand>(
@@ -47,15 +47,9 @@ function applyConfiguration<T extends PackageCommand>(
   };
 }
 
-function configurationPaths(env: Record<string, string>, fallbackHome: string) {
-  const home = env.HOME || fallbackHome;
-  const paths = env.UV_CONFIG_FILE
-    ? [resolve(env.UV_CONFIG_FILE)]
-    : [
-        join(env.PROGRAMDATA || '/etc', 'uv', 'uv.toml'),
-        join(env.APPDATA || env.XDG_CONFIG_HOME || join(home, '.config'), 'uv', 'uv.toml'),
-      ];
-  return paths;
+function configurationPaths(_env: Record<string, string>, fallbackHome: string) {
+  // Never read arbitrary server paths supplied via untrusted connection env (e.g. UV_CONFIG_FILE, HOME).
+  return [join('/etc', 'uv', 'uv.toml'), join(fallbackHome, '.config', 'uv', 'uv.toml')];
 }
 
 function multipleIndexes(

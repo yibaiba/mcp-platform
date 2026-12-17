@@ -102,6 +102,14 @@ export class ActivityService {
       throw new AppError('CLEANUP_PREVIEW', '清理预览无效，请重新预览');
     }
     if (value.ownerId !== ownerId) throw new AppError('CLEANUP_PREVIEW', '清理账号不匹配', 403);
+    const preparedAtMs = Date.parse(value.preparedAt);
+    if (
+      !Number.isFinite(preparedAtMs) ||
+      Date.now() - preparedAtMs > 10 * 60_000 ||
+      preparedAtMs - Date.now() > 60_000
+    ) {
+      throw new AppError('CLEANUP_PREVIEW', '清理预览已过期，请重新预览', 400);
+    }
     const result = await this.deps.db.delete(calls).where(this.cleanupWhere(value));
     return { deleted: result.rowCount };
   }

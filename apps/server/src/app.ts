@@ -77,6 +77,9 @@ export function createApp(deps: {
   app.use('*', async (c, next) => {
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
+    if (config.PUBLIC_URL.startsWith('https://')) {
+      c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     if (!c.req.path.startsWith('/_apps')) {
       c.header('Referrer-Policy', 'no-referrer');
       c.header('X-Frame-Options', 'DENY');
@@ -98,6 +101,10 @@ export function createApp(deps: {
   app.all('/_apps/*', (c) => c.notFound());
   app.use('/api/v1/*', requestLogging(s.logger));
   app.use('/mcp/*', requestLogging(s.logger));
+  app.use('/metrics', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  });
   app.route(
     '/',
     metricsRoutes({
@@ -268,15 +275,17 @@ export function createApp(deps: {
   app.use('/api/v1/*', async (c, next) => {
     if (c.req.header('authorization')) {
       if (
-        !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) &&
-        (/^\/api\/v1\/(tools|tasks|apps|interactions|calls)(?:\/|$)/.test(c.req.path) ||
-          /^\/api\/v1\/profiles\/[^/]+\/agent\/(tools|resources|prompts)(?:\/|$)/.test(
-            c.req.path,
-          ) ||
-          /^\/api\/v1\/catalog\/(?:resources\/read|prompts\/[^/]+\/get)(?:\/|$)/.test(
-            c.req.path,
-          ) ||
-          /^\/api\/v1\/handoffs\/[^/]+\/execute(?:\/|$)/.test(c.req.path))
+        (c.req.method === 'GET' && /^\/api\/v1\/apps\/[^/]+(?:\/|$)/.test(c.req.path)) ||
+        (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) &&
+          (/^\/api\/v1\/(tools|tasks|apps|interactions|calls)(?:\/|$)/.test(c.req.path) ||
+            /^\/api\/v1\/artifacts\/transfers(?:\/|$)/.test(c.req.path) ||
+            /^\/api\/v1\/profiles\/[^/]+\/agent\/(tools|resources|prompts)(?:\/|$)/.test(
+              c.req.path,
+            ) ||
+            /^\/api\/v1\/catalog\/(?:resources\/read|prompts\/[^/]+\/get)(?:\/|$)/.test(
+              c.req.path,
+            ) ||
+            /^\/api\/v1\/handoffs\/[^/]+\/execute(?:\/|$)/.test(c.req.path)))
       )
         throw new AppError(
           'AGENT_CREDENTIAL_REQUIRED',
@@ -521,9 +530,11 @@ function registerManagement(
       })),
     });
   });
-  app.post('/api/v1/oauth/consent', async (c) =>
-    c.json(await s.agentOAuth.consent(owner(c), await c.req.json())),
-  );
+  app.post('/api/v1/oauth/consent', async (c) => {
+    if (c.get('cliGrantId'))
+      throw new AppError('BROWSER_CONSENT_REQUIRED', 'OAuth 授权确认必须在浏览器中完成', 403);
+    return c.json(await s.agentOAuth.consent(owner(c), await c.req.json()));
+  });
   app.get('/api/v1/tasks', async (c) => c.json(await s.pi.list(owner(c))));
   app.post('/api/v1/tasks', async (c) =>
     c.json(

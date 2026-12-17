@@ -101,6 +101,9 @@ export function createServices(db: Database, config: Config) {
     },
   });
   const fetch = network.fetch;
+  const userFetch: typeof globalThis.fetch = (input, init) => network.userFetch(input, init);
+  const noRedirectUserFetch: typeof globalThis.fetch = (input, init) =>
+    network.userFetch(input, { ...init, redirect: 'error' });
   const shares: ShareService = new ShareService({
     db,
     vault,
@@ -149,13 +152,13 @@ export function createServices(db: Database, config: Config) {
     db,
     vault,
     publicUrl: config.PUBLIC_URL,
-    fetch,
+    fetch: noRedirectUserFetch,
     fetchFor: (context) =>
-      context.config.adapter === 'device' ? deviceAuthFetch(context, broker) : fetch,
+      context.config.adapter === 'device' ? deviceAuthFetch(context, broker) : noRedirectUserFetch,
   });
   const apiOAuth = new ApiOAuthService({
     store: new ApiCredentialStore({ db, vault }),
-    fetch,
+    fetch: noRedirectUserFetch,
     publicUrl: config.PUBLIC_URL,
   });
   const connections: ConnectionService = new ConnectionService({
@@ -170,7 +173,7 @@ export function createServices(db: Database, config: Config) {
       if (context.config.source === 'library') return createLibraryAdapter(context);
       if (context.config.source === 'openapi')
         return createOpenApiAdapter(context, {
-          fetch,
+          fetch: userFetch,
           artifacts,
           oauth: apiOAuth,
           authorizeArtifact: async (id) => {
@@ -240,7 +243,7 @@ export function createServices(db: Database, config: Config) {
     vault,
     events,
     publicUrl: config.PUBLIC_URL,
-    fetch,
+    fetch: network.strictFetch,
   });
   const invocations: InvocationService = new InvocationService({
     presentation: new PresentationService({ artifacts, profiles }),
@@ -363,7 +366,7 @@ export function createServices(db: Database, config: Config) {
     profiles,
     connections,
     secrets,
-    embeddings: new EmbeddingClient(fetch),
+    embeddings: new EmbeddingClient(noRedirectUserFetch),
     vectors: new VectorStore(db),
     hnsw: new HnswStore(db),
   });
@@ -407,6 +410,8 @@ export function createServices(db: Database, config: Config) {
     bundles: new BundleService({
       db,
       vault,
+      sandbox,
+      dataDir: config.DATA_DIR,
       changed: async (ids) => {
         await access.changed();
         for (const id of ids) {
@@ -450,7 +455,7 @@ export function createServices(db: Database, config: Config) {
     secrets,
     configExport: new ConfigExportService({ db, vault }),
     market: new MarketService({
-      registry: new RegistryClient({ fetch, baseUrl: OFFICIAL_REGISTRY }),
+      registry: new RegistryClient({ fetch, baseUrl: OFFICIAL_REGISTRY, enforceSsrf: true }),
       connections,
       sources: new MarketSourcesService({ db, vault }),
       fetch,

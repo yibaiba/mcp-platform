@@ -453,7 +453,7 @@ export class PackageUpdateService {
       throw new Error(
         '无法识别唯一的静态包声明；请使用明确的 npx、npm exec、uvx 或 uv tool run 参数',
       );
-    return { spec, versions: await queryPackage(spec, this.deps.network.fetch, headers) };
+    return { spec, versions: await queryPackage(spec, this.deps.network.userFetch, headers) };
   }
   private async perform(input: {
     ownerId: string;

@@ -2,6 +2,13 @@ import { z } from 'zod';
 import semver from 'semver';
 import * as pep440 from '@renovatebot/pep440';
 import type { PackageSpec } from '@platform/network';
+import {
+  allowPrivateGeneralEgress,
+  assertSafeOutboundUrl,
+  readResponseTextWithLimit,
+} from '../../shared/ssrf.js';
+
+const MAX_PACKAGE_REGISTRY_BYTES = 20 * 1024 * 1024;
 export function latestStable(ecosystem: PackageSpec['ecosystem'], versions: string[]) {
   const stable = versions.filter((version) =>
     ecosystem === 'npm'
@@ -59,21 +66,29 @@ export async function queryPackage(
     spec.ecosystem === 'npm'
       ? encodeURIComponent(spec.name)
       : spec.name.toLowerCase().replace(/[-_.]+/g, '-') + '/';
-  const response = await fetch(new URL(name, root), {
+  const targetUrl = new URL(name, root);
+  await assertSafeOutboundUrl(targetUrl.href, { allowPrivate: allowPrivateGeneralEgress() });
+  const response = await fetch(targetUrl, {
     headers,
+    redirect: 'error',
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`包源查询返回 HTTP ${response.status}`);
   }
+  const bodyText = await readResponseTextWithLimit(
+    response,
+    MAX_PACKAGE_REGISTRY_BYTES,
+    '包源元数据响应超过 20 MiB 限制',
+  );
   if (spec.ecosystem === 'npm') {
     const data = z
       .object({ versions: z.record(z.string(), z.unknown()) })
-      .parse(await response.json());
+      .parse(JSON.parse(bodyText));
     return Object.keys(data.versions);
   }
-  return pythonVersions(await response.text(), response.headers.get('content-type') ?? '');
+  return pythonVersions(bodyText, response.headers.get('content-type') ?? '');
 }
 
 function packageRequest(spec: PackageSpec, sourceHeaders: Record<string, string>) {

@@ -128,9 +128,11 @@ export function workspaceRoutes(deps: { db: Database; services: Services }) {
     ),
   );
   app.get('/permission-requests', async (c) => c.json(await s.requests.list(owner(c))));
-  app.post('/permission-requests/:id/decide', async (c) =>
-    c.json(await s.requests.decide(owner(c), paramId(c), await c.req.json())),
-  );
+  app.post('/permission-requests/:id/decide', async (c) => {
+    if (c.get('cliGrantId'))
+      throw new AppError('BROWSER_CONSENT_REQUIRED', '权限申请审批必须在浏览器中确认', 403);
+    return c.json(await s.requests.decide(owner(c), paramId(c), await c.req.json()));
+  });
   app.get('/temporary-grants', async (c) => c.json(await s.requests.grants(owner(c))));
   app.delete('/temporary-grants/:id', async (c) =>
     c.json(await s.requests.revoke(owner(c), paramId(c))),

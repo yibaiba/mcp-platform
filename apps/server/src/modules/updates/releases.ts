@@ -56,7 +56,11 @@ async function releasePage(
   input: { url: string; cached?: ReleaseCache[string] },
 ): Promise<ReleaseCache[string]> {
   const headers = conditionalHeaders(input.cached);
-  const response = await fetch(input.url, { headers, signal: AbortSignal.timeout(15_000) });
+  const response = await fetch(input.url, {
+    headers,
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  });
   if (response.status === 304 && input.cached) return input.cached;
   await validateResponse(response);
   const releases = z.array(releaseSchema).parse(await response.json());

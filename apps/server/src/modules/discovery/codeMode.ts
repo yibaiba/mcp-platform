@@ -9,6 +9,12 @@ export const CODE_MODE_MAX_TIMEOUT_MS = 60_000;
 export const CODE_MODE_MAX_CALLS = 15;
 export const CODE_MODE_MAX_DISCOVERY_RPCS = 30;
 export const CODE_MODE_MAX_CONCURRENT_RPCS = 8;
+const CODE_MODE_MAX_RPC_PAYLOAD_BYTES = 256 * 1024;
+const CODE_MODE_MAX_CONCURRENT_WORKERS = 4;
+const CODE_MODE_MAX_CONCURRENT_WORKERS_PER_SCOPE = 2;
+
+let activeWorkersGlobal = 0;
+const activeWorkersByScope = new Map<string, number>();
 export const CODE_MODE_MAX_LOGS = 50;
 export const CODE_MODE_MAX_LOG_BYTES = 8 * 1024;
 export const CODE_MODE_MAX_RESULT_BYTES = 64 * 1024;
@@ -253,6 +259,15 @@ const { getQuickJS } = hostRequire('quickjs-emscripten');
 
     const doneFn = vm.newFunction('__done', (jsonHandle) => {
       const resultJson = vm.getString(jsonHandle);
+      if (Buffer.byteLength(resultJson || '', 'utf8') > workerData.maxResultBytes) {
+        setImmediate(() =>
+          reportError(
+            '脚本返回结果超过 ' + Math.round(workerData.maxResultBytes / 1024) + ' KiB 上限，请在脚本中先过滤或汇总数据',
+            'CODE_MODE_RESULT_TOO_LARGE',
+          ),
+        );
+        return;
+      }
       setImmediate(() => reportDone(resultJson));
     });
     vm.setProp(vm.global, '__done', doneFn);
@@ -275,6 +290,24 @@ const { getQuickJS } = hostRequire('quickjs-emscripten');
       const op = vm.getString(opHandle);
       const payloadRaw = vm.getString(payloadJsonHandle);
       const deferred = vm.newPromise();
+      if (pendingRpcs.size >= workerData.maxConcurrentRpcs) {
+        setImmediate(() => {
+          if (settled || disposed) return;
+          const errHandle = vm.newError('单次代码编排并发 RPC 请求不能超过 ' + workerData.maxConcurrentRpcs + ' 个');
+          try { deferred.reject(errHandle); } finally { errHandle.dispose(); }
+          pumpJobs();
+        });
+        return deferred.handle;
+      }
+      if (Buffer.byteLength(payloadRaw || '', 'utf8') > workerData.maxRpcPayloadBytes) {
+        setImmediate(() => {
+          if (settled || disposed) return;
+          const errHandle = vm.newError('单次 RPC 参数体积超过上限');
+          try { deferred.reject(errHandle); } finally { errHandle.dispose(); }
+          pumpJobs();
+        });
+        return deferred.handle;
+      }
       const id = nextRpcId++;
       pendingRpcs.set(id, deferred);
 
@@ -462,14 +495,16 @@ export async function executeCodeMode(input: {
   timeoutMs?: number;
   maxCalls?: number;
   maxDiscoveryRpcs?: number;
+  scopeKey?: string;
   signal?: AbortSignal;
   search: (query: string, limit?: number) => Promise<unknown>;
   definition: (toolId: string) => Promise<unknown>;
-  call: (toolId: string, args: Record<string, unknown>) => Promise<unknown>;
+  call: (toolId: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 }): Promise<CodeModeOutput> {
   const parsed = codeModeInput.parse({ code: input.code, timeoutMs: input.timeoutMs });
   const maxCalls = input.maxCalls ?? CODE_MODE_MAX_CALLS;
   const maxDiscoveryRpcs = input.maxDiscoveryRpcs ?? CODE_MODE_MAX_DISCOVERY_RPCS;
+  const scopeKey = input.scopeKey ?? 'default';
   const started = performance.now();
   const calls: CodeModeCallRecord[] = [];
   let reservedCalls = 0;
@@ -478,33 +513,66 @@ export async function executeCodeMode(input: {
 
   input.signal?.throwIfAborted();
 
+  const scopeCount = activeWorkersByScope.get(scopeKey) ?? 0;
+  if (
+    activeWorkersGlobal >= CODE_MODE_MAX_CONCURRENT_WORKERS ||
+    scopeCount >= CODE_MODE_MAX_CONCURRENT_WORKERS_PER_SCOPE
+  ) {
+    throw new AppError('CODE_MODE_BUSY', '代码编排沙箱并发任务已满，请稍后重试', 429);
+  }
+  activeWorkersGlobal += 1;
+  activeWorkersByScope.set(scopeKey, scopeCount + 1);
+  let slotReleased = false;
+  const releaseWorkerSlot = () => {
+    if (slotReleased) return;
+    slotReleased = true;
+    activeWorkersGlobal = Math.max(0, activeWorkersGlobal - 1);
+    const current = activeWorkersByScope.get(scopeKey) ?? 0;
+    if (current <= 1) activeWorkersByScope.delete(scopeKey);
+    else activeWorkersByScope.set(scopeKey, current - 1);
+  };
+
+  const execAbort = new AbortController();
+
   return new Promise<CodeModeOutput>((resolve, reject) => {
     let settled = false;
-    const worker = new Worker(QUICKJS_WORKER_SCRIPT, {
-      eval: true,
-      env: {},
-      execArgv: [],
-      workerData: {
-        resolveFrom: import.meta.url,
-        code: parsed.code,
-        timeoutMs: parsed.timeoutMs,
-        maxLogs: CODE_MODE_MAX_LOGS,
-        maxLogBytes: CODE_MODE_MAX_LOG_BYTES,
-        wasmMemoryBytes: CODE_MODE_WASM_MEMORY_BYTES,
-        wasmStackBytes: CODE_MODE_WASM_STACK_BYTES,
-      },
-      resourceLimits: {
-        maxOldGenerationSizeMb: 96,
-        maxYoungGenerationSizeMb: 16,
-        codeRangeSizeMb: 16,
-      },
-    });
+    let worker: Worker;
+    try {
+      worker = new Worker(QUICKJS_WORKER_SCRIPT, {
+        eval: true,
+        env: {},
+        execArgv: [],
+        workerData: {
+          resolveFrom: import.meta.url,
+          code: parsed.code,
+          timeoutMs: parsed.timeoutMs,
+          maxLogs: CODE_MODE_MAX_LOGS,
+          maxLogBytes: CODE_MODE_MAX_LOG_BYTES,
+          maxConcurrentRpcs: CODE_MODE_MAX_CONCURRENT_RPCS,
+          maxRpcPayloadBytes: CODE_MODE_MAX_RPC_PAYLOAD_BYTES,
+          maxResultBytes: CODE_MODE_MAX_RESULT_BYTES,
+          wasmMemoryBytes: CODE_MODE_WASM_MEMORY_BYTES,
+          wasmStackBytes: CODE_MODE_WASM_STACK_BYTES,
+        },
+        resourceLimits: {
+          maxOldGenerationSizeMb: 96,
+          maxYoungGenerationSizeMb: 16,
+          codeRangeSizeMb: 16,
+        },
+      });
+    } catch (error) {
+      releaseWorkerSlot();
+      reject(error);
+      return;
+    }
 
     const finish = (outcome: { ok: true; value: CodeModeOutput } | { ok: false; error: Error }) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       input.signal?.removeEventListener('abort', onAbort);
+      execAbort.abort();
+      releaseWorkerSlot();
       void worker.terminate();
       if (outcome.ok) resolve(outcome.value);
       else reject(outcome.error);
@@ -548,7 +616,12 @@ export async function executeCodeMode(input: {
     worker.on('message', (msg: WorkerToHostMessage) => {
       if (settled || !msg || typeof msg !== 'object') return;
       if (msg.type === 'error') {
-        const status = msg.code === 'CODE_MODE_TIMEOUT' ? 504 : 400;
+        const status =
+          msg.code === 'CODE_MODE_TIMEOUT'
+            ? 504
+            : msg.code === 'CODE_MODE_RESULT_TOO_LARGE'
+              ? 413
+              : 400;
         finish({
           ok: false,
           error: new AppError(msg.code || 'CODE_MODE_ERROR', msg.message, status),
@@ -644,7 +717,7 @@ export async function executeCodeMode(input: {
           const toolId = z.string().min(1).parse(msg.payload.toolId);
           const args = z.record(z.string(), z.unknown()).default({}).parse(msg.payload.arguments);
           const callStart = performance.now();
-          const raw = await input.call(toolId, args);
+          const raw = await input.call(toolId, args, execAbort.signal);
           const formatted = parseToolTextAndJson(raw);
           calls.push({
             toolId,

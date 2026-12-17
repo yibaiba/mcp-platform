@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { githubTarget } from '@platform/network';
+import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/ssrf.js';
 import type { NetworkService } from './service.js';
 const execute = promisify(execFile);
 export async function checkNetwork(service: Pick<NetworkService, 'snapshot' | 'git' | 'fetch'>) {
@@ -10,8 +11,10 @@ export async function checkNetwork(service: Pick<NetworkService, 'snapshot' | 'g
   const clone = await service.git('https://github.com/yibaiba/mcp-platform.git');
   const http = async (url: string) => {
     const started = performance.now();
+    await assertSafeOutboundUrl(url, { allowPrivate: allowPrivateGeneralEgress() });
     const response = await service.fetch(url, {
       method: 'HEAD',
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
     await response.body?.cancel();
@@ -69,7 +72,7 @@ export async function checkNetwork(service: Pick<NetworkService, 'snapshot' | 'g
               const started = performance.now();
               const response = await service.fetch(
                 'https://registry.modelcontextprotocol.io/v0.1/servers?limit=1',
-                { method: 'GET', signal: AbortSignal.timeout(15_000) },
+                { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000) },
               );
               await response.body?.cancel();
               const ms = Math.round(performance.now() - started);

@@ -65,7 +65,10 @@ export class ManifestReconciler {
     const config = await connectionValues(declaration, {
       mappings: manifest.mappings,
       secret: (name) => this.deps.secrets.read(manifest.ownerId, name),
-      directory: this.deps.directory,
+      directory: async (path) => {
+        await this.deps.connections.assertHostStdio(manifest.ownerId);
+        await this.deps.directory(path);
+      },
     });
     const desired = fingerprint(config);
     let next = entry;

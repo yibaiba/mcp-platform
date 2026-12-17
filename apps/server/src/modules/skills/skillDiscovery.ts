@@ -1,7 +1,11 @@
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 import { AppError } from '../../shared/errors.js';
+import { readResponseBufferWithLimit, readResponseTextWithLimit } from '../../shared/ssrf.js';
 import { filesDigest, safeRelativePath } from './packageService.js';
+
+const MAX_DISCOVERY_CACHE_ENTRIES = 100;
+const MAX_GITHUB_API_JSON_BYTES = 10 * 1024 * 1024;
 
 export type SkillMarketRepo = {
   id: string;
@@ -117,6 +121,7 @@ type ParsedTarget = {
 type TreeEntry = {
   path: string;
   type: string;
+  mode?: string;
   size?: number;
 };
 
@@ -311,6 +316,7 @@ export class SkillDiscoveryService {
   private async fetchJson<T>(url: string, label: string): Promise<T> {
     const response = await this.fetchFn(url, {
       headers: this.apiHeaders(),
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
     if (response.status === 404) {
@@ -326,7 +332,12 @@ export class SkillDiscoveryService {
     if (!response.ok) {
       throw new AppError('SKILL_DISCOVERY_FAILED', `读取 ${label} 失败（HTTP ${response.status}）`, 502);
     }
-    return (await response.json()) as T;
+    const text = await readResponseTextWithLimit(
+      response,
+      MAX_GITHUB_API_JSON_BYTES,
+      `GitHub API 响应 ${label} 超过 10 MiB 限制`,
+    );
+    return JSON.parse(text) as T;
   }
 
   private async resolveCommitAndTree(target: ParsedTarget): Promise<{
@@ -360,7 +371,9 @@ export class SkillDiscoveryService {
       `${target.owner}/${target.repo} 文件树`,
     );
 
-    const blobs = (treeData.tree ?? []).filter((entry) => entry.type === 'blob' && entry.path);
+    const blobs = (treeData.tree ?? []).filter(
+      (entry) => entry.type === 'blob' && entry.path && entry.mode !== '120000',
+    );
     return { ref, commitSha, blobs };
   }
 
@@ -380,16 +393,25 @@ export class SkillDiscoveryService {
     const url = `${this.rawBase}/${owner}/${repo}/${commitSha}/${this.encodeRawPath(filePath)}`;
     const response = await this.fetchFn(url, {
       headers: { 'User-Agent': 'mcp-platform-skills/1.0' },
+      redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
       throw new AppError('SKILL_FILE_FETCH_FAILED', `下载文件 ${filePath} 失败（HTTP ${response.status}）`, 502);
     }
-    const buf = Buffer.from(await response.arrayBuffer());
-    if (buf.byteLength > MAX_IMPORT_FILE_BYTES) {
-      throw new AppError('SKILL_TOO_LARGE', `文件 ${filePath} 超过单文件 5MB 限制`, 413);
+    try {
+      return await readResponseBufferWithLimit(
+        response,
+        MAX_IMPORT_FILE_BYTES,
+        `文件 ${filePath} 超过单文件 5MB 限制`,
+      );
+    } catch (error) {
+      throw new AppError(
+        'SKILL_TOO_LARGE',
+        error instanceof Error ? error.message : `文件 ${filePath} 超过单文件 5MB 限制`,
+        413,
+      );
     }
-    return buf;
   }
 
   listCuratedRepos(): readonly SkillMarketRepo[] {
@@ -474,6 +496,10 @@ export class SkillDiscoveryService {
       cachedAt: new Date().toISOString(),
     };
 
+    if (this.cache.size >= MAX_DISCOVERY_CACHE_ENTRIES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
     this.cache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, result });
     return result;
   }

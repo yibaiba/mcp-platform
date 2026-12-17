@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { registryRecord } from '@platform/contracts';
 import { AppError } from '../../shared/errors.js';
+import { assertSafeOutboundUrl, readResponseTextWithLimit } from '../../shared/ssrf.js';
 export const OFFICIAL_REGISTRY = 'https://registry.modelcontextprotocol.io/v0.1/';
 const REGISTRY_TIMEOUT_MS = 30_000;
 const DEFAULT_CACHE_TTL_MS = 180_000;
 const MAX_CACHE_ENTRIES = 100;
+const MAX_REGISTRY_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 const rawRegistryPage = z.object({
   servers: z.array(z.unknown()),
@@ -25,7 +27,12 @@ export class RegistryClient {
   private readonly cache = new Map<string, CacheEntry<RegistryPageResult>>();
   private readonly cacheTtlMs: number;
   constructor(
-    private readonly deps: { fetch: typeof fetch; baseUrl: string; cacheTtlMs?: number },
+    private readonly deps: {
+      fetch: typeof fetch;
+      baseUrl: string;
+      cacheTtlMs?: number;
+      enforceSsrf?: boolean;
+    },
   ) {
     this.cacheTtlMs = deps.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   }
@@ -51,6 +58,19 @@ export class RegistryClient {
     const url = new URL(path, this.deps.baseUrl);
     for (const [key, value] of Object.entries(query))
       if (value !== undefined) url.searchParams.set(key, value);
+    if (this.deps.enforceSsrf) {
+      try {
+        await assertSafeOutboundUrl(url.href, {
+          allowPrivate: process.env.ALLOW_PRIVATE_MARKET_SOURCES === 'true',
+        });
+      } catch (error) {
+        throw new AppError(
+          'OUTBOUND_URL_BLOCKED',
+          error instanceof Error ? error.message : '安全策略拒绝访问目标市场地址',
+          403,
+        );
+      }
+    }
     let response: Response;
     try {
       response = await this.deps.fetch(url, {
@@ -72,7 +92,12 @@ export class RegistryClient {
         502,
       );
     try {
-      return (await response.json()) as unknown;
+      const text = await readResponseTextWithLimit(
+        response,
+        MAX_REGISTRY_RESPONSE_BYTES,
+        'Registry 响应超过 10 MiB 限制',
+      );
+      return JSON.parse(text) as unknown;
     } catch {
       throw new AppError('REGISTRY_RESPONSE', '官方 Registry 未返回完整 JSON', 502);
     }

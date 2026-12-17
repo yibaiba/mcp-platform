@@ -29,16 +29,84 @@ type runtimeManifest struct {
 	} `json:"compatibility"`
 }
 
+func minimalProbeEnv() []string {
+	allow := []string{
+		"PATH", "HOME", "USERPROFILE", "SystemRoot", "WINDIR", "PATHEXT",
+		"TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE",
+	}
+	env := make([]string, 0, len(allow))
+	for _, key := range allow {
+		if val, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+val)
+		}
+	}
+	return env
+}
+
+func isWithinDir(parent, child string) bool {
+	if parent == "" || child == "" {
+		return false
+	}
+	pAbs, err := filepath.Abs(parent)
+	if err != nil {
+		return true
+	}
+	if pReal, err := filepath.EvalSymlinks(pAbs); err == nil {
+		pAbs = pReal
+	}
+	cAbs, err := filepath.Abs(child)
+	if err != nil {
+		return true
+	}
+	if cReal, err := filepath.EvalSymlinks(cAbs); err == nil {
+		cAbs = cReal
+	}
+	rel, err := filepath.Rel(pAbs, cAbs)
+	if err != nil {
+		return true
+	}
+	return rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel))
+}
+
+func resolveSafeRuntimeCommand(command string, bundlesDir string) (string, error) {
+	if strings.TrimSpace(command) == "" {
+		return "", fmt.Errorf("MCPB_RUNTIME_UNVERIFIABLE: empty runtime command")
+	}
+	hasSep := strings.ContainsAny(command, `/\`)
+	var resolved string
+	if hasSep {
+		if !filepath.IsAbs(command) {
+			return "", fmt.Errorf("MCPB_RUNTIME_UNVERIFIABLE: relative runtime paths are rejected")
+		}
+		resolved = filepath.Clean(command)
+	} else {
+		found, err := exec.LookPath(command)
+		if err != nil {
+			return "", fmt.Errorf("MCPB_RUNTIME_UNAVAILABLE: runtime not found in PATH (%w)", err)
+		}
+		resolved = found
+	}
+	if isWithinDir(bundlesDir, resolved) {
+		return "", fmt.Errorf("MCPB_RUNTIME_UNVERIFIABLE: runtime probe refuses binaries inside bundle storage")
+	}
+	return resolved, nil
+}
+
 // Probe only runs the declared interpreter's version command, never package tools.
 func ProbeRuntime(ctx context.Context, launch runtimeLaunch) (string, error) {
+	return probeRuntimeWithKind(ctx, launch.Command, "")
+}
+
+func probeRuntimeWithKind(ctx context.Context, resolvedCommand string, runtimeKind string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, launch.Command, "--version")
-	command.Dir = launch.Cwd
-	command.Env = os.Environ()
-	for key, value := range launch.Env {
-		command.Env = append(command.Env, key+"="+value)
+	args := []string{"--version"}
+	if runtimeKind == "python" {
+		args = []string{"-I", "--version"}
 	}
+	command := exec.CommandContext(ctx, resolvedCommand, args...)
+	command.Dir = os.TempDir()
+	command.Env = minimalProbeEnv()
 	output, err := command.Output()
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("MCPB_RUNTIME_TIMEOUT: runtime version probe timed out")
@@ -63,9 +131,7 @@ func (s *Store) checkRuntime(ctx context.Context, input Install) error {
 		return err
 	}
 	var config runtimeLaunch
-	config.Cwd = filepath.Join(s.Dir, "packages", input.SHA256)
 	config.Command = input.RuntimeCommand
-	config.Env = input.RuntimeEnv
 	if len(input.Config) > 0 {
 		if err = json.Unmarshal(input.Config, &config); err != nil {
 			return err
@@ -82,11 +148,15 @@ func (s *Store) checkRuntime(ctx context.Context, input Install) error {
 		if (runtime == "node" && name != "node" && name != "nodejs") || (runtime == "python" && !regexp.MustCompile(`^python(?:[23](?:\.[0-9]+)?)?$`).MatchString(name)) {
 			return fmt.Errorf("MCPB_RUNTIME_UNVERIFIABLE: use an explicit interpreter to verify its constraint")
 		}
+		resolvedCommand, err := resolveSafeRuntimeCommand(config.Command, s.Dir)
+		if err != nil {
+			return err
+		}
 		required, err := semver.NewConstraint(constraint)
 		if err != nil {
 			return fmt.Errorf("MCPB_RUNTIME_RANGE: invalid runtime version constraint")
 		}
-		version, err := ProbeRuntime(ctx, config)
+		version, err := probeRuntimeWithKind(ctx, resolvedCommand, runtime)
 		if err != nil {
 			return err
 		}

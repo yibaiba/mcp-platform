@@ -9,6 +9,7 @@ import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/client';
 import { ManagedStdioTransport } from '@platform/mcp';
 import type { ConnectionInput } from '@platform/contracts';
 import { AppError } from '../../shared/errors.js';
+import { allowPrivateGeneralEgress, assertSafeHostAddress } from '../../shared/ssrf.js';
 
 const execFileAsync = promisify(execFile);
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -125,6 +126,15 @@ export class SshStdioTransport implements Transport {
     const ssh = this.config.ssh;
     if (!ssh || !this.config.command)
       throw new AppError('VALIDATION', 'ssh-stdio 缺少 SSH 连接配置或启动命令');
+    try {
+      await assertSafeHostAddress(ssh.host, { allowPrivate: allowPrivateGeneralEgress() });
+    } catch (error) {
+      throw new AppError(
+        'OUTBOUND_URL_BLOCKED',
+        error instanceof Error ? error.message : '安全策略拒绝连接该 SSH 主机',
+        403,
+      );
+    }
 
     const remoteCommand = buildRemoteSshCommand({
       command: this.config.command,

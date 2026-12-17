@@ -137,11 +137,16 @@ describe('sandbox decisions', () => {
       {
         command: 'npx',
         args: ['--cfg', secretFile],
-        env: { SECRET: `key=${secretFile}` },
+        env: { SECRET: `key=${secretFile}`, LD_PRELOAD: '/tmp/evil.so', SAFE_VAR: 'ok' },
       },
       'conn/2',
     );
-    expect(safeWrapped.args.slice(0, safeWrapped.args.indexOf('--'))).not.toContain(secretFile);
+    const bwrapArgs = safeWrapped.args.slice(0, safeWrapped.args.indexOf('--'));
+    expect(bwrapArgs).not.toContain(secretFile);
+    expect(bwrapArgs).toContain('--clearenv');
+    expect(bwrapArgs).not.toContain('LD_PRELOAD');
+    expect(bwrapArgs).toContain('SAFE_VAR');
+    expect(safeWrapped.env).toEqual({ HOME: expect.stringMatching(/\/home$/) });
     await expect(
       sandbox.wrap({ command: 'npx', args: [], env: {}, cwd: dir }, 'conn/2'),
     ).rejects.toMatchObject({ code: 'STDIO_SANDBOX_CWD', status: 400 });

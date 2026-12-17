@@ -562,6 +562,14 @@ export class ConnectionService {
   }
   private async discoverContext(context: ConnectionContext, signal?: AbortSignal) {
     const { ownerId, id } = context;
+    if (context.shareId) {
+      const [row] = await this.deps.db
+        .select({ status: connections.status })
+        .from(connections)
+        .where(eq(connections.id, id));
+      if (!row || row.status === 'stopped')
+        throw new AppError('CONNECTION_STOPPED', '共享连接已被拥有者停止', 409);
+    }
     if (context.config.deviceId)
       await this.deps.devices.owned(
         context.credentialScope?.ownerId ?? ownerId,

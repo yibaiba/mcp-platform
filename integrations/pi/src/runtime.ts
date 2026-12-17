@@ -59,14 +59,45 @@ export async function bridge(options: {
   const optionsNetwork = options.network;
   const diagnostic = options.diagnostic ?? ((code: string) => console.error(code));
   await mkdir(options.directory, { recursive: true, mode: 0o700 });
+  const workerEnvAllowlist = [
+    'PATH',
+    'HOME',
+    'USER',
+    'LOGNAME',
+    'SHELL',
+    'TERM',
+    'LANG',
+    'LANGUAGE',
+    'LC_ALL',
+    'LC_CTYPE',
+    'TZ',
+    'TMPDIR',
+    'TEMP',
+    'TMP',
+    'NODE_ENV',
+    'BLOCK_PRIVATE_EGRESS',
+    'UV_CACHE_DIR',
+    'UV_TOOL_DIR',
+    'UV_TOOL_BIN_DIR',
+    'UV_PYTHON',
+    'UV_PYTHON_DOWNLOADS',
+    'SystemRoot',
+    'WINDIR',
+    'PATHEXT',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'USERPROFILE',
+  ] as const;
+  const workerEnv: Record<string, string | undefined> = {};
+  for (const key of workerEnvAllowlist) {
+    if (process.env[key] !== undefined) workerEnv[key] = process.env[key];
+  }
+  workerEnv.PI_CODING_AGENT_DIR = options.directory;
+  workerEnv.PI_MCP_ADAPTER_OAUTH_FILE_KEY =
+    options.authorizationKey ?? process.env.PI_MCP_ADAPTER_OAUTH_FILE_KEY;
   const worker = fork(new URL('./worker.ts', import.meta.url), [], {
     execArgv: ['--import', 'tsx'],
-    env: {
-      ...process.env,
-      PI_CODING_AGENT_DIR: options.directory,
-      PI_MCP_ADAPTER_OAUTH_FILE_KEY:
-        options.authorizationKey ?? process.env.PI_MCP_ADAPTER_OAUTH_FILE_KEY,
-    },
+    env: workerEnv,
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   worker.stderr?.on('data', () => diagnostic('PI_WORKER_STDERR'));

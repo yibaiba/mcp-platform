@@ -31,6 +31,7 @@ export function oidcUserInfo(config: NonNullable<ProviderConfig['oidc']>, fetche
   return async (tokens: { accessToken?: string }) => {
     if (!tokens.accessToken) throw new Error('OIDC token response has no access token');
     const response = await fetcher(config.discoveryUrl, {
+      redirect: 'error',
       signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`OIDC discovery failed (${response.status})`);
@@ -38,6 +39,7 @@ export function oidcUserInfo(config: NonNullable<ProviderConfig['oidc']>, fetche
     if (metadata.issuer !== config.issuer) throw new Error('OIDC discovery issuer mismatch');
     const info = await fetcher(metadata.userinfo_endpoint, {
       headers: { Authorization: `Bearer ${tokens.accessToken}` },
+      redirect: 'error',
       signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
     });
     if (!info.ok) throw new Error(`OIDC UserInfo failed (${info.status})`);

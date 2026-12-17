@@ -1,8 +1,16 @@
+import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { serve } from '@hono/node-server';
 import { Server, createMcpHandler } from '@modelcontextprotocol/server';
+import { connectionInput } from '../packages/contracts/src/index.js';
+import { NetworkClient } from '../packages/network/src/client.js';
 import { executeCodeMode } from '../apps/server/src/modules/discovery/codeMode.js';
 import { assertSafeOutboundUrl, classifyIpAddress } from '../apps/server/src/shared/ssrf.js';
+import { Vault } from '../apps/server/src/shared/crypto.js';
+import { assertSafeRuntimeCommand } from '../apps/server/src/modules/bundles/runtime.js';
+import { redactConnectionText } from '../apps/server/src/modules/mcp/connectionDiagnostics.js';
+import { pageSchema } from '../apps/server/src/modules/activity/query.js';
+import { validatePackage } from '../apps/server/src/modules/skills/packageService.js';
 import { scanTextForDlp } from '../apps/server/src/modules/guardrails/dlpEngine.js';
 import { matchGlob } from '../apps/server/src/modules/guardrails/quotaCircuitEngine.js';
 import { parseGitHubSkillTarget } from '../apps/server/src/modules/skills/skillDiscovery.js';
@@ -243,6 +251,129 @@ describe('Security Hardening: Pure Unit Regression Suite', () => {
     expect(sshArgs).toContain('-F');
     expect(sshArgs).toContain('/dev/null');
     expect(sshArgs).toContain('ClearAllForwardings=yes');
+  });
+
+  it('hardens Vault GCM tag/IV lengths, MCPB runtime command paths, diagnostics redaction, skills/pagination bounds, GitHub token isolation, and Code Mode timeout aborts', async () => {
+    // 1. Vault.open rejects truncated 4-byte GCM auth tags and non-12B IVs
+    const vault = new Vault(randomBytes(32).toString('base64'));
+    const sealed = vault.seal({ ok: true }, 'test-scope');
+    expect(vault.open<{ ok: boolean }>(sealed, 'test-scope')).toEqual({ ok: true });
+    const [ivB64, tagB64, dataB64] = sealed.split('.');
+    const truncatedTag = Buffer.from(tagB64!, 'base64').subarray(0, 4).toString('base64');
+    expect(() => vault.open(`${ivB64}.${truncatedTag}.${dataB64}`, 'test-scope')).toThrow(
+      /Invalid credential envelope/,
+    );
+    const shortIv = Buffer.from(ivB64!, 'base64').subarray(0, 8).toString('base64');
+    expect(() => vault.open(`${shortIv}.${tagB64}.${dataB64}`, 'test-scope')).toThrow(
+      /Invalid credential envelope/,
+    );
+
+    // 2. MCPB runtime command check rejects relative paths and bundle-internal binaries
+    expect(() => assertSafeRuntimeCommand('./node', { bundleCwd: '/tmp/bundle' })).toThrow(
+      /相对路径/,
+    );
+    expect(() =>
+      assertSafeRuntimeCommand('/tmp/bundle/node', { bundleCwd: '/tmp/bundle' }),
+    ).toThrow(/扩展包目录内/);
+    expect(() =>
+      assertSafeRuntimeCommand('/var/data/mcpb-installed/x/node', { dataDir: '/var/data' }),
+    ).toThrow(/平台数据目录内/);
+    expect(() => assertSafeRuntimeCommand('node')).not.toThrow();
+
+    // 3. Diagnostics redaction strips api_key / secret / URL query parameters
+    const redacted = redactConnectionText(
+      'GET https://api.example.com/mcp?api_key=supersecret999&foo=myval1234 failed',
+      connectionInput.parse({
+        name: 'test',
+        adapter: 'direct',
+        source: 'mcp',
+        transport: 'http',
+        mode: 'existing',
+        url: 'https://api.example.com/mcp?api_key=supersecret999&foo=myval1234',
+      }),
+    );
+    expect(redacted).not.toContain('supersecret999');
+    expect(redacted).not.toContain('myval1234');
+
+    // 4. Activity/admin log pagination rejects unbounded limit
+    expect(() => pageSchema.parse({ limit: 5000 })).toThrow();
+    expect(pageSchema.parse({ limit: 200 }).limit).toBe(200);
+
+    // 5. Skill validatePackage rejects case-insensitive duplicate paths
+    const skillMd = Buffer.from('---\nname: demo-skill\ndescription: demo\n---\nbody').toString(
+      'base64',
+    );
+    expect(() =>
+      validatePackage({
+        name: 'demo-skill',
+        files: {
+          'SKILL.md': skillMd,
+          'Notes.txt': Buffer.from('a').toString('base64'),
+          'notes.txt': Buffer.from('b').toString('base64'),
+        },
+        dependencies: [],
+      }),
+    ).toThrow(/重复路径/);
+
+    // 6. NetworkClient with rewriteGithub:false MUST NOT attach admin githubApiToken
+    let seenAuthHeader: string | null = null;
+    const userClient = new NetworkClient(
+      {
+        httpProxy: '',
+        httpsProxy: '',
+        noProxy: '',
+        npmRegistry: '',
+        pythonIndex: '',
+        githubDownload: '',
+        githubApi: 'https://api.github.com',
+        githubClone: '',
+        mcpRegistryMirror: '',
+        replacePublicSources: false,
+        secrets: { githubApiToken: 'ghp_admin_only_secret_token' },
+      },
+      async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        seenAuthHeader = req.headers.get('authorization');
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      { rewriteGithub: false },
+    );
+    try {
+      await userClient.fetch('https://api.github.com/user');
+      expect(seenAuthHeader).toBeNull();
+    } finally {
+      await userClient.close();
+    }
+
+    // 7. Code Mode rejects oversized __done payload in Worker and aborts upstream RPCs on timeout
+    await expect(
+      executeCodeMode({
+        code: `return 'x'.repeat(70000);`,
+        scopeKey: 'unit-oversize',
+        search: async () => [],
+        definition: async () => ({}),
+        call: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+      }),
+    ).rejects.toThrow(/64 KiB/);
+
+    let upstreamAborted = false;
+    await expect(
+      executeCodeMode({
+        code: `await mcp.call('slow_tool', {}); return 'done';`,
+        timeoutMs: 1000,
+        scopeKey: 'unit-abort',
+        search: async () => [],
+        definition: async () => ({}),
+        call: async (_toolId, _args, signal) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+              upstreamAborted = true;
+              reject(new Error('aborted'));
+            });
+          }),
+      }),
+    ).rejects.toThrow(/超时/);
+    expect(upstreamAborted).toBe(true);
   });
 });
 

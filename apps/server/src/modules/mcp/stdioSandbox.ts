@@ -3,8 +3,25 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { getDefaultEnvironment } from '@modelcontextprotocol/client/stdio';
 import { digest } from '../../shared/crypto.js';
 import { AppError } from '../../shared/errors.js';
+
+const SANDBOX_ENV_BLOCKLIST =
+  /^(?:LD_PRELOAD|LD_AUDIT|DYLD_.*|GCONV_PATH|LOCPATH|HOSTALIASES|BASH_ENV|ENV|IFS)$/i;
+const SANDBOX_HOST_ENV_KEYS = [
+  'LANG',
+  'LANGUAGE',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'TMPDIR',
+  'UV_CACHE_DIR',
+  'UV_TOOL_DIR',
+  'UV_TOOL_BIN_DIR',
+  'UV_PYTHON',
+  'UV_PYTHON_DOWNLOADS',
+] as const;
 
 /**
  * Optional bubblewrap sandbox for platform-host stdio processes (STDIO_SANDBOX=bwrap; default off).
@@ -228,16 +245,31 @@ export class StdioSandbox {
           .filter((real) => isSubpath(allowedBundleRoot, real)),
       ),
     ];
+    const childEnv: Record<string, string> = { ...getDefaultEnvironment() };
+    for (const hostKey of SANDBOX_HOST_ENV_KEYS) {
+      if (process.env[hostKey] !== undefined) childEnv[hostKey] = process.env[hostKey]!;
+    }
+    for (const [envKey, envValue] of Object.entries(launch.env)) {
+      if (SANDBOX_ENV_BLOCKLIST.test(envKey)) continue;
+      childEnv[envKey] = envValue;
+    }
+    childEnv.HOME = home;
+    const envArgs: string[] = ['--clearenv'];
+    for (const [envKey, envValue] of Object.entries(childEnv)) {
+      envArgs.push('--setenv', envKey, envValue);
+    }
     return {
       ...launch,
       command: status.path,
       args: [
         ...this.profile({ proc: status.proc, home, cwd, cwdReadOnly, referenced }),
+        ...envArgs,
         '--',
         launch.command,
         ...launch.args,
       ],
-      env: { ...launch.env, HOME: home },
+      // Never pass user/bundle env into bwrap's own envp before namespace & mount isolation.
+      env: { HOME: home },
     };
   }
 }

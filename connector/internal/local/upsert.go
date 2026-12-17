@@ -23,7 +23,7 @@ func (s *Service) SetAllowedServerOrigin(serverURL string) {
 
 func normalizeOrigin(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return "", fmt.Errorf("invalid http(s) URL")
 	}
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
@@ -187,7 +187,16 @@ func (s *Service) upsertMCP(ctx context.Context, input mutation) (any, error) {
 	}
 
 	pointer := append(append([]string{}, source.Pointer...), serverName)
-	_, alreadyExists := documents.At(root, pointer)
+	existingEntry, alreadyExists := documents.At(root, pointer)
+	if alreadyExists && input.Remote {
+		existingMap, ok := existingEntry.(map[string]any)
+		existingURL, hasURL := existingMap["url"].(string)
+		existingOrigin, originErr := normalizeOrigin(existingURL)
+		allowedOrigin, allowedErr := normalizeOrigin(s.options.AllowedServerOrigin)
+		if !ok || !hasURL || originErr != nil || allowedErr != nil || existingOrigin != allowedOrigin {
+			return nil, fmt.Errorf("REMOTE_OVERWRITE_BLOCKED: existing non-platform MCP entry %q cannot be overwritten remotely; edit it locally", serverName)
+		}
+	}
 	if alreadyExists && !request.Confirm {
 		displayTarget := filepath.Base(source.Path)
 		if !input.Remote {

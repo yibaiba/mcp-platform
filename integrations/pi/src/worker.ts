@@ -1,4 +1,9 @@
-import { NetworkClient, type NetworkConfig } from '@platform/network';
+import {
+  NetworkClient,
+  allowPrivateGeneralEgress,
+  assertSafeOutboundUrl,
+  type NetworkConfig,
+} from '@platform/network';
 import {
   discoverCatalog,
   executeOperation,
@@ -52,7 +57,10 @@ let networkRevision = -1;
 function updateNetwork(snapshot?: { revision: number; config: NetworkConfig }) {
   if (!snapshot || snapshot.revision === networkRevision) return;
   const previous = networkClient;
-  networkClient = new NetworkClient(snapshot.config);
+  networkClient = new NetworkClient(snapshot.config, globalThis.fetch, {
+    rewriteGithub: false,
+    ssrfPolicy: () => ({ allowPrivate: allowPrivateGeneralEgress() }),
+  });
   networkRevision = snapshot.revision;
   if (previous) void previous.retire().catch(() => console.error('PI_NETWORK_POOL_CLOSE_FAILED'));
 }
@@ -149,8 +157,17 @@ async function dispatch(
     requestTimeoutMs = context.config.requestOptions?.timeoutMs;
     healthTimeoutMs = context.config.health?.timeoutMs;
     if (!networkClient && context.network) updateNetwork({ revision: 0, config: context.network });
-    const networkFetch: typeof fetch = (input, init) =>
-      networkClient ? networkClient.fetch(input, init) : fetch(input, init);
+    const networkFetch: typeof fetch = async (input, init) => {
+      const rawUrl =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      await assertSafeOutboundUrl(rawUrl, { allowPrivate: allowPrivateGeneralEgress() });
+      const safeInit: RequestInit = { ...init, redirect: 'error' };
+      return networkClient ? networkClient.fetch(input, safeInit) : fetch(input, safeInit);
+    };
     configurePlatformEmbedding({
       oauthRedirectUri: context.oauthRedirectUri,
       authorize,

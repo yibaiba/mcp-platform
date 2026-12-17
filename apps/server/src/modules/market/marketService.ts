@@ -84,6 +84,7 @@ export class MarketService {
       client = new RegistryClient({
         fetch: this.deps.fetch ?? fetch,
         baseUrl: source.url,
+        enforceSsrf: true,
       });
       this.clients.set(source.url, client);
     }
@@ -169,6 +170,7 @@ export class MarketService {
     const client = new RegistryClient({
       fetch: this.deps.fetch ?? fetch,
       baseUrl: normalizedUrl,
+      enforceSsrf: true,
     });
     const probePage = await client.search({ bypassCache: true });
     const source: MarketSource = {
@@ -247,6 +249,7 @@ export class MarketService {
     if (resolved.kind === 'github-marketplace') {
       const ghDetail = await resolved.client.detail(selected.serverName);
       const original = compileGitHubChoice(ghDetail, selected);
+      await this.deps.connections.validate(ownerId, original);
       const config = this.deps.prepare ? await this.deps.prepare(original) : original;
       const installationSource = await this.deps.source?.(ownerId, original);
       return {
@@ -259,6 +262,7 @@ export class MarketService {
     }
     const record = await resolved.client.detail(selected.serverName, selected.version);
     const original = compileRegistry(record.server, selected);
+    await this.deps.connections.validate(ownerId, original);
     const config = this.deps.prepare ? await this.deps.prepare(original) : original;
     const installationSource = await this.deps.source?.(ownerId, original);
     return {
