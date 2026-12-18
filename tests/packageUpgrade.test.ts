@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { serve } from '@hono/node-server';
 import { eq } from 'drizzle-orm';
-import { updateChecks } from '../packages/db/src/index.js';
+import { networkConfiguration, updateChecks } from '../packages/db/src/index.js';
 import { rewritePackageVersion } from '../packages/network/src/runner.js';
 import { harness } from './harness.js';
 
@@ -13,6 +13,7 @@ const SYNTHETIC_ARG_SECRET = ['arg', 'secret', 'value', '9999'].join('-');
 
 beforeAll(async () => {
   h = await harness({ hostStdio: true });
+  await h.db.delete(networkConfiguration);
 
   registryServer = serve({
     port: 0,
@@ -41,6 +42,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (h) await h.db.delete(networkConfiguration);
   await h?.close();
   await new Promise<void>((resolve, reject) =>
     registryServer?.close((err) => (err ? reject(err) : resolve())),

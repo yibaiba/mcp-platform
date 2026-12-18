@@ -59,7 +59,7 @@ export const sections: Section[] = [
     icon: Wrench,
     match: ['/tools'],
     tabs: [
-      { to: '/tools', label: '工具目录' },
+      { to: '/tools', label: '工具' },
       { to: '/tools', label: '安全防火墙', search: { tab: 'guardrails' } },
     ],
   },

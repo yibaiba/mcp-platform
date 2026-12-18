@@ -103,7 +103,7 @@ function targetSummary(config: unknown, devices: Device[]) {
     return dev ? `设备：${dev.name}` : '待选择运行设备';
   }
   if (rec.transport === 'stdio') return '平台服务器（Host Stdio）';
-  return typeof rec.url === 'string' ? rec.url : '平台直连';
+  return typeof rec.url === 'string' ? rec.url : '平台服务器';
 }
 
 export function ImportPanel({

@@ -31,8 +31,11 @@ export async function importGit(input: unknown, network?: Pick<NetworkService, '
   const value = gitInput.parse(input);
   if (value.path) safeRelativePath(value.path);
   const target = network ? await network.git(value.url) : { url: value.url, env: {} };
+  let parsedTarget: URL;
   try {
-    await assertSafeOutboundUrl(target.url, { allowPrivate: allowPrivateGeneralEgress() });
+    parsedTarget = await assertSafeOutboundUrl(target.url, {
+      allowPrivate: allowPrivateGeneralEgress(),
+    });
   } catch (error) {
     throw new AppError(
       'OUTBOUND_URL_BLOCKED',
@@ -41,22 +44,19 @@ export async function importGit(input: unknown, network?: Pick<NetworkService, '
     );
   }
   const directory = await mkdtemp(join(tmpdir(), 'platform-skill-'));
+  const protocolFlags = [
+    '-c',
+    'protocol.allow=never',
+    '-c',
+    'protocol.https.allow=always',
+    ...(parsedTarget.protocol === 'http:' ? ['-c', 'protocol.http.allow=always'] : []),
+    '-c',
+    'protocol.file.allow=never',
+  ];
   const run = (args: string[]) =>
     execute(
       'git',
-      [
-        '-c',
-        'http.followRedirects=false',
-        '-c',
-        'core.hooksPath=/dev/null',
-        '-c',
-        'protocol.allow=never',
-        '-c',
-        'protocol.https.allow=always',
-        '-c',
-        'protocol.file.allow=never',
-        ...args,
-      ],
+      ['-c', 'http.followRedirects=false', '-c', 'core.hooksPath=/dev/null', ...protocolFlags, ...args],
       {
         cwd: directory,
         timeout: 60_000,

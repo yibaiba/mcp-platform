@@ -130,7 +130,7 @@ test('env: empty Compose values fall back to defaults; 0 turns a limit off', asy
     RATE_LIMIT_MCP_PER_IP: 2400,
     RATE_LIMIT_AUTH_PER_IP: 120,
     RATE_LIMIT_LOGIN_PER_IP: 20,
-    TRUSTED_PROXIES: 'loopback,private',
+    TRUSTED_PROXIES: 'none',
   });
   expect(envSchema.parse({ ...base, RATE_LIMIT_MCP_PER_IP: '0' }).RATE_LIMIT_MCP_PER_IP).toBe(0);
   expect(() => envSchema.parse({ ...base, RATE_LIMIT_MCP_PER_IP: '-1' })).toThrow();
