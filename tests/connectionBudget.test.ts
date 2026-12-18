@@ -19,7 +19,12 @@ afterAll(async () => {
 test.each(['direct', 'pi', 'device'] as const)(
   '%s applies progress renewal and the total deadline to real stdio calls',
   async (adapter) => {
-    const device = adapter === 'device' ? await fixtureConnector(h, account.ownerId) : undefined;
+    const device =
+      adapter === 'device'
+        ? await fixtureConnector(h, account.ownerId, {
+            env: { CONNECTOR_ALLOW_REMOTE_STDIO: 'true' },
+          })
+        : undefined;
     const connection = await h.services.connections.create(account.ownerId, {
       name: `budget ${adapter}`,
       adapter,

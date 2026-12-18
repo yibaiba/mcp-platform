@@ -3,7 +3,11 @@ import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { harness } from './harness.js';
-export async function fixtureConnector(h: Awaited<ReturnType<typeof harness>>, ownerId: string) {
+export async function fixtureConnector(
+  h: Awaited<ReturnType<typeof harness>>,
+  ownerId: string,
+  options?: { env?: Record<string, string> },
+) {
   const pairing = await h.services.devices.createPairing(ownerId, 'Capability connector');
   const device = await h.services.devices.pair(pairing.code);
   const path = join(h.directory, `${device.deviceId}.json`);
@@ -25,6 +29,7 @@ export async function fixtureConnector(h: Awaited<ReturnType<typeof harness>>, o
         HOME: h.directory,
         CODEX_HOME: join(h.directory, 'empty-codex'),
         PI_CODING_AGENT_DIR: join(h.directory, 'empty-pi'),
+        ...options?.env,
       },
     });
     child.stderr!.on('data', (data: Buffer) => process.stderr.write(data));

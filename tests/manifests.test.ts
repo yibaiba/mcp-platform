@@ -3,8 +3,10 @@ import { eq } from 'drizzle-orm';
 import { connectionShares } from '../packages/db/src/index.js';
 import { ManifestStore } from '../apps/server/src/modules/configuration/manifestStore.js';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { harness } from './harness.js';
 import { fixtureMcp } from './fixtureMcp.js';
 let h: Awaited<ReturnType<typeof harness>>;
@@ -171,7 +173,7 @@ test('declaration replacement removes omitted optional settings while an unchang
   expect((await h.services.connections.context(ownerId, id)).config.oauth).toBeUndefined();
 });
 test('directory mappings remain pending until a real directory exists and invalid declarations do not persist', async () => {
-  const { ownerId } = await h.signup();
+  const { ownerId } = await h.signup({ role: 'admin' });
   const root = await mkdtemp(join(tmpdir(), 'manifest-directory-'));
   try {
     const path = join(root, 'later');
@@ -180,8 +182,23 @@ test('directory mappings remain pending until a real directory exists and invali
       declaration: {
         ...value,
         connections: {
-          echo: { config: { ...value.connections.echo.config, cwd: { directoryRef: 'work' } } },
+          echo: {
+            config: {
+              name: 'Echo Stdio',
+              adapter: 'direct' as const,
+              transport: 'stdio' as const,
+              mode: 'managed' as const,
+              command: process.execPath,
+              args: [
+                '--import',
+                pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href,
+                resolve('tests/fixtureStdio.mts'),
+              ],
+              cwd: { directoryRef: 'work' },
+            },
+          },
         },
+        profiles: {},
       },
       mappings: { directories: { work: path } },
     };
