@@ -9,7 +9,7 @@ COPY --from=python /usr/local/ /usr/local/
 # bubblewrap: the optional stdio sandbox (STDIO_SANDBOX=bwrap; off by default). Debian's build is
 # not setuid, so it needs user namespaces; see docs/deployment.md for the container options.
 RUN corepack enable && corepack prepare pnpm@10.12.4 --activate \
-    && apt-get update && apt-get install -y --no-install-recommends git ca-certificates bubblewrap libexpat1 libsqlite3-0 libbz2-1.0 libffi8 liblzma5 libncursesw6 libreadline8 libuuid1 zlib1g \
+    && apt-get update && apt-get install -y --no-install-recommends git ca-certificates openssh-client bubblewrap libexpat1 libsqlite3-0 libbz2-1.0 libffi8 liblzma5 libncursesw6 libreadline8 libuuid1 zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && python -c 'import sys; assert sys.version_info[:3] == (3, 13, 9)' \
     && uv --version && uvx --version \
