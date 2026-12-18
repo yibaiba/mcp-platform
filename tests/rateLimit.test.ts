@@ -21,7 +21,10 @@ const small = {
 };
 beforeAll(async () => {
   upstream = await fixtureMcp();
-  h = await harness({ env: small, rateLimiter: new RateLimiter(() => now) });
+  h = await harness({
+    env: { ...small, TRUSTED_PROXIES: 'loopback' },
+    rateLimiter: new RateLimiter(() => now),
+  });
   strict = await harness({ env: { ...small, TRUSTED_PROXIES: 'none' } });
   defaults = await harness({ env: { RATE_LIMIT_ENABLED: 'true' } });
 });

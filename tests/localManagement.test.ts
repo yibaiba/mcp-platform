@@ -86,15 +86,36 @@ test('scan is side-effect free and platform management is isolated by device own
   expect(snapshot.status).toBe(200);
   expect(await snapshot.text()).not.toContain(credential);
 });
+async function selectLocally(resourceId: string) {
+  const manifestPath = join(h.directory, `${connector.deviceId}-local`, 'manifest.json');
+  await connector.close();
+  await vi.waitFor(() => expect(h.services.broker.online(connector.deviceId)).toBe(false));
+  const stored = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+    revision: number;
+    resources: Record<string, { selected?: boolean }>;
+  };
+  if (!stored.resources[resourceId]) throw new Error(`Local resource missing: ${resourceId}`);
+  stored.resources[resourceId]!.selected = true;
+  stored.revision += 1;
+  await writeFile(manifestPath, JSON.stringify(stored), { mode: 0o600 });
+  await connector.restart();
+  await h.services.local.serial(connector.deviceId, () =>
+    h.services.local.sync.reconcile(account.ownerId, connector.deviceId),
+  );
+}
 test('selected resource creates one credential reference and performs a real MCP discovery', async () => {
   const snapshot = await state();
-  await h.services.local.request(account.ownerId, connector.deviceId, {
-    action: 'select',
-    id: resource.id,
-    selected: true,
-    expectedRevision: snapshot.revision,
-    operationId: randomUUID(),
-  });
+  // Security boundary: a remote platform server cannot select local credentials on its own.
+  await expect(
+    h.services.local.request(account.ownerId, connector.deviceId, {
+      action: 'select',
+      id: resource.id,
+      selected: true,
+      expectedRevision: snapshot.revision,
+      operationId: randomUUID(),
+    }),
+  ).rejects.toThrow(/local page/);
+  await selectLocally(resource.id);
   const row = await binding();
   expect(row.status).toBe('synced');
   expect(row.connectionId).toBeTruthy();
@@ -220,13 +241,7 @@ test('credential changes invalidate connection revision without uploading or rep
 test('Skill changes create immutable versions without changing pinned Agent grants', async () => {
   const snapshot = await state();
   const skill = Object.values(snapshot.resources).find((r) => r.name === 'local-example')!;
-  await h.services.local.request(account.ownerId, connector.deviceId, {
-    action: 'select',
-    id: skill.id,
-    selected: true,
-    expectedRevision: snapshot.revision,
-    operationId: randomUUID(),
-  });
+  await selectLocally(skill.id);
   const initial = (
     await h.services.local.repository.list(account.ownerId, connector.deviceId)
   ).find((r) => r.resourceId === skill.id)!;

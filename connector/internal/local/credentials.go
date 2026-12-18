@@ -215,6 +215,16 @@ func (s *Service) isInstalledBundleLaunch(command string, args []string, env map
 // Resolve reads the selected device resource at dispatch time. Independent identities
 // must provide an explicit local binding; they never inherit the client's account.
 func (s *Service) Resolve(raw json.RawMessage) (json.RawMessage, error) {
+	return s.resolve(raw, false)
+}
+
+// resolveForPackageMetadata resolves bound local credentials for read-only npm/PyPI registry
+// metadata checks without blocking unbound npx/uvx declarations (no subprocess is ever spawned).
+func (s *Service) resolveForPackageMetadata(raw json.RawMessage) (json.RawMessage, error) {
+	return s.resolve(raw, true)
+}
+
+func (s *Service) resolve(raw json.RawMessage, metadataOnly bool) (json.RawMessage, error) {
 	var input struct {
 		Config struct {
 			DeviceResourceID     string            `json:"deviceResourceId"`
@@ -232,7 +242,7 @@ func (s *Service) Resolve(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	if input.Config.DeviceResourceID == "" {
-		if input.Config.Command != "" || input.Config.Mode == "managed" || input.Config.Transport == "stdio" {
+		if !metadataOnly && (input.Config.Command != "" || input.Config.Mode == "managed" || input.Config.Transport == "stdio") {
 			if os.Getenv("CONNECTOR_ALLOW_REMOTE_STDIO") != "true" && !s.isInstalledBundleLaunch(input.Config.Command, input.Config.Args, input.Config.Env, input.Config.Cwd) {
 				return nil, fmt.Errorf("REMOTE_COMMAND_BLOCKED: remote stdio or managed command dispatch requires a locally selected device resource")
 			}

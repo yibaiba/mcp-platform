@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Service) CheckPackage(ctx context.Context, raw json.RawMessage) (any, error) {
-	resolved, err := s.Resolve(raw)
+	resolved, err := s.resolveForPackageMetadata(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +26,7 @@ func (s *Service) CheckPackage(ctx context.Context, raw json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.Resolve(raw)
+	current, err := s.resolveForPackageMetadata(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func (s *Service) CheckPackage(ctx context.Context, raw json.RawMessage) (any, e
 }
 
 func (s *Service) PreviewPackage(raw json.RawMessage) (any, error) {
-	resolved, err := s.Resolve(raw)
+	resolved, err := s.resolveForPackageMetadata(raw)
 	if err != nil {
 		return nil, err
 	}

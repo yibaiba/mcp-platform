@@ -142,6 +142,14 @@ test('runtime constraints are checked at installation with failure phase and san
   expect(JSON.stringify(await h.services.bundles.status(ownerId, operationId))).not.toContain(
     'lifecycle-private',
   );
+  const missingBinary = await upload(ownerId, {
+    ...manifest('/nonexistent-mcpb-runtime-dir/node'),
+    compatibility: { runtimes: { node: '>=22' } },
+  });
+  await expect(h.services.bundles.preview(ownerId, missingBinary.id, target)).rejects.toMatchObject({
+    code: 'MCPB_RUNTIME_UNAVAILABLE',
+  });
+  // Untrusted bundle env (e.g. NODE_OPTIONS) is stripped during runtime probe and only fails at MCP startup.
   const badEnvironment = manifest();
   Object.assign(badEnvironment.server.mcp_config.env, {
     NODE_OPTIONS: '--invalid-runtime-test-option',
@@ -150,7 +158,7 @@ test('runtime constraints are checked at installation with failure phase and san
     ...badEnvironment,
     compatibility: { runtimes: { node: '>=22' } },
   });
-  await expect(install(ownerId, unusable.id)).rejects.toThrow('MCPB_RUNTIME_UNAVAILABLE');
+  await expect(install(ownerId, unusable.id)).rejects.toThrow(/CONNECTION_FAILED|MCPB_RUNTIME_UNAVAILABLE/);
   const compatible = await upload(ownerId, {
     ...manifest(),
     compatibility: { runtimes: { node: '>=22 <99' } },
