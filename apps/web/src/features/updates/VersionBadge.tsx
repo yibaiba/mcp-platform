@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Clock,
   Copy,
+  Database,
   ExternalLink,
   History,
   LoaderCircle,
@@ -39,6 +40,23 @@ export type SelfUpdatePhase =
   | 'need_restart'
   | 'failed';
 
+export type SchemaStatus = {
+  current: string | null;
+  latestKnown: string | null;
+  appliedCount: number;
+  totalCount: number;
+  pendingCount: number;
+  schemaAhead: boolean;
+  checksumMismatches: string[];
+};
+
+export type SchemaUpdateSummary = {
+  before: string | null;
+  after: string | null;
+  appliedCount: number;
+  schemaAhead: boolean;
+};
+
 export type SelfUpdateJob = {
   id: string;
   action: 'update' | 'rollback';
@@ -49,6 +67,8 @@ export type SelfUpdateJob = {
   backupPath: string | null;
   error: string | null;
   needRestart: boolean;
+  schemaSummary?: SchemaUpdateSummary | null;
+  restoreHint?: string | null;
 };
 
 export type VersionStatus = {
@@ -59,6 +79,7 @@ export type VersionStatus = {
   selfUpdateEnabled?: boolean;
   rollbackVersions?: RollbackVersion[];
   selfUpdate?: SelfUpdateJob | null;
+  schema?: SchemaStatus | null;
   result: {
     state: string;
     error?: string;
@@ -93,6 +114,12 @@ export function formatVersionLabel(build?: VersionStatus['build']) {
   if (!build) return '…';
   if (build.release) return build.version.startsWith('v') ? build.version : `v${build.version}`;
   return `dev · ${build.commit.slice(0, 8)}`;
+}
+
+export function shortSchemaLabel(tag: string | null | undefined) {
+  if (!tag) return '未初始化';
+  const match = /^(\d{4})_/.exec(tag);
+  return match ? `#${match[1]}` : tag;
 }
 
 export function dockerUpgradeCommand(version?: string) {
@@ -292,6 +319,59 @@ export function SelfUpdatePanelBody({
         </Button>
       </div>
 
+      {/* Database schema status */}
+      {info.schema ? (
+        info.schema.schemaAhead ? (
+          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="font-medium">
+                数据库 Schema 领先于当前运行版本（库内 {info.schema.appliedCount} / 代码{' '}
+                {info.schema.totalCount}）
+              </div>
+              <p className="m-0 text-[11px] opacity-90">
+                若刚刚回退了旧版代码但未恢复数据库，建议升级回新版，或使用升级前备份恢复{' '}
+                <code>database.dump</code>。
+              </p>
+            </div>
+          </div>
+        ) : info.schema.pendingCount > 0 ? (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
+            <Database size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              有 {info.schema.pendingCount} 项待应用数据库迁移（当前{' '}
+              <code>{shortSchemaLabel(info.schema.current)}</code> →{' '}
+              <code>{shortSchemaLabel(info.schema.latestKnown)}</code>），重启服务或运行{' '}
+              <code>pnpm db:migrate</code> 将自动补齐。
+            </div>
+          </div>
+        ) : info.schema.checksumMismatches.length > 0 ? (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1 break-words">
+              检测到 {info.schema.checksumMismatches.length} 个历史迁移校验和差异：
+              <code>{info.schema.checksumMismatches.join(', ')}</code>
+            </div>
+          </div>
+        ) : (
+          <div
+            className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+            title={info.schema.current ?? undefined}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Database size={12} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <span>数据库 Schema</span>
+              <code className="font-mono text-foreground">
+                {shortSchemaLabel(info.schema.current)}
+              </code>
+            </span>
+            <span>
+              {info.schema.appliedCount}/{info.schema.totalCount} 已同步
+            </span>
+          </div>
+        )
+      ) : null}
+
       {/* Priority 1: Job failed */}
       {job?.phase === 'failed' ? (
         <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs">
@@ -325,10 +405,56 @@ export function SelfUpdatePanelBody({
           <div className="font-medium text-emerald-700 dark:text-emerald-300">
             {job.action === 'rollback' ? '版本回退' : '平台更新'}至 {job.targetVersion} 已就绪，重启后生效
           </div>
+          {job.schemaSummary ? (
+            <p className="m-0 text-muted-foreground">
+              {job.schemaSummary.appliedCount > 0 ? (
+                <>
+                  数据库迁移：已自动应用 <strong>{job.schemaSummary.appliedCount}</strong> 项表/字段变更
+                  {job.schemaSummary.after ? (
+                    <>
+                      （当前 <code>{job.schemaSummary.after}</code>）
+                    </>
+                  ) : null}
+                </>
+              ) : job.schemaSummary.schemaAhead ? (
+                <span className="text-amber-700 dark:text-amber-300">
+                  注意：数据库 Schema 领先于目标版本，重启前请确认数据结构兼容或恢复下方数据库备份。
+                </span>
+              ) : (
+                <>
+                  数据库迁移：结构无变更
+                  {job.schemaSummary.after ? (
+                    <>
+                      （当前 <code>{job.schemaSummary.after}</code>）
+                    </>
+                  ) : null}
+                </>
+              )}
+            </p>
+          ) : null}
           {job.backupPath ? (
             <p className="m-0 break-all text-muted-foreground">
               升级前备份：<code>{job.backupPath}</code>
             </p>
+          ) : null}
+          {job.restoreHint ? (
+            <div className="space-y-1 rounded border border-amber-500/30 bg-background/70 p-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>如需同步回退数据库结构：</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void copyCommand(job.restoreHint!, '数据库恢复命令')}
+                >
+                  <Copy size={11} aria-hidden="true" />
+                  复制
+                </Button>
+              </div>
+              <pre className="m-0 overflow-x-auto font-mono text-[11px] leading-relaxed">
+                {job.restoreHint}
+              </pre>
+            </div>
           ) : null}
           <Button
             type="button"
@@ -596,7 +722,10 @@ export function VersionBadge({ admin, info }: { admin: boolean; info?: VersionSt
   const hasAlert =
     info.result?.state === 'available' ||
     Boolean(info.selfUpdate?.needRestart) ||
-    info.selfUpdate?.phase === 'failed';
+    info.selfUpdate?.phase === 'failed' ||
+    Boolean(info.schema?.schemaAhead) ||
+    (info.schema?.pendingCount ?? 0) > 0 ||
+    (info.schema?.checksumMismatches.length ?? 0) > 0;
 
   if (!admin) {
     return (

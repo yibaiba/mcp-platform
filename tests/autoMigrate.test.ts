@@ -10,6 +10,7 @@ import {
   createDatabase,
   defaultMigrationsFolder,
   describeMigrationFailure,
+  getMigrationStatus,
   MigrationError,
   readMigrations,
   redactCredentials,
@@ -303,5 +304,149 @@ describe('automatic migration at startup', () => {
     expect(redactCredentials('no credentials here: postgres://db/platform')).toBe(
       'no credentials here: postgres://db/platform',
     );
+  });
+
+  test('getMigrationStatus reports empty, current, schemaAhead, and checksum drift accurately', async () => {
+    const databaseUrl = await emptyDatabase();
+    const database = createDatabase(databaseUrl);
+    try {
+      const emptyStatus = await getMigrationStatus(database.pool);
+      expect(emptyStatus).toEqual({
+        current: null,
+        latestKnown: latest,
+        appliedCount: 0,
+        totalCount: migrations.length,
+        pendingCount: migrations.length,
+        schemaAhead: false,
+        checksumMismatches: [],
+      });
+
+      await runMigrations(database.pool);
+      const currentStatus = await getMigrationStatus(database.pool);
+      expect(currentStatus).toEqual({
+        current: latest,
+        latestKnown: latest,
+        appliedCount: migrations.length,
+        totalCount: migrations.length,
+        pendingCount: 0,
+        schemaAhead: false,
+        checksumMismatches: [],
+      });
+
+      // Simulate code rollback: older journal missing the newest migration.
+      const olderFolder = await tempDir('auto-migrate-older-');
+      await cp(defaultMigrationsFolder, olderFolder, { recursive: true });
+      const olderJournalPath = join(olderFolder, 'meta', '_journal.json');
+      const olderJournal = JSON.parse(await readFile(olderJournalPath, 'utf8'));
+      olderJournal.entries.pop();
+      await writeFile(olderJournalPath, JSON.stringify(olderJournal));
+
+      const aheadStatus = await getMigrationStatus(database.pool, {
+        migrationsFolder: olderFolder,
+      });
+      expect(aheadStatus.schemaAhead).toBe(true);
+      expect(aheadStatus.current).toBe(`@${migrations.at(-1)!.when}`);
+      expect(aheadStatus.latestKnown).toBe(migrations.at(-2)!.tag);
+      expect(aheadStatus.appliedCount).toBe(migrations.length);
+      expect(aheadStatus.totalCount).toBe(migrations.length - 1);
+      expect(aheadStatus.pendingCount).toBe(0);
+
+      const aheadRun = await runMigrations(database.pool, { migrationsFolder: olderFolder });
+      expect(aheadRun.schemaAhead).toBe(true);
+      expect(aheadRun.applied).toEqual([]);
+
+      // Simulate modified historical SQL file (checksum drift).
+      const driftedFolder = await tempDir('auto-migrate-drift-');
+      await cp(defaultMigrationsFolder, driftedFolder, { recursive: true });
+      const firstTag = migrations[0]!.tag;
+      const firstFile = join(driftedFolder, `${firstTag}.sql`);
+      await writeFile(firstFile, `${await readFile(firstFile, 'utf8')}\n-- drifted comment\n`);
+      const driftedStatus = await getMigrationStatus(database.pool, {
+        migrationsFolder: driftedFolder,
+      });
+      expect(driftedStatus.checksumMismatches).toEqual([firstTag]);
+      expect(driftedStatus.schemaAhead).toBe(false);
+    } finally {
+      await database.pool.end();
+    }
+  });
+
+  test('supports *_notx.sql concurrent index migrations and rejects explicit tx statements in _notx', async () => {
+    const databaseUrl = await emptyDatabase();
+    const database = createDatabase(databaseUrl);
+    try {
+      await runMigrations(database.pool);
+      const folder = await tempDir('auto-migrate-notx-');
+      await cp(defaultMigrationsFolder, folder, { recursive: true });
+      const journalPath = join(folder, 'meta', '_journal.json');
+      const journal = JSON.parse(await readFile(journalPath, 'utf8'));
+      const baseWhen = migrations.at(-1)!.when;
+
+      // Mixed batch: transactional table creation -> _notx CONCURRENTLY index -> transactional column add.
+      journal.entries.push(
+        {
+          ...journal.entries.at(-1),
+          idx: journal.entries.length,
+          when: baseWhen + 1,
+          tag: '9990_probe_table',
+        },
+        {
+          ...journal.entries.at(-1),
+          idx: journal.entries.length + 1,
+          when: baseWhen + 2,
+          tag: '9991_probe_idx_notx',
+        },
+        {
+          ...journal.entries.at(-1),
+          idx: journal.entries.length + 2,
+          when: baseWhen + 3,
+          tag: '9992_probe_followup',
+        },
+      );
+      await writeFile(journalPath, JSON.stringify(journal));
+      await writeFile(
+        join(folder, '9990_probe_table.sql'),
+        'CREATE TABLE IF NOT EXISTS "notx_probe" ("id" text primary key, "name" text);',
+      );
+      await writeFile(
+        join(folder, '9991_probe_idx_notx.sql'),
+        'CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_notx_probe_name" ON "notx_probe" ("name");',
+      );
+      await writeFile(
+        join(folder, '9992_probe_followup.sql'),
+        'ALTER TABLE "notx_probe" ADD COLUMN IF NOT EXISTS "extra" text;',
+      );
+
+      const res = await runMigrations(database.pool, { migrationsFolder: folder });
+      expect(res).toEqual({
+        applied: ['9990_probe_table', '9991_probe_idx_notx', '9992_probe_followup'],
+        current: '9992_probe_followup',
+        waited: false,
+      });
+      const idxCheck = await database.pool.query<{ name: string | null }>(
+        `select to_regclass('public.idx_notx_probe_name') as name`,
+      );
+      expect(idxCheck.rows[0]?.name).toBe('idx_notx_probe_name');
+
+      // Explicit BEGIN/COMMIT inside *_notx.sql must be rejected before running.
+      const badFolder = await tempDir('auto-migrate-bad-notx-');
+      await cp(defaultMigrationsFolder, badFolder, { recursive: true });
+      const badJournalPath = join(badFolder, 'meta', '_journal.json');
+      const badJournal = JSON.parse(await readFile(badJournalPath, 'utf8'));
+      badJournal.entries.push({
+        ...badJournal.entries.at(-1),
+        idx: badJournal.entries.length,
+        when: baseWhen + 10,
+        tag: '9999_invalid_notx',
+      });
+      await writeFile(badJournalPath, JSON.stringify(badJournal));
+      await writeFile(
+        join(badFolder, '9999_invalid_notx.sql'),
+        '-- comment\nBEGIN;\n--> statement-breakpoint\nSELECT 1;',
+      );
+      expect(() => readMigrations(badFolder)).toThrow(/显式事务控制语句/);
+    } finally {
+      await database.pool.end();
+    }
   });
 });

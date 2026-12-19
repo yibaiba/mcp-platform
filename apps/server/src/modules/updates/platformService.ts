@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import semver from 'semver';
-import { updateChecks, type Database } from '@platform/db';
+import { updateChecks, type Database, type MigrationStatus } from '@platform/db';
 import type { NetworkService } from '../network/service.js';
 import { adminUser } from '../users/userAccess.js';
 import { AppError } from '../../shared/errors.js';
@@ -54,6 +54,7 @@ export class PlatformUpdateService {
       build: BuildInfo;
       now: () => Date;
       selfUpdate?: SelfUpdateService;
+      schemaStatus?: () => Promise<MigrationStatus | null>;
     },
   ) {}
 
@@ -76,6 +77,7 @@ export class PlatformUpdateService {
     selfUpdateEnabled: boolean;
     rollbackVersions: RollbackVersion[];
     selfUpdate: SelfUpdateJob | null;
+    schema: MigrationStatus | null;
   }> {
     const [row] = await this.deps.db
       .select()
@@ -94,6 +96,7 @@ export class PlatformUpdateService {
     const rollbackVersions = Array.isArray(savedResult.rollbackVersions)
       ? (savedResult.rollbackVersions as RollbackVersion[])
       : [];
+    const schema = (await this.deps.schemaStatus?.().catch(() => null)) ?? null;
     return {
       build: this.deps.build,
       scheduled: row?.scheduled ?? false,
@@ -104,6 +107,7 @@ export class PlatformUpdateService {
       selfUpdateEnabled: this.deps.selfUpdate?.enabled ?? false,
       rollbackVersions,
       selfUpdate: this.deps.selfUpdate?.job() ?? null,
+      schema,
     };
   }
 

@@ -122,8 +122,9 @@ docker compose -f compose.yaml logs --tail=100 server
   ```
 
 - **和 `pnpm db:migrate`、Compose 的 `migrate` 服务兼容**：它们使用同一个迁移程序和同一把锁，记录仍写在 `drizzle.__drizzle_migrations`（格式与之前的 drizzle 迁移器相同，已有数据库不需要任何处理）。先后或同时执行都安全，已应用的迁移会跳过。
+- **支持 `*_notx.sql` 无锁并发索引与 Schema 领先告警**：以 `_notx` 结尾的迁移会在事务外逐条执行（用于 `CREATE INDEX CONCURRENTLY IF NOT EXISTS` 等 PostgreSQL 不允许在事务内运行的 DDL），常规迁移仍保持单事务原子提交。如果回退了旧版代码但数据库已包含更新的迁移记录，启动日志、`/api/v1/version` 以及顶部版本徽章都会提示 **数据库 Schema 领先（`schemaAhead`）** 与校验和漂移信息，提醒确认兼容性或从升级前备份恢复 `database.dump`。详细编写规范见 [数据库迁移规范](../packages/db/migrations/README.md)。
 - **关闭**：设置 `AUTO_MIGRATE=false`（默认开启）后启动时不再迁移，由你在升级时执行 `pnpm db:migrate`（或 Compose 的 `migrate` 服务）。这时如果数据库还没迁移，启动会拒绝并提示执行 `pnpm db:migrate` 或去掉 `AUTO_MIGRATE=false`。适合数据库账号没有建表权限、或要求迁移在发布流水线里单独审核执行的环境。
-- 升级前照旧先备份数据库和 `DATA_DIR`：自动迁移只是省掉手动那一步，不会自动备份。
+- 升级前照旧先备份数据库和 `DATA_DIR`：自动迁移只是省掉手动那一步，不会自动备份（通过 Web 控制台源码模式触发在线自更新时，系统会自动先执行 `pg_dump` + `.env` + `DATA_DIR/secrets` 备份）。
 
 `/health` 会检查数据库。应用只监听 4300，产物与 Pi 会话保存在文件卷。设备连接器在实际设备运行，不在服务器容器中启动桌面软件。镜像内包含由本仓库 Go 源码构建的六种系统与架构的安装文件。
 

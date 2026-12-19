@@ -45,9 +45,9 @@ import { AppSessionService } from './modules/apps/appSessionService.js';
 import { createFrameTokens } from './modules/apps/sandbox.js';
 import { MAX_BUNDLE_ARCHIVE_BYTES } from './modules/bundles/archive.js';
 import { resolve } from 'node:path';
-import type { Database } from '@platform/db';
-import { connectionShares, devices as deviceRows } from '@platform/db';
-import { eq } from 'drizzle-orm';
+import type { Database, MigrationQueryable } from '@platform/db';
+import { connectionShares, devices as deviceRows, getMigrationStatus } from '@platform/db';
+import { eq, sql } from 'drizzle-orm';
 import type { Config } from './config.js';
 import { Vault } from './shared/crypto.js';
 import { DeviceBroker } from './modules/devices/deviceBroker.js';
@@ -425,6 +425,16 @@ export function createServices(db: Database, config: Config) {
     accessChanged: () => access.changed(),
     now: () => new Date(),
   });
+  const schemaQueryable: MigrationQueryable = {
+    query: async <R = Record<string, unknown>>(text: string) => {
+      const res = await db.execute(sql.raw(text));
+      return { rows: res.rows as R[] };
+    },
+  };
+  const readSchemaStatus = () =>
+    getMigrationStatus(schemaQueryable, {
+      migrationsFolder: resolve(platformRoot, 'packages/db/migrations'),
+    });
   return {
     sandbox,
     bundles: new BundleService({
@@ -468,12 +478,14 @@ export function createServices(db: Database, config: Config) {
       network,
       build,
       now: () => new Date(),
+      schemaStatus: readSchemaStatus,
       selfUpdate: new SelfUpdateService({
         root: platformRoot,
         enabled: config.SELF_UPDATE_ENABLED === 'true',
         deployMode: config.PLATFORM_DEPLOY_MODE,
         dataDir: config.DATA_DIR,
         databaseUrl: config.DATABASE_URL,
+        schemaStatus: readSchemaStatus,
       }),
     }),
     packageUpdates,

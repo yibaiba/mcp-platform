@@ -41,6 +41,10 @@ export async function loadConfig(
       });
       if (result.applied.length)
         log(`数据库迁移完成：应用了 ${result.applied.length} 个，当前版本 ${result.current}。`);
+      else if (result.schemaAhead)
+        log(
+          `警告：数据库 Schema 版本（${result.current}）领先于当前运行代码（可能回退了代码但未恢复数据库备份）；请确认数据结构兼容或从升级前备份恢复 database.dump。`,
+        );
     }
     const store = (options.store ?? databaseSecretStore)(database.db);
     let parsed: Config | undefined;

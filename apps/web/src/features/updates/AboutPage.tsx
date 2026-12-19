@@ -6,6 +6,7 @@ import { Action, Feedback, ListSkeleton } from '../../components/shared/Controls
 import { ClientDownloads } from '../devices/ClientDownloads.js';
 import {
   SelfUpdatePanelBody,
+  shortSchemaLabel,
   type VersionStatus,
 } from './VersionBadge.js';
 
@@ -54,6 +55,18 @@ export default function AboutPage() {
                 : '尚无记录'}
             </span>
             <span>检查来源：GitHub Releases · yibaiba/mcp-platform</span>
+            {info.schema ? (
+              <span>
+                数据库 Schema：{shortSchemaLabel(info.schema.current)}（{info.schema.appliedCount}/
+                {info.schema.totalCount}
+                {info.schema.schemaAhead
+                  ? ' · 数据库领先于当前代码'
+                  : info.schema.pendingCount > 0
+                    ? ` · 待应用 ${info.schema.pendingCount} 项`
+                    : ' · 已同步'}
+                ）
+              </span>
+            ) : null}
           </div>
           <details className="technical-details">
             <summary>构建信息</summary>
@@ -62,6 +75,13 @@ export default function AboutPage() {
               <br />
               构建时间：
               {info.build.builtAt ? new Date(info.build.builtAt).toLocaleString() : '尚未构建'}
+              {info.schema ? (
+                <>
+                  <br />
+                  当前数据库迁移：{info.schema.current ?? '未初始化'}（代码最新：
+                  {info.schema.latestKnown ?? '无'}）
+                </>
+              ) : null}
             </p>
           </details>
           {info.result?.error ? <p role="alert">{info.result.error}</p> : null}

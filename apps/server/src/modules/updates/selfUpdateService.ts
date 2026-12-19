@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import type { MigrationStatus } from '@platform/db';
 import { AppError } from '../../shared/errors.js';
 
 const execFileAsync = promisify(execFile);
@@ -28,6 +29,13 @@ export type SelfUpdatePhase =
   | 'need_restart'
   | 'failed';
 
+export type SchemaUpdateSummary = {
+  before: string | null;
+  after: string | null;
+  appliedCount: number;
+  schemaAhead: boolean;
+};
+
 export type SelfUpdateJob = {
   id: string;
   action: 'update' | 'rollback';
@@ -38,6 +46,8 @@ export type SelfUpdateJob = {
   backupPath: string | null;
   error: string | null;
   needRestart: boolean;
+  schemaSummary: SchemaUpdateSummary | null;
+  restoreHint: string | null;
 };
 
 export type CommandRunner = (
@@ -111,6 +121,19 @@ function formatBackupStamp(date: Date): string {
   return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}`;
 }
 
+export function parseAppliedMigrationCount(stdout: string): number | null {
+  const applied = /应用了\s+(\d+)\s+个/.exec(stdout);
+  if (applied) return Number(applied[1]);
+  if (stdout.includes('没有需要应用的迁移')) return 0;
+  return null;
+}
+
+export function buildRestoreHint(backupPath: string | null): string | null {
+  if (!backupPath) return null;
+  const dumpFile = join(backupPath, 'database.dump');
+  return `pg_restore --clean --if-exists --dbname "$DATABASE_URL" "${dumpFile}"`;
+}
+
 export class SelfUpdateService {
   readonly deployMode: DeployMode;
   readonly enabled: boolean;
@@ -129,6 +152,7 @@ export class SelfUpdateService {
       platform?: NodeJS.Platform;
       run?: CommandRunner;
       backup?: (timeoutMs: number) => Promise<string | null>;
+      schemaStatus?: () => Promise<MigrationStatus | null>;
       onRestartRequested?: () => void;
       now?: () => Date;
     },
@@ -143,7 +167,14 @@ export class SelfUpdateService {
   }
 
   job(): SelfUpdateJob | null {
-    return this.currentJob ? { ...this.currentJob } : null;
+    return this.currentJob
+      ? {
+          ...this.currentJob,
+          schemaSummary: this.currentJob.schemaSummary
+            ? { ...this.currentJob.schemaSummary }
+            : null,
+        }
+      : null;
   }
 
   start(input: {
@@ -188,6 +219,8 @@ export class SelfUpdateService {
       backupPath: null,
       error: null,
       needRestart: false,
+      schemaSummary: null,
+      restoreHint: null,
     };
     this.currentJob = job;
     this.running = true;
@@ -294,6 +327,7 @@ export class SelfUpdateService {
     try {
       // 1. Pre-upgrade native source backup (PostgreSQL dump + .env + DATA_DIR/secrets)
       job.phase = 'backup';
+      const beforeSchema = await this.deps.schemaStatus?.().catch(() => null);
       job.backupPath = this.deps.backup
         ? await this.deps.backup(stepTimeout())
         : await this.performNativeSourceBackup(run, now(), stepTimeout());
@@ -331,10 +365,28 @@ export class SelfUpdateService {
       // 6. Database migrations (idempotent)
       job.phase = 'migrate';
       const migrateCmd = pnpmInvocation(['db:migrate'], platform);
-      await run(migrateCmd.command, migrateCmd.args, {
+      const migrateOutput = await run(migrateCmd.command, migrateCmd.args, {
         cwd: this.deps.root,
         timeoutMs: stepTimeout(),
       });
+      const afterSchema = await this.deps.schemaStatus?.().catch(() => null);
+      const parsedApplied = parseAppliedMigrationCount(migrateOutput.stdout);
+      if (beforeSchema || afterSchema || parsedApplied !== null) {
+        const computedApplied =
+          parsedApplied ??
+          (beforeSchema && afterSchema
+            ? Math.max(0, afterSchema.appliedCount - beforeSchema.appliedCount)
+            : 0);
+        job.schemaSummary = {
+          before: beforeSchema?.current ?? null,
+          after: afterSchema?.current ?? beforeSchema?.current ?? null,
+          appliedCount: computedApplied,
+          schemaAhead: Boolean(afterSchema?.schemaAhead),
+        };
+      }
+      if (job.action === 'rollback' || afterSchema?.schemaAhead) {
+        job.restoreHint = buildRestoreHint(job.backupPath);
+      }
 
       job.phase = 'need_restart';
       job.needRestart = true;

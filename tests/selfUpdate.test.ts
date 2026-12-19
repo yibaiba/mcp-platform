@@ -5,14 +5,16 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import {
   SelfUpdateService,
+  buildRestoreHint,
   detectDeployMode,
+  parseAppliedMigrationCount,
   pnpmInvocation,
   sanitizeDatabaseUrl,
   type CommandRunner,
 } from '../apps/server/src/modules/updates/selfUpdateService.js';
 import {
+  PlatformUpdateService,
   selectRollbackVersions,
-  type PlatformUpdateService,
 } from '../apps/server/src/modules/updates/platformService.js';
 import { platformUpdateRoutes } from '../apps/server/src/modules/updates/platformRoutes.js';
 import type { ApiEnv } from '../apps/server/src/shared/http.js';
@@ -185,6 +187,15 @@ describe('SelfUpdateService', () => {
         enabled: true,
         deployMode: 'source',
         run: runner,
+        schemaStatus: async () => ({
+          current: '0028_tool_definition_pinning',
+          latestKnown: '0028_tool_definition_pinning',
+          appliedCount: 29,
+          totalCount: 29,
+          pendingCount: 0,
+          schemaAhead: false,
+          checksumMismatches: [],
+        }),
       });
 
       const started = svc.start({
@@ -210,6 +221,13 @@ describe('SelfUpdateService', () => {
       expect(done?.backupPath).toBeTruthy();
       expect(existsSync(join(done!.backupPath!, 'platform.env'))).toBe(true);
       expect(done?.error).toBeNull();
+      expect(done?.schemaSummary).toEqual({
+        before: '0028_tool_definition_pinning',
+        after: '0028_tool_definition_pinning',
+        appliedCount: 0,
+        schemaAhead: false,
+      });
+      expect(done?.restoreHint).toBeNull();
       expect(calls).toHaveLength(6);
       expect(calls[0]?.command).toBe('pg_dump');
       expect(calls[0]?.args.join(' ')).not.toContain('unit-test-pw');
@@ -260,6 +278,91 @@ describe('SelfUpdateService', () => {
     expect(onRestart).not.toHaveBeenCalled();
     await waitFor(() => onRestart.mock.calls.length === 1, 1500);
     expect(onRestart).toHaveBeenCalledTimes(1);
+  });
+
+  test('captures applied migration count on update and emits restoreHint on rollback / schemaAhead', async () => {
+    expect(parseAppliedMigrationCount('数据库迁移完成：应用了 2 个，当前版本 0030_next。')).toBe(2);
+    expect(parseAppliedMigrationCount('数据库已是最新（0028_tool_definition_pinning），没有需要应用的迁移。')).toBe(0);
+    expect(parseAppliedMigrationCount('unrelated stdout')).toBeNull();
+    expect(buildRestoreHint('/var/lib/mcp/backups/pre-1')).toContain(
+      'pg_restore --clean --if-exists --dbname "$DATABASE_URL"',
+    );
+    expect(buildRestoreHint(null)).toBeNull();
+
+    let callIdx = 0;
+    const svc = new SelfUpdateService({
+      root: process.cwd(),
+      enabled: true,
+      deployMode: 'source',
+      backup: async () => '/tmp/pre-update-rollback',
+      schemaStatus: async () => {
+        callIdx += 1;
+        return callIdx === 1
+          ? {
+              current: '0028_tool_definition_pinning',
+              latestKnown: '0028_tool_definition_pinning',
+              appliedCount: 29,
+              totalCount: 29,
+              pendingCount: 0,
+              schemaAhead: false,
+              checksumMismatches: [],
+            }
+          : {
+              current: '@1797378812813',
+              latestKnown: '0026_team_shares',
+              appliedCount: 29,
+              totalCount: 27,
+              pendingCount: 0,
+              schemaAhead: true,
+              checksumMismatches: [],
+            };
+      },
+      run: async (_cmd, args) => {
+        if (args.includes('db:migrate')) {
+          return { stdout: '数据库已是最新（@1797378812813），没有需要应用的迁移。', stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    });
+    svc.start({ action: 'rollback', targetVersion: 'v0.4.2', allowedTags: ['v0.4.2'] });
+    await waitFor(() => svc.job()?.phase === 'need_restart');
+    const done = svc.job();
+    expect(done?.schemaSummary).toEqual({
+      before: '0028_tool_definition_pinning',
+      after: '@1797378812813',
+      appliedCount: 0,
+      schemaAhead: true,
+    });
+    expect(done?.restoreHint).toContain('pg_restore --clean --if-exists');
+    expect(done?.restoreHint).toContain('database.dump');
+  });
+
+  test('PlatformUpdateService.status exposes schema status from schemaStatus callback', async () => {
+    const schema = {
+      current: '0028_tool_definition_pinning',
+      latestKnown: '0028_tool_definition_pinning',
+      appliedCount: 29,
+      totalCount: 29,
+      pendingCount: 0,
+      schemaAhead: false,
+      checksumMismatches: [],
+    };
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: async () => [],
+        }),
+      }),
+    };
+    const service = new PlatformUpdateService({
+      db: db as never,
+      network: { snapshot: async () => ({ revision: 1 }) } as never,
+      build: { version: 'v0.4.3', commit: 'abc1234', builtAt: null, release: true },
+      now: () => new Date(),
+      schemaStatus: async () => schema,
+    });
+    const status = await service.status();
+    expect(status.schema).toEqual(schema);
   });
 });
 
