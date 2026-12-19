@@ -8,6 +8,7 @@ import type { ConnectorPreset, ConnectorAuthentication } from '@platform/contrac
 import {
   ArrowLeft,
   ArrowUpCircle,
+  ChevronDown,
   Download,
   FileJson,
   Inbox,
@@ -22,7 +23,15 @@ import { ImportConnections, type ImportMethod } from './ImportConnections.js';
 import { PackageUpdate } from '../updates/PackageUpdate.js';
 import { ConnectionSettings } from './ConnectionSettings.js';
 import { Card } from '../../components/ui/card.js';
+import { Badge } from '../../components/ui/badge.js';
 import { Button } from '../../components/ui/button.js';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../../components/ui/dropdown-menu.js';
 import {
   Dialog,
   DialogContent,
@@ -314,31 +323,57 @@ export default function ConnectionsPage() {
       <PageHeader
         title="连接"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {manageableUpdateCount > 0 ? (
-              <Button
-                variant="outline"
-                disabled={checkAllUpdates.isPending}
-                onClick={() => checkAllUpdates.mutate()}
+          <div className="flex items-center gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button variant="outline" />}
+                aria-label="更多连接操作"
               >
-                <RefreshCw
-                  size={14}
-                  className={checkAllUpdates.isPending ? 'animate-spin' : undefined}
-                  aria-hidden="true"
-                />
-                {checkAllUpdates.isPending ? '正在检查…' : '检查全部更新'}
-              </Button>
-            ) : null}
-            <Button variant="outline" onClick={() => openAdd('import', 'json')}>
-              <FileJson size={15} aria-hidden="true" />
-              导入 mcp.json
-            </Button>
-            {(connections.data?.length ?? 0) > 0 ? (
-              <Button variant="outline" onClick={() => setExportOpen(true)}>
-                <Download size={15} aria-hidden="true" />
-                导出 mcp.json
-              </Button>
-            ) : null}
+                更多
+                {availablePackageUpdates.length > 0 ? (
+                  <Badge variant="default" className="ml-0.5 h-4 px-1 text-[10px]">
+                    {availablePackageUpdates.length}
+                  </Badge>
+                ) : null}
+                <ChevronDown size={14} aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-48">
+                <DropdownMenuItem onClick={() => openAdd('import', 'json')}>
+                  <FileJson size={14} aria-hidden="true" />
+                  导入 mcp.json
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={(connections.data?.length ?? 0) === 0}
+                  onClick={() => setExportOpen(true)}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  导出 mcp.json
+                </DropdownMenuItem>
+                {manageableUpdateCount > 0 ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      disabled={checkAllUpdates.isPending}
+                      onClick={() => checkAllUpdates.mutate()}
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={checkAllUpdates.isPending ? 'animate-spin' : undefined}
+                        aria-hidden="true"
+                      />
+                      <span className="grow">
+                        {checkAllUpdates.isPending ? '正在检查更新…' : '检查全部更新'}
+                      </span>
+                      {availablePackageUpdates.length > 0 ? (
+                        <Badge variant="default" className="text-[10px]">
+                          {availablePackageUpdates.length}
+                        </Badge>
+                      ) : null}
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button onClick={() => openAdd()}>
               <Plus aria-hidden="true" />
               添加连接

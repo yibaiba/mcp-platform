@@ -1,15 +1,13 @@
-import { useId, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
   AlertTriangle,
   ChevronRight,
-  Monitor,
   Network,
   Plus,
   ShieldCheck,
-  Wrench,
-  type LucideIcon,
+  Zap,
 } from 'lucide-react';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
@@ -33,117 +31,14 @@ import {
 } from '../../components/shared/Controls.js';
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { SetupChecklist } from '../onboarding/SetupChecklist.js';
+import { QuickStartWizard } from '../onboarding/QuickStartWizard.js';
 import { TopologyDashboard } from './TopologyDashboard.js';
 import { PendingGuardrailBanner } from '../tools/GuardrailsPanel.js';
 import { brokenConnections, connectionsEmptyGuide } from '../onboarding/setupProgress.js';
 import { ToolDefinitionReview } from '../tools/ToolDefinitionReview.js';
-function StatTile({
-  icon: Icon,
-  label,
-  value,
-  detail,
-  hero,
-  children,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value?: number;
-  detail?: string;
-  hero?: boolean;
-  children?: ReactNode;
-}) {
-  return (
-    <div className={hero ? 'stat-tile is-hero' : 'stat-tile'}>
-      <span className="stat-tile-icon" aria-hidden="true">
-        <Icon size={16} />
-      </span>
-      <span className="stat-tile-label">{label}</span>
-      <strong className="stat-tile-value">{value ?? '—'}</strong>
-      <span className="stat-tile-detail">{detail ?? ' '}</span>
-      {children ? (
-        <span className="stat-tile-art" aria-hidden="true">
-          {children}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-type NodeState = 'ok' | 'error' | 'idle';
-const nodeColor: Record<NodeState, string> = {
-  ok: 'var(--success)',
-  error: 'var(--destructive)',
-  idle: 'var(--subtle-foreground)',
-};
-/** Decorative hub-and-spoke map: the platform in the middle, one node per connection. */
-function ConnectionMap({ nodes: items }: { nodes: { name: string; state: NodeState }[] }) {
-  const id = useId();
-  const nodes = items.slice(0, 8);
-  const cx = 160;
-  const cy = 58;
-  const position = (index: number) => {
-    if (nodes.length === 1) return { x: cx + 96, y: cy };
-    if (nodes.length === 2) return { x: index === 0 ? cx - 96 : cx + 96, y: cy };
-    const angle = -Math.PI / 2 + (2 * Math.PI * index) / nodes.length + Math.PI / nodes.length;
-    return { x: cx + Math.cos(angle) * 124, y: cy + Math.sin(angle) * 40 };
-  };
-  return (
-    <svg viewBox="0 0 320 120" fill="none">
-      <defs>
-        <linearGradient id={`${id}-line`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.55" />
-          <stop offset="100%" stopColor="var(--brand-2)" stopOpacity="0.25" />
-        </linearGradient>
-        <radialGradient id={`${id}-hub`}>
-          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.35" />
-          <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <g stroke="var(--border)" strokeWidth="1" opacity="0.6">
-        {[40, 80, 120, 200, 240, 280].map((x) => (
-          <circle key={x} cx={x} cy={cy} r="1" fill="var(--border)" />
-        ))}
-      </g>
-      {nodes.map((node, index) => {
-        const { x, y } = position(index);
-        const label = node.name.length > 9 ? `${node.name.slice(0, 8)}…` : node.name;
-        const labelY = y >= cy ? y + 20 : y - 13;
-        return (
-          <g key={index}>
-            <path
-              d={`M${cx} ${cy} Q ${(cx + x) / 2} ${(cy + y) / 2 - 12} ${x} ${y}`}
-              stroke={`url(#${id}-line)`}
-              strokeWidth="1.25"
-            />
-            <circle cx={x} cy={y} r="9" fill="var(--card)" stroke="var(--border)" />
-            <circle cx={x} cy={y} r="3.5" fill={nodeColor[node.state]} />
-            <text
-              x={x}
-              y={labelY}
-              textAnchor="middle"
-              fontSize="9"
-              fill="var(--muted-foreground)"
-            >
-              {label}
-            </text>
-          </g>
-        );
-      })}
-      <circle cx={cx} cy={cy} r="34" fill={`url(#${id}-hub)`} />
-      <rect
-        x={cx - 14}
-        y={cy - 14}
-        width="28"
-        height="28"
-        rx="8"
-        fill="var(--card)"
-        stroke="var(--primary)"
-        strokeOpacity="0.6"
-      />
-      <circle cx={cx} cy={cy} r="4" fill="var(--primary)" />
-    </svg>
-  );
-}
+
 export default function OverviewPage() {
+  const [wizardOpen, setWizardOpen] = useState(false);
   const connections = useQuery({
     queryKey: ['connections'],
     queryFn: () => api<Connection[]>('/connections'),
@@ -193,10 +88,16 @@ export default function OverviewPage() {
       <PageHeader
         title="概览"
         actions={
-          <Button render={<Link to="/connections" hash="connector-catalog" />}>
-            <Plus aria-hidden="true" />
-            添加连接
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" render={<Link to="/connections" hash="connector-catalog" />}>
+              <Plus aria-hidden="true" />
+              添加连接
+            </Button>
+            <Button type="button" onClick={() => setWizardOpen(true)}>
+              <Zap size={15} aria-hidden="true" />
+              30 秒接入
+            </Button>
+          </div>
         }
       />
       <QueryError
@@ -248,58 +149,8 @@ export default function OverviewPage() {
           </Link>
         </div>
       ) : null}
-      <SetupChecklist />
+      <SetupChecklist onQuickStart={() => setWizardOpen(true)} />
       <TopologyDashboard />
-      <div className="stat-tiles" aria-label="统计">
-        <StatTile
-          hero
-          icon={Network}
-          label="连接"
-          value={userConnections ? userConnections.length + shared.length : undefined}
-          detail={
-            userConnections
-              ? [
-                  `${userConnections.filter((c) => c.status === 'connected' && !c.deviceOffline).length + shared.filter((s) => s.status === 'connected').length} 个已连接`,
-                  shared.length ? `其中 ${shared.length} 个共享给我` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : undefined
-          }
-        >
-          {userConnections?.length ? (
-            <ConnectionMap
-              nodes={userConnections.map((c) => ({
-                name: c.name,
-                state:
-                  c.deviceOffline || c.status === 'error'
-                    ? 'error'
-                    : c.status === 'connected'
-                      ? 'ok'
-                      : 'idle',
-              }))}
-            />
-          ) : null}
-        </StatTile>
-        <StatTile
-          icon={Monitor}
-          label="设备在线"
-          value={devices.data ? activeDevices.length - offline.length : undefined}
-          detail={devices.data ? `共 ${activeDevices.length} 台` : undefined}
-        />
-        <StatTile
-          icon={Wrench}
-          label="工具"
-          value={tools.data ? tools.data.length - unavailableTools.length : undefined}
-          detail={
-            unavailableTools.length
-              ? `另有 ${unavailableTools.length} 个不可用`
-              : calls.data
-                ? `最近 ${calls.data.length} 次调用`
-                : undefined
-          }
-        />
-      </div>
       <div className="overview-lists">
         <Card className="panel">
           <div className="panel-heading">
@@ -366,12 +217,18 @@ export default function OverviewPage() {
                 icon={Network}
                 title="添加第一个连接"
                 action={
-                  <Button
-                    variant="outline"
-                    render={<Link to="/connections" hash="connector-catalog" />}
-                  >
-                    添加连接
-                  </Button>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button type="button" onClick={() => setWizardOpen(true)}>
+                      <Zap size={14} aria-hidden="true" />
+                      30 秒一键接入
+                    </Button>
+                    <Button
+                      variant="outline"
+                      render={<Link to="/connections" hash="connector-catalog" />}
+                    >
+                      添加连接
+                    </Button>
+                  </div>
                 }
               />
             )
@@ -420,6 +277,7 @@ export default function OverviewPage() {
           ) : null}
         </Card>
       </div>
+      <QuickStartWizard open={wizardOpen} onOpenChange={setWizardOpen} />
     </>
   );
 }

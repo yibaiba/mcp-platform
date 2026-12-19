@@ -13,6 +13,7 @@ import {
   Network,
   Sparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import { api, type Connection, type IncomingShare, type Profile } from '../../lib/api.js';
 import { useMe } from '../../lib/me.js';
@@ -21,6 +22,7 @@ import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Feedback } from '../../components/shared/Controls.js';
 import { setupSteps } from './GettingStarted.js';
+import { QuickStartWizard } from './QuickStartWizard.js';
 import {
   hasPendingSharedConnection,
   setupStatus,
@@ -38,9 +40,20 @@ const collapsedKey = 'mcp-platform:setup-collapsed';
  * - If any connection is broken, prioritizes fixing it first.
  * - When all 3 steps are done, collapses to a dismissible completion banner.
  */
-export function SetupChecklist() {
+export function SetupChecklist({ onQuickStart }: { onQuickStart?: () => void } = {}) {
   const me = useMe().data;
   const isAdmin = me?.role === 'admin';
+  const [localWizardOpen, setLocalWizardOpen] = useState(false);
+  const openQuickStart = () => {
+    if (onQuickStart) {
+      onQuickStart();
+    } else {
+      setLocalWizardOpen(true);
+    }
+  };
+  const fallbackWizard = onQuickStart ? null : (
+    <QuickStartWizard open={localWizardOpen} onOpenChange={setLocalWizardOpen} />
+  );
   const [dismissed, setDismissed] = useState(() => {
     try {
       return localStorage.getItem(dismissedKey) === '1';
@@ -161,30 +174,37 @@ export function SetupChecklist() {
 
   if (collapsed) {
     return (
-      <section className="setup" aria-label="上手流程">
-        <strong>
-          上手 {done}/{steps.length}
-        </strong>
-        <ol className="setup-steps" aria-hidden="true">
-          {steps.map((step, index) => (
-            <li key={step.title} className={complete[index] ? 'done' : undefined} />
-          ))}
-        </ol>
-        <span className="grow">下一步：{next.title}</span>
-        <Link to={next.to} hash={next.hash} className="setup-next">
-          {next.action} <ChevronRight size={14} aria-hidden="true" />
-        </Link>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => setCollapsedPersisted(false)}
-          aria-label="展开新手引导"
-        >
-          展开
-          <ChevronDown size={14} aria-hidden="true" />
-        </Button>
-      </section>
+      <>
+        <section className="setup" aria-label="上手流程">
+          <strong>
+            上手 {done}/{steps.length}
+          </strong>
+          <ol className="setup-steps" aria-hidden="true">
+            {steps.map((step, index) => (
+              <li key={step.title} className={complete[index] ? 'done' : undefined} />
+            ))}
+          </ol>
+          <span className="grow">下一步：{next.title}</span>
+          <Button type="button" size="sm" variant="outline" onClick={openQuickStart}>
+            <Zap size={13} aria-hidden="true" />
+            30 秒向导
+          </Button>
+          <Link to={next.to} hash={next.hash} className="setup-next">
+            {next.action} <ChevronRight size={14} aria-hidden="true" />
+          </Link>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setCollapsedPersisted(false)}
+            aria-label="展开新手引导"
+          >
+            展开
+            <ChevronDown size={14} aria-hidden="true" />
+          </Button>
+        </section>
+        {fallbackWizard}
+      </>
     );
   }
 
@@ -233,24 +253,31 @@ export function SetupChecklist() {
   ];
 
   return (
-    <Card className="panel padded space-y-4" aria-label="快速上手引导">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="m-0 text-base font-medium">快速上手 · 3 步把 MCP 接入你的 AI 客户端</h2>
-          <Badge variant="secondary">
-            已完成 {done}/{steps.length}
-          </Badge>
+    <>
+      <Card className="panel padded space-y-4" aria-label="快速上手引导">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="m-0 text-base font-medium">快速上手 · 3 步把 MCP 接入你的 AI 客户端</h2>
+            <Badge variant="secondary">
+              已完成 {done}/{steps.length}
+            </Badge>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" onClick={openQuickStart}>
+              <Zap size={14} aria-hidden="true" />
+              30 秒一键接入向导
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setCollapsedPersisted(true)}
+            >
+              收起
+              <ChevronUp size={14} aria-hidden="true" />
+            </Button>
+          </div>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => setCollapsedPersisted(true)}
-        >
-          收起
-          <ChevronUp size={14} aria-hidden="true" />
-        </Button>
-      </div>
 
       <ol className="m-0 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-3">
         {steps.map((step, index) => {
@@ -340,6 +367,8 @@ export function SetupChecklist() {
           </div>
         </div>
       ) : null}
-    </Card>
+      </Card>
+      {fallbackWizard}
+    </>
   );
 }

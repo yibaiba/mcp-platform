@@ -5,9 +5,10 @@ import { sectionFor, sections } from './navigation.js';
 import { useSlidingIndicator } from './useSlidingIndicator.js';
 
 export function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const current = sectionFor(pathname);
-  const indicator = useSlidingIndicator<HTMLElement>('a.active', current?.to);
+  const location = useRouterState({ select: (state) => state.location });
+  const current = sectionFor(location.pathname, location.search as Record<string, unknown>);
+  const activeKey = current ? `${current.to}:${current.search?.tab ?? ''}` : undefined;
+  const indicator = useSlidingIndicator<HTMLElement>('a.active', activeKey);
   const pendingReviews = useQuery({
     queryKey: ['pending-tool-reviews'],
     queryFn: () => api<PendingToolReview[]>('/tools/pending-reviews'),
@@ -45,17 +46,19 @@ export function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void })
       />
       {sections.map((section) => {
         const Icon = section.icon;
-        const active = current?.to === section.to;
-        const count =
-          section.to === '/tools'
-            ? reviewCount + guardrailCount
-            : section.to === '/'
-              ? totalAttention
-              : 0;
+        const sectionKey = `${section.to}:${section.search?.tab ?? ''}`;
+        const active = activeKey === sectionKey;
+        const isSecuritySection = section.to === '/tools' && section.search?.tab === 'guardrails';
+        const count = isSecuritySection
+          ? reviewCount + guardrailCount
+          : section.to === '/'
+            ? totalAttention
+            : 0;
         return (
           <Link
-            key={section.to}
+            key={sectionKey}
             to={section.to}
+            search={section.search ?? {}}
             onClick={onNavigate}
             className={active ? 'active' : undefined}
             aria-current={active ? 'page' : undefined}

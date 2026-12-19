@@ -13,6 +13,7 @@ import {
   ArrowUpCircle,
   BookOpen,
   Bot,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -29,6 +30,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { toast } from '../../components/shared/Toast.js';
 import { copyToClipboard } from '../../lib/clipboard.js';
@@ -77,7 +79,7 @@ import {
 import { SkillEditorDrawer } from './SkillEditorDrawer.js';
 import { SkillMarketPanel } from './SkillMarketPanel.js';
 import { SkillUpdateDialog } from './SkillUpdateDialog.js';
-import { MirrorStatusButton } from '../network/MirrorStatusButton.js';
+import type { MirrorStatus } from '../network/MirrorStatusButton.js';
 
 type SkillUpdateStatus = {
   skillId: string;
@@ -102,6 +104,11 @@ export default function SkillsPage() {
   const skills = useQuery({ queryKey: ['skills'], queryFn: () => api<Skill[]>('/skills') });
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: () => api<Profile[]>('/profiles') });
   const devices = useQuery({ queryKey: ['devices'], queryFn: () => api<Device[]>('/devices') });
+  const mirrorStatus = useQuery({
+    queryKey: ['network-mirror-status'],
+    queryFn: () => api<MirrorStatus>('/network/mirror-status'),
+    staleTime: 60_000,
+  });
 
   const [view, setView] = useState<'library' | 'market'>('library');
   const [marketRepoSeed, setMarketRepoSeed] = useState<string | undefined>();
@@ -346,6 +353,15 @@ export default function SkillsPage() {
     [devices.data],
   );
 
+  const mirrorActive = Boolean(
+    mirrorStatus.data && (mirrorStatus.data.activeCount > 0 || mirrorStatus.data.hasProxy),
+  );
+  const mirrorLabel = mirrorStatus.data?.activeLabels.length
+    ? `国内镜像加速 (${mirrorStatus.data.activeLabels.slice(0, 2).join('·')})`
+    : mirrorStatus.data?.hasProxy
+      ? '国内镜像加速（代理已开启）'
+      : '国内镜像加速';
+
   return (
     <>
       <PageHeader
@@ -353,10 +369,55 @@ export default function SkillsPage() {
         info="在线编写、版本管理、GitHub 差异更新或从开源市场批量导入 Skill；授权给 Agent 后自动通过 platform_skills_* 暴露给客户端。"
         actions={
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => openDrawer('import')}>
-              <Upload size={14} aria-hidden="true" />
-              导入 Skill
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button size="sm" variant="outline" />}
+                aria-label="更多 Skill 顶部操作"
+              >
+                更多
+                {updatesAvailableCount > 0 ? (
+                  <Badge variant="default" className="ml-0.5 h-4 px-1 text-[10px]">
+                    {updatesAvailableCount}
+                  </Badge>
+                ) : null}
+                <ChevronDown size={14} aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-52">
+                <DropdownMenuItem onClick={() => openDrawer('import')}>
+                  <Upload size={14} aria-hidden="true" />
+                  导入 Skill
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={checkUpdatesMutation.isPending || groups.length === 0}
+                  onClick={() => checkUpdatesMutation.mutate()}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={checkUpdatesMutation.isPending ? 'animate-spin' : undefined}
+                    aria-hidden="true"
+                  />
+                  <span className="grow">
+                    {checkUpdatesMutation.isPending ? '正在检查更新…' : '检查全部更新'}
+                  </span>
+                  {updatesAvailableCount > 0 ? (
+                    <Badge variant="default" className="text-[10px]">
+                      {updatesAvailableCount}
+                    </Badge>
+                  ) : null}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem render={<Link to="/network" />}>
+                  <Zap size={14} aria-hidden="true" />
+                  <span className="grow truncate">{mirrorLabel}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`size-1.5 shrink-0 rounded-full ${
+                      mirrorActive ? 'bg-emerald-500' : 'bg-muted-foreground/40'
+                    }`}
+                  />
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button size="sm" onClick={() => setEditorMode('create')}>
               <Plus size={14} aria-hidden="true" />
               新建 Skill
@@ -367,57 +428,31 @@ export default function SkillsPage() {
 
       <Feedback error={skills.error ?? profiles.error ?? devices.error} />
 
-      {/* Workspace Mode Tabs: My Skills vs Skill Market + Check All Updates + Mirror Status */}
+      {/* Workspace Mode Tabs: My Skills vs Skill Market */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="segmented !mb-0" role="tablist" aria-label="Skills 视图切换">
-            <Button
-              type="button"
-              role="tab"
-              aria-selected={view === 'library'}
-              size="sm"
-              variant={view === 'library' ? 'secondary' : 'ghost'}
-              onClick={() => setView('library')}
-            >
-              <BookOpen size={14} aria-hidden="true" />
-              我的 Skills ({groups.length})
-            </Button>
-            <Button
-              type="button"
-              role="tab"
-              aria-selected={view === 'market'}
-              size="sm"
-              variant={view === 'market' ? 'secondary' : 'ghost'}
-              onClick={() => setView('market')}
-            >
-              <Sparkles size={14} aria-hidden="true" />
-              Skill 市场
-            </Button>
-          </div>
-          {view === 'library' && groups.length > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={checkUpdatesMutation.isPending}
-              onClick={() => checkUpdatesMutation.mutate()}
-            >
-              <RefreshCw
-                size={13}
-                className={checkUpdatesMutation.isPending ? 'animate-spin' : undefined}
-                aria-hidden="true"
-              />
-              {checkUpdatesMutation.isPending ? '正在检查…' : '检查全部更新'}
-              {updatesAvailableCount > 0 ? (
-                <Badge variant="default" className="ml-1 text-[10px]">
-                  {updatesAvailableCount}
-                </Badge>
-              ) : null}
-            </Button>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          <MirrorStatusButton />
+        <div className="segmented !mb-0" role="tablist" aria-label="Skills 视图切换">
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={view === 'library'}
+            size="sm"
+            variant={view === 'library' ? 'secondary' : 'ghost'}
+            onClick={() => setView('library')}
+          >
+            <BookOpen size={14} aria-hidden="true" />
+            我的 Skills ({groups.length})
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={view === 'market'}
+            size="sm"
+            variant={view === 'market' ? 'secondary' : 'ghost'}
+            onClick={() => setView('market')}
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            Skill 市场
+          </Button>
         </div>
       </div>
 

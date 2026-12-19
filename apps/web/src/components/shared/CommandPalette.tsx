@@ -90,7 +90,7 @@ export function CommandPalette({
             group: '页面',
             label: section.label,
             icon: section.icon,
-            run: go(section.to),
+            run: go(section.to, section.search),
           },
         ];
       return tabs.map((tab) => ({
@@ -98,7 +98,7 @@ export function CommandPalette({
         group: '页面',
         label: tab.label === section.label ? section.label : `${section.label} · ${tab.label}`,
         icon: section.icon,
-        keywords: tab.to,
+        keywords: [tab.to, ...Object.values(tab.search ?? {})].join(' '),
         run: go(tab.to, tab.search),
       }));
     });
