@@ -2,7 +2,7 @@
   "name": "MCP Platform Connector",
   "slug": "mcplatform-connector",
   "identifier": "dev.mcplatform.connector",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "maintainer": "MCP Platform contributors",
   "homepage": "https://github.com/yibaiba/mcp-platform",
   "license": "Apache-2.0"
