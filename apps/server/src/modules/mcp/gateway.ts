@@ -42,6 +42,145 @@ type SseSession = {
 };
 const GATEWAY_IDLE_TTL_MS = 30 * 60_000;
 const GATEWAY_SWEEP_MS = 5 * 60_000;
+export const DEFAULT_UPSTREAM_LIST_TIMEOUT_MS = 10_000;
+
+export type UpstreamFault = {
+  upstreamId: string;
+  code: 'UPSTREAM_TIMEOUT' | 'UPSTREAM_FAILED';
+  error: unknown;
+};
+
+export type IsolatedAggregationResult<T> = {
+  items: T[];
+  faults: UpstreamFault[];
+};
+
+/**
+ * Multi-upstream aggregation helper for read-only MCP listing operations (`tools/list`,
+ * `resources/list`, `prompts/list`). Each upstream runs concurrently under its own timeout and
+ * fault boundary so a single slow, hung, or failing upstream never blocks or fails healthy
+ * upstreams on the same Agent profile. Never retries or replays invocations.
+ */
+export async function aggregateIsolatedUpstreams<T>(
+  upstreams: readonly {
+    id: string;
+    timeoutMs?: number;
+    run: (signal: AbortSignal) => Promise<readonly T[]>;
+  }[],
+  options?: {
+    defaultTimeoutMs?: number;
+    onFault?: (fault: UpstreamFault) => void;
+  },
+): Promise<IsolatedAggregationResult<T>> {
+  const defaultTimeoutMs = options?.defaultTimeoutMs ?? DEFAULT_UPSTREAM_LIST_TIMEOUT_MS;
+  const settled = await Promise.all(
+    upstreams.map(async (upstream) => {
+      const timeoutMs = upstream.timeoutMs ?? defaultTimeoutMs;
+      const controller = new AbortController();
+      let timedOut = false;
+      let timer: NodeJS.Timeout | undefined;
+      const timeoutError = new AppError(
+        'UPSTREAM_TIMEOUT',
+        `上游连接「${upstream.id}」列表响应超时（>${timeoutMs}ms）`,
+        504,
+      );
+      const timeoutPromise =
+        timeoutMs > 0 && Number.isFinite(timeoutMs)
+          ? new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                timedOut = true;
+                controller.abort(timeoutError);
+                reject(timeoutError);
+              }, timeoutMs);
+              timer.unref();
+            })
+          : undefined;
+      try {
+        const list = timeoutPromise
+          ? await Promise.race([upstream.run(controller.signal), timeoutPromise])
+          : await upstream.run(controller.signal);
+        return { items: [...list], fault: undefined };
+      } catch (error) {
+        const fault: UpstreamFault = {
+          upstreamId: upstream.id,
+          code: timedOut ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_FAILED',
+          error,
+        };
+        options?.onFault?.(fault);
+        return { items: [] as T[], fault };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }),
+  );
+  const items: T[] = [];
+  const faults: UpstreamFault[] = [];
+  for (const entry of settled) {
+    items.push(...entry.items);
+    if (entry.fault) faults.push(entry.fault);
+  }
+  return { items, faults };
+}
+
+function wrapWithUpstreamListIsolation(
+  deps: Omit<GatewayHandlers, 'subscriptions'> & {
+    connections: ConnectionService;
+    upstreamListTimeoutMs?: number;
+  },
+  subscriptions: ResourceSubscriptions,
+): GatewayHandlers {
+  const timeoutMs = deps.upstreamListTimeoutMs ?? DEFAULT_UPSTREAM_LIST_TIMEOUT_MS;
+  const withTimeout = <T>(fn: () => T): T =>
+    typeof deps.connections.withCatalogTimeout === 'function'
+      ? deps.connections.withCatalogTimeout(timeoutMs, fn)
+      : fn();
+
+  // Wrap only read-only catalog/list aggregation paths (`tools/list`, `resources/list`,
+  // `prompts/list`, `initialize` instructions). Tool execution (`invocations.dispatch`) is
+  // intentionally untouched so tool calls are never implicitly replayed.
+  const wrappedProfiles = new Proxy(deps.profiles, {
+    get(target, prop, receiver) {
+      if (prop === 'instructions') {
+        return (...args: Parameters<typeof target.instructions>) =>
+          withTimeout(() => target.instructions(...args));
+      }
+      if (prop === 'discovery') {
+        const discovery = target.discovery;
+        if (!discovery) return discovery;
+        return new Proxy(discovery, {
+          get(dTarget, dProp, dReceiver) {
+            if (dProp === 'exposed') {
+              return (...args: Parameters<typeof dTarget.exposed>) =>
+                withTimeout(() => dTarget.exposed(...args));
+            }
+            const value = Reflect.get(dTarget, dProp, dReceiver);
+            return typeof value === 'function' ? value.bind(dTarget) : value;
+          },
+        });
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
+  const wrappedContent = new Proxy(deps.content, {
+    get(target, prop, receiver) {
+      if (prop === 'catalog') {
+        return (...args: Parameters<typeof target.catalog>) =>
+          withTimeout(() => target.catalog(...args));
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
+  return {
+    ...deps,
+    profiles: wrappedProfiles,
+    content: wrappedContent,
+    subscriptions,
+  };
+}
 const listenRequest = z.object({
   method: z.literal('subscriptions/listen'),
   params: z.object({
@@ -63,10 +202,11 @@ export class Gateway {
   constructor(
     private readonly deps: Omit<GatewayHandlers, 'subscriptions'> & {
       connections: ConnectionService;
+      upstreamListTimeoutMs?: number;
     },
   ) {
     this.subscriptions = new ResourceSubscriptions(deps.content, deps.logger);
-    this.handlers = { ...deps, subscriptions: this.subscriptions };
+    this.handlers = wrapWithUpstreamListIsolation(deps, this.subscriptions);
     this.unwatch = deps.connections.watch((event) => this.notify(event));
     this.unwatchClosing = deps.connections.watchClosing((id) => this.connectionClosing(id));
     this.sweeper = setInterval(() => {
@@ -382,14 +522,18 @@ export class Gateway {
         event.sessionId !== `gateway:${session.principal.credentialId}:${session.channel}`
       )
         continue;
-      if (!(await this.visible(session.principal, event))) continue;
-      const { method, params } = event.notification;
-      if (method === 'notifications/resources/updated') {
-        if (typeof params?.uri !== 'string') continue;
-        const uri = scopedUri(event.connectionId, params.uri);
-        if (this.subscriptions.has(session.channel, uri))
-          await session.server.sendResourceUpdated({ uri });
-      } else await session.server.notification({ method });
+      try {
+        if (!(await this.visible(session.principal, event))) continue;
+        const { method, params } = event.notification;
+        if (method === 'notifications/resources/updated') {
+          if (typeof params?.uri !== 'string') continue;
+          const uri = scopedUri(event.connectionId, params.uri);
+          if (this.subscriptions.has(session.channel, uri))
+            await session.server.sendResourceUpdated({ uri });
+        } else await session.server.notification({ method });
+      } catch {
+        this.deps.logger.report('GATEWAY_NOTIFICATION_FAILED', session.principal.ownerId);
+      }
     }
     for (const entry of this.modern.values()) {
       if (
@@ -398,14 +542,18 @@ export class Gateway {
           `gateway:${entry.principal.credentialId}:modern:${entry.principal.credentialId}`
       )
         continue;
-      if (!(await this.visible(entry.principal, event))) continue;
-      const { method, params } = event.notification;
-      if (method === 'notifications/tools/list_changed') entry.handler.notify.toolsChanged();
-      if (method === 'notifications/prompts/list_changed') entry.handler.notify.promptsChanged();
-      if (method === 'notifications/resources/list_changed')
-        entry.handler.notify.resourcesChanged();
-      if (method === 'notifications/resources/updated' && typeof params?.uri === 'string')
-        entry.handler.notify.resourceUpdated(scopedUri(event.connectionId, params.uri));
+      try {
+        if (!(await this.visible(entry.principal, event))) continue;
+        const { method, params } = event.notification;
+        if (method === 'notifications/tools/list_changed') entry.handler.notify.toolsChanged();
+        if (method === 'notifications/prompts/list_changed') entry.handler.notify.promptsChanged();
+        if (method === 'notifications/resources/list_changed')
+          entry.handler.notify.resourcesChanged();
+        if (method === 'notifications/resources/updated' && typeof params?.uri === 'string')
+          entry.handler.notify.resourceUpdated(scopedUri(event.connectionId, params.uri));
+      } catch {
+        this.deps.logger.report('GATEWAY_NOTIFICATION_FAILED', entry.principal.ownerId);
+      }
     }
   }
   private async visible(principal: Principal, event: ConnectionEvent) {
@@ -473,9 +621,13 @@ export class Gateway {
   async permissionsChanged(profileId: string) {
     for (const session of [...this.sessions.values(), ...this.sseSessions.values()]) {
       if (session.principal.profileId !== profileId) continue;
-      await session.server.notification({ method: 'notifications/tools/list_changed' });
-      await session.server.notification({ method: 'notifications/prompts/list_changed' });
-      await session.server.notification({ method: 'notifications/resources/list_changed' });
+      try {
+        await session.server.notification({ method: 'notifications/tools/list_changed' });
+        await session.server.notification({ method: 'notifications/prompts/list_changed' });
+        await session.server.notification({ method: 'notifications/resources/list_changed' });
+      } catch {
+        this.deps.logger.report('GATEWAY_NOTIFICATION_FAILED', session.principal.ownerId);
+      }
     }
     for (const entry of this.modern.values()) {
       if (entry.principal.profileId !== profileId) continue;

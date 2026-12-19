@@ -18,7 +18,7 @@ import { allowPrivateGeneralEgress, assertSafeOutboundUrl } from '../../shared/s
 import { type ConnectionInput } from '@platform/contracts';
 import type { OAuthClientProvider } from '@platform/mcp';
 import type { ConnectionAdapter, ConnectionContext } from './adapter.js';
-import { observeStdioStderr } from './stdioDiagnostics.js';
+import { connectionStderr, observeStdioStderr } from './stdioDiagnostics.js';
 import { redactConnectionText } from './connectionDiagnostics.js';
 import { awaitConnection } from './awaitConnection.js';
 import { SshStdioTransport } from './sshStdioTransport.js';
@@ -112,6 +112,9 @@ function createSession(input: {
       ? observeStdioStderr(transport.stderr, {
           redact: (message) => redactConnectionText(message, config),
           log: input.effects.logStderr,
+          onLine: (text, meta) => {
+            connectionStderr.record(input.context.id, text, { truncated: meta.truncated });
+          },
         })
       : (error: unknown) => error;
   let active = false;

@@ -45,8 +45,9 @@ type Service struct {
 	onchange       func()
 	subscribers    map[uint64]func()
 	nextSubscriber uint64
-	workers        sync.WaitGroup
-	active         map[string]context.CancelFunc
+	workers         sync.WaitGroup
+	active          map[string]context.CancelFunc
+	takeoverWriteFn func(path string, data []byte, mode os.FileMode) error
 }
 
 func New(ctx context.Context, options Options) (*Service, error) {
@@ -283,6 +284,9 @@ func (s *Service) Execute(ctx context.Context, request model.Request, remote boo
 	}
 	if strings.HasPrefix(request.Action, "update.") {
 		return s.updateRequest(ctx, request, remote)
+	}
+	if strings.HasPrefix(request.Action, "takeover.") {
+		return s.takeoverRequest(ctx, request, remote)
 	}
 	s.mu.Lock()
 	defer func() {

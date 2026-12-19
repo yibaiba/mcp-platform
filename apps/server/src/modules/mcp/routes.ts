@@ -8,6 +8,9 @@ export function connectionRoutes(service: ConnectionService, changed: () => Prom
   const app = new Hono<ApiEnv>();
   app.get('/', async (c) => c.json(await service.list(owner(c))));
   app.get('/:id', async (c) => c.json(await service.get(owner(c), paramId(c))));
+  app.get('/:id/diagnostics', async (c) =>
+    c.json(await service.diagnostics(owner(c), paramId(c))),
+  );
   app.get('/:id/key-values', async (c) => c.json(await service.keyValues(owner(c), paramId(c))));
   app.post('/', async (c) => c.json(await service.create(owner(c), await c.req.json()), 201));
   app.post('/:id/discover', async (c) =>

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { indexLibrary, libraryConflict } from '../library/indexStore.js';
 import type { DiagnosticLogger } from '../activity/systemLogger.js';
 import { activeUser } from '../users/userAccess.js';
@@ -17,7 +18,8 @@ import {
 import type { McpNotification } from '@platform/mcp';
 import { type Vault } from '../../shared/crypto.js';
 import { AppError, errorMessage, requireValue } from '../../shared/errors.js';
-import { redactConnectionError } from './connectionDiagnostics.js';
+import { redactConnectionError, redactConnectionText } from './connectionDiagnostics.js';
+import { connectionStderr } from './stdioDiagnostics.js';
 import type { DeviceService } from '../devices/deviceService.js';
 import type { AdapterFactory, ConnectionContext } from './adapter.js';
 import { ConnectionRuntime } from './connectionRuntime.js';
@@ -48,6 +50,17 @@ export type ConnectionEvent = {
 };
 export { toolId } from './catalogRepository.js';
 export type ConnectionUnavailable = { connectionId: string; code: string; message: string };
+export type ConnectionDiagnostics = {
+  connectionId: string;
+  status: string;
+  idleSleepMs: number | null;
+  recovery: { sessionId: string; attempts?: number; nextAttemptAt?: string | null }[];
+  stderrTail: string;
+  truncated: boolean;
+  updatedAt: string | null;
+};
+export const DEFAULT_CATALOG_UPSTREAM_TIMEOUT_MS = 10_000;
+const catalogTimeoutScope = new AsyncLocalStorage<number>();
 export class ConnectionService {
   private readonly lifecycle: SessionLifecycle;
   private readonly catalogs: CatalogRepository;
@@ -76,6 +89,8 @@ export class ConnectionService {
       shares: ShareService;
       /** Read on every check so the deployment switch is authoritative for existing rows too. */
       hostStdio?: () => boolean;
+      /** Per-upstream timeout used during multi-upstream catalog aggregation (tools/resources/prompts list). */
+      catalogTimeoutMs?: number;
     },
   ) {
     this.bindings = new BindingService(deps);
@@ -501,6 +516,34 @@ export class ConnectionService {
   async get(ownerId: string, id: string) {
     return this.formatConnection(ownerId, await this.owned(ownerId, id));
   }
+  async diagnostics(ownerId: string, id: string): Promise<ConnectionDiagnostics> {
+    const row = await this.owned(ownerId, id);
+    const value = this.deps.vault.open<ConnectionInput>(row.config, `${ownerId}:${row.id}`);
+    const status =
+      row.status === 'connected'
+        ? await this.runtime.status((await this.context(ownerId, row.id)).runtimeKey!)
+        : row.status;
+    const stderr = connectionStderr.snapshot(row.id);
+    const stderrTail = stderr.stderrTail ? redactConnectionText(stderr.stderrTail, value) : '';
+    const recovery = this.lifecycle.recovery(row.id, ownerId).map((entry) => ({
+      sessionId: entry.sessionId ?? 'default',
+      attempts: entry.attempts,
+      nextAttemptAt: entry.nextAt ?? null,
+    }));
+    return {
+      connectionId: row.id,
+      status,
+      idleSleepMs: value.lifecycle?.idleTimeoutMs ?? null,
+      recovery,
+      stderrTail,
+      truncated: stderr.truncated,
+      updatedAt: stderr.updatedAt,
+    };
+  }
+  /** Runs a catalog aggregation action with a bounded per-upstream timeout in AsyncLocalStorage. */
+  withCatalogTimeout<T>(timeoutMs: number, action: () => T): T {
+    return catalogTimeoutScope.run(timeoutMs, action);
+  }
   async list(ownerId: string) {
     const rows = await this.deps.db
       .select()
@@ -735,7 +778,8 @@ export class ConnectionService {
     await this.discoverContext(context);
     return this.bindings.snapshot(context);
   }
-  async catalogForAccess(ownerId: string, id: string) {
+  async catalogForAccess(ownerId: string, id: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const context = await this.context(ownerId, id);
     const snapshot = await this.bindings.snapshot(context);
     const row = await this.accessible(ownerId, id);
@@ -744,14 +788,22 @@ export class ConnectionService {
       return snapshot;
     if (snapshot && (await this.runtime.status(context.runtimeKey!)) === 'connected')
       return snapshot;
-    await this.wake(ownerId, id);
+    await this.wake(ownerId, id, signal);
     return this.bindings.snapshot(context);
   }
   /**
-   * Catalog for one connection that never fails the caller: a broken upstream or offline device
-   * falls back to the cached snapshot and reports why, so one connection cannot take down an Agent.
+   * Catalog for one connection that never fails the caller: a slow, hung, broken upstream or
+   * offline device is bounded by a per-upstream timeout, falls back to the cached snapshot, and
+   * reports why, so one connection cannot block or take down healthy upstreams on the same Agent.
    */
-  async catalogOrUnavailable(ownerId: string, id: string) {
+  async catalogOrUnavailable(
+    ownerId: string,
+    id: string,
+    options?: { timeoutMs?: number },
+  ): Promise<{
+    snapshot: Awaited<ReturnType<ConnectionService['snapshot']>>;
+    unavailable?: ConnectionUnavailable;
+  }> {
     const row = await this.accessible(ownerId, id);
     // An offline connector cannot answer; do not spend a wake attempt finding that out.
     if (row.status !== 'stopped' && row.deviceId && !this.deps.devices.online(row.deviceId))
@@ -759,18 +811,48 @@ export class ConnectionService {
         snapshot: await this.snapshot(ownerId, id).catch(() => undefined),
         unavailable: await this.unavailable(ownerId, id),
       };
+    const timeoutMs =
+      options?.timeoutMs ??
+      catalogTimeoutScope.getStore() ??
+      this.deps.catalogTimeoutMs ??
+      DEFAULT_CATALOG_UPSTREAM_TIMEOUT_MS;
+    const timeoutAbort = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const timeoutError = new AppError(
+      'UPSTREAM_TIMEOUT',
+      `上游连接响应超时（>${timeoutMs}ms），已跳过以隔离故障`,
+      504,
+    );
+    const timeoutPromise =
+      timeoutMs > 0 && Number.isFinite(timeoutMs)
+        ? new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              timeoutAbort.abort(timeoutError);
+              reject(timeoutError);
+            }, timeoutMs);
+            timer.unref();
+          })
+        : undefined;
     try {
-      const snapshot = await this.catalogForAccess(ownerId, id);
-      // Another identity's runtime may have just failed while this one still looks connected:
-      // confirm against the upstream once, so every page agrees with the connection status.
-      if (row.status === 'error') await this.discover(ownerId, id);
-      return { snapshot: row.status === 'error' ? await this.snapshot(ownerId, id) : snapshot };
+      const work = async () => {
+        const snapshot = await this.catalogForAccess(ownerId, id, timeoutAbort.signal);
+        // Another identity's runtime may have just failed while this one still looks connected:
+        // confirm against the upstream once, so every page agrees with the connection status.
+        if (row.status === 'error') await this.discover(ownerId, id, timeoutAbort.signal);
+        return { snapshot: row.status === 'error' ? await this.snapshot(ownerId, id) : snapshot };
+      };
+      return timeoutPromise ? await Promise.race([work(), timeoutPromise]) : await work();
     } catch (error) {
-      if (!(error instanceof AppError)) throw error;
-      const unavailable = await this.unavailable(ownerId, id, error);
+      const normalized =
+        error instanceof AppError
+          ? error
+          : new AppError('CONNECTION_FAILED', errorMessage(error), 502);
+      const unavailable = await this.unavailable(ownerId, id, normalized);
       this.deps.logger.report(`CATALOG_DEGRADED_${unavailable.code}`, ownerId);
       const snapshot = await this.snapshot(ownerId, id).catch(() => undefined);
       return { snapshot, unavailable };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   /** Readable reason and next step for a connection whose tools cannot run right now. */
@@ -904,12 +986,29 @@ export class ConnectionService {
     await this.deps.db.delete(catalogSnapshots).where(eq(catalogSnapshots.connectionId, id));
     return { id, revision: row.revision + 1 };
   }
-  async wake(ownerId: string, id: string) {
+  async wake(ownerId: string, id: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const context = await this.context(ownerId, id);
     const key = context.runtimeKey!;
     const previous = this.waking.get(key);
-    if (previous) return previous;
-    const waking = this.discoverContext(context);
+    if (previous) {
+      if (!signal) return previous;
+      return new Promise<Awaited<ReturnType<ConnectionService['discover']>>>((resolve, reject) => {
+        const onAbort = () => reject(signal.reason ?? new Error('唤醒已取消'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        previous.then(
+          (result) => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(result);
+          },
+          (error: unknown) => {
+            signal.removeEventListener('abort', onAbort);
+            reject(error);
+          },
+        );
+      });
+    }
+    const waking = this.discoverContext(context, signal);
     this.waking.set(key, waking);
     try {
       return await waking;
@@ -956,6 +1055,7 @@ export class ConnectionService {
   }
   async remove(ownerId: string, id: string) {
     await this.close(ownerId, id);
+    connectionStderr.clear(id);
     await this.deps.db
       .delete(connections)
       .where(and(eq(connections.id, id), eq(connections.ownerId, ownerId)));

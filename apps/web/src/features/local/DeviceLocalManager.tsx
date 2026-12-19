@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { api, json } from '../../lib/api.js';
+import { ClientTakeoverPanel } from './ClientTakeoverPanel.js';
 import { LocalManager } from './LocalManager.js';
 import { operationResult, type ManagementApi } from './api.js';
 export default function DeviceLocalManager({ deviceId }: { deviceId: string }) {
@@ -39,5 +40,10 @@ export default function DeviceLocalManager({ deviceId }: { deviceId: string }) {
     }),
     [deviceId],
   );
-  return <LocalManager api={management} />;
+  return (
+    <>
+      <ClientTakeoverPanel deviceId={deviceId} />
+      <LocalManager api={management} />
+    </>
+  );
 }
