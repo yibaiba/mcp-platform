@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   statSync,
+  unlinkSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -134,8 +135,16 @@ const defaultRunner: CommandRunner = async (command, args, options) => {
         } catch {
           // Ignore double close.
         }
-        if (err) rejectPromise(err);
-        else resolvePromise({ stdout: '', stderr });
+        if (err) {
+          try {
+            unlinkSync(options.outputFile!);
+          } catch {
+            // Best-effort cleanup of incomplete dump file.
+          }
+          rejectPromise(err);
+        } else {
+          resolvePromise({ stdout: '', stderr });
+        }
       };
       const timer = setTimeout(() => {
         child.kill('SIGKILL');
@@ -145,7 +154,7 @@ const defaultRunner: CommandRunner = async (command, args, options) => {
         if (stderr.length < 32_768) stderr += chunk.toString('utf8');
       });
       child.once('error', (error) => finish(error));
-      child.once('exit', (code, signal) => {
+      child.once('close', (code, signal) => {
         if (code === 0) finish();
         else {
           const detail = stderr.trim() || `exit code ${code ?? 'null'} (signal ${signal ?? 'none'})`;
@@ -176,14 +185,22 @@ export function parseAppliedMigrationCount(stdout: string): number | null {
   return null;
 }
 
+function safeCliToken(value: string): string {
+  return /^[a-zA-Z0-9_.-]+$/.test(value) ? value : JSON.stringify(value);
+}
+
 export function buildRestoreHint(
   backupPath: string | null,
   pgContainer?: string,
+  db?: { username?: string; database?: string },
 ): string | null {
   if (!backupPath) return null;
   const dumpFile = join(backupPath, 'database.dump');
-  if (pgContainer && STRICT_CONTAINER_NAME.test(pgContainer)) {
-    return `docker exec -i ${pgContainer} pg_restore --clean --if-exists --username platform --dbname platform < "${dumpFile}"`;
+  const container = pgContainer?.trim();
+  if (container && STRICT_CONTAINER_NAME.test(container)) {
+    const user = safeCliToken(db?.username?.trim() || 'platform');
+    const database = safeCliToken(db?.database?.trim() || 'platform');
+    return `docker exec -i ${container} pg_restore --clean --if-exists --username ${user} --dbname ${database} < "${dumpFile}"`;
   }
   return `pg_restore --clean --if-exists --dbname "$DATABASE_URL" "${dumpFile}"`;
 }
@@ -248,6 +265,13 @@ export class SelfUpdateService {
       throw new AppError(
         'SELF_UPDATE_DOCKER_UNSUPPORTED',
         'Docker 容器模式不支持在容器内覆盖镜像，请在宿主机使用 docker compose pull && docker compose up -d 升级',
+        400,
+      );
+    }
+    if (!existsSync(join(this.deps.root, '.git'))) {
+      throw new AppError(
+        'SELF_UPDATE_GIT_MISSING',
+        '当前源码目录缺少 .git 仓库，无法执行在线版本切换；请通过 git clone 部署或先初始化并关联 origin 远程仓库',
         400,
       );
     }
@@ -465,7 +489,17 @@ export class SelfUpdateService {
         };
       }
       if (job.action === 'rollback' || afterSchema?.schemaAhead) {
-        job.restoreHint = buildRestoreHint(job.backupPath, this.deps.pgContainer);
+        let dbInfo: { username?: string; database?: string } | undefined;
+        const rawDbUrl = this.deps.databaseUrl ?? process.env.DATABASE_URL;
+        if (rawDbUrl) {
+          try {
+            const parsed = sanitizeDatabaseUrl(rawDbUrl);
+            dbInfo = { username: parsed.username, database: parsed.database };
+          } catch {
+            // Fall back to default token when DATABASE_URL is absent or malformed.
+          }
+        }
+        job.restoreHint = buildRestoreHint(job.backupPath, this.deps.pgContainer, dbInfo);
       }
 
       job.phase = 'need_restart';

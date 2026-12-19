@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
@@ -160,6 +160,7 @@ describe('SelfUpdateService', () => {
   test('executes native backup -> fetch -> checkout -> install -> build -> migrate sequentially and enforces mutex', async () => {
     const tempRoot = mkdtempSync(join(tmpdir(), 'mcp-selfupdate-'));
     try {
+      mkdirSync(join(tempRoot, '.git'));
       writeFileSync(join(tempRoot, '.env'), 'PORT=4300\n');
       const dataDir = join(tempRoot, '.data');
       const calls: { command: string; args: string[]; pgPassword?: string }[] = [];
@@ -477,6 +478,7 @@ describe('SelfUpdateService containerized pg_dump backup', () => {
   test('uses docker exec -e PGPASSWORD without leaking credentials in argv and streams to outputFile', async () => {
     const tempRoot = mkdtempSync(join(tmpdir(), 'mcp-selfupdate-pgc-'));
     try {
+      mkdirSync(join(tempRoot, '.git'));
       const calls: {
         command: string;
         args: string[];
@@ -523,15 +525,33 @@ describe('SelfUpdateService containerized pg_dump backup', () => {
       expect(calls[0]?.args.join(' ')).not.toContain('container-secret-val');
       expect(calls[0]?.pgPassword).toBe('container-secret-val');
       expect(calls[0]?.outputFile).toContain('database.dump');
-      expect(svc.job()?.restoreHint).toContain('docker exec -i mcp-platform-pg pg_restore');
+      expect(svc.job()?.restoreHint).toContain(
+        'docker exec -i mcp-platform-pg pg_restore --clean --if-exists --username platform --dbname mcp_db',
+      );
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }
   });
 
-  test('rejects invalid container names during backup', async () => {
+  test('rejects invalid container names during backup and rejects missing .git upfront', async () => {
+    const noGitRoot = mkdtempSync(join(tmpdir(), 'mcp-selfupdate-nogit-'));
+    try {
+      const noGitSvc = new SelfUpdateService({
+        root: noGitRoot,
+        enabled: true,
+        deployMode: 'source',
+        run: async () => ({ stdout: '', stderr: '' }),
+      });
+      expect(() =>
+        noGitSvc.start({ action: 'update', targetVersion: 'v0.4.4', allowedTags: ['v0.4.4'] }),
+      ).toThrow(/\.git/);
+    } finally {
+      rmSync(noGitRoot, { recursive: true, force: true });
+    }
+
     const tempRoot = mkdtempSync(join(tmpdir(), 'mcp-selfupdate-badc-'));
     try {
+      mkdirSync(join(tempRoot, '.git'));
       const svc = new SelfUpdateService({
         root: tempRoot,
         dataDir: join(tempRoot, '.data'),
