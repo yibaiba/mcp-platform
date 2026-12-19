@@ -72,7 +72,7 @@ func manage(ctx context.Context, options managementOptions) error {
 	}()
 	if offline {
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			return nil
 		case err := <-done:
 			return err

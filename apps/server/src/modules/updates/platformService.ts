@@ -67,6 +67,25 @@ export class PlatformUpdateService {
     return this.status();
   }
 
+  /** Redacted view for non-admin users and CLI tokens (hides operational paths, DB schema diagnostics, and self-update jobs). */
+  async publicStatus(): Promise<{
+    build: BuildInfo;
+    scheduled: boolean;
+    nextCheckAt: Date | null | undefined;
+    stale: boolean;
+    result: Record<string, unknown> | null;
+  }> {
+    const full = await this.status();
+    const { rollbackVersions: _rb, ...publicResult } = full.result ?? {};
+    return {
+      build: full.build,
+      scheduled: full.scheduled,
+      nextCheckAt: full.nextCheckAt,
+      stale: full.stale,
+      result: full.result ? publicResult : null,
+    };
+  }
+
   async status(): Promise<{
     build: BuildInfo;
     scheduled: boolean;

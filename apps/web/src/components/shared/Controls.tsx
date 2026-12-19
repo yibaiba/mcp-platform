@@ -134,6 +134,35 @@ function EmptyArt({ icon: Icon }: { icon: LucideIcon }) {
     </div>
   );
 }
+function formatErrorMessage(error: Error): string {
+  const issues = (error as { issues?: { message?: string }[] }).issues;
+  if (Array.isArray(issues) && issues.length > 0) {
+    const messages = issues
+      .map((issue) => issue?.message?.trim())
+      .filter((msg): msg is string => Boolean(msg));
+    if (messages.length > 0) return messages.join('；');
+  }
+  const raw = error.message?.trim() ?? '';
+  if (raw.startsWith('[') && raw.endsWith(']')) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const messages = parsed
+          .map((item) =>
+            item && typeof item === 'object' && 'message' in item && typeof item.message === 'string'
+              ? item.message.trim()
+              : '',
+          )
+          .filter(Boolean);
+        if (messages.length > 0) return messages.join('；');
+      }
+    } catch {
+      // Fall through to raw message.
+    }
+  }
+  return raw || '操作失败';
+}
+
 /** Error block: the original message plus an optional retry that re-runs the request. */
 export function ErrorState({
   error,
@@ -149,7 +178,7 @@ export function ErrorState({
     <div className="error error-state" role="alert">
       <div className="min-w-0">
         {title ? <strong>{title}</strong> : null}
-        <span>{error.message}</span>
+        <span>{formatErrorMessage(error)}</span>
       </div>
       {onRetry ? (
         <Button type="button" variant="outline" size="sm" onClick={() => void onRetry()}>

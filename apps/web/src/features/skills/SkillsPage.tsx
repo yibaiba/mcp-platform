@@ -143,16 +143,16 @@ export default function SkillsPage() {
     });
   }, [list]);
 
-  // Auto-select first skill when list loads or current selection was deleted
+  // Auto-select first skill when list loads or current selection was deleted (wait if refetching a newly saved version)
   useEffect(() => {
     if (!list.length) {
-      setSelectedId(undefined);
+      if (!skills.isFetching) setSelectedId(undefined);
       return;
     }
-    if (!selectedId || !list.some((s) => s.id === selectedId)) {
+    if (!selectedId || (!skills.isFetching && !list.some((s) => s.id === selectedId))) {
       setSelectedId(list[0]!.id);
     }
-  }, [list, selectedId]);
+  }, [list, selectedId, skills.isFetching]);
 
   const detailQuery = useQuery({
     queryKey: ['skill-detail', selectedId],
@@ -767,8 +767,12 @@ export default function SkillsPage() {
                       size="sm"
                       variant="ghost"
                       onClick={async () => {
-                        await copyToClipboard(activeFile.text);
-                        toast.success(`已复制 ${activeFile.path}`);
+                        try {
+                          await copyToClipboard(activeFile.text);
+                          toast.success(`已复制 ${activeFile.path}`);
+                        } catch {
+                          toast.error('复制失败，请手动选中文本复制');
+                        }
                       }}
                     >
                       <Copy size={13} aria-hidden="true" />

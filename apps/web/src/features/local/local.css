@@ -513,4 +513,9 @@ body:has(.local-shell) {
     margin-bottom: 16px;
     flex-wrap: wrap;
   }
+  .local-version-popover {
+    left: 0;
+    right: auto;
+    width: min(320px, calc(100vw - 24px));
+  }
 }

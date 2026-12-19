@@ -43,8 +43,8 @@ export function DesktopDownloadActions({ compact = false }: { compact?: boolean 
   const browserOs = detectBrowserOs();
   const desktopItems = desktopAssets.data?.items ?? [];
   const recommendedDesktop =
-    desktopItems.find((item) => item.os === browserOs && item.kind === 'binary') ??
     desktopItems.find((item) => item.os === browserOs && item.kind === 'installer') ??
+    desktopItems.find((item) => item.os === browserOs && item.kind === 'binary') ??
     desktopItems[0];
 
   return (
@@ -54,10 +54,13 @@ export function DesktopDownloadActions({ compact = false }: { compact?: boolean 
         {recommendedDesktop ? (
           <Button
             size="sm"
+            className="h-auto max-w-full whitespace-normal py-2 text-left"
             render={
               <a href={recommendedDesktop.url} download={recommendedDesktop.filename}>
-                <Download size={14} aria-hidden="true" />
-                从当前平台下载（{recommendedDesktop.label} · {formatSizeMb(recommendedDesktop.size)}）
+                <Download size={14} className="shrink-0" aria-hidden="true" />
+                <span className="break-words">
+                  从当前平台下载（{recommendedDesktop.label} · {formatSizeMb(recommendedDesktop.size)}）
+                </span>
               </a>
             }
           />

@@ -53,7 +53,7 @@ export default function ArtifactsPage() {
   return (
     <>
       <PageHeader
-        title="Agent"
+        title="文件与产物"
         info="使用文件 ID 传递文件，上传与接收均校验 SHA-256。"
         actions={
           <>

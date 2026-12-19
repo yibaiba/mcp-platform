@@ -1,0 +1,3 @@
+# Preserve LF line endings for SQL migrations (keeps SHA-256 hashes stable across Windows/macOS/Linux) and shell scripts
+*.sql text eol=lf
+*.sh text eol=lf

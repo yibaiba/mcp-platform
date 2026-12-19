@@ -130,7 +130,7 @@ export function dockerUpgradeCommand(version?: string) {
 }
 
 export function sourceUpgradeCommand(tag: string) {
-  return `git fetch --tags && git checkout --detach ${tag} && pnpm install --frozen-lockfile && pnpm build && pnpm db:migrate`;
+  return `git fetch --tags && git checkout --detach ${tag} && pnpm install --frozen-lockfile && PLATFORM_RELEASE_TAG=${tag} pnpm build && pnpm db:migrate`;
 }
 
 export function SelfUpdatePanelBody({
@@ -148,6 +148,19 @@ export function SelfUpdatePanelBody({
   const [restarting, setRestarting] = useState(false);
   const [restartSeconds, setRestartSeconds] = useState(0);
   const [polling, setPolling] = useState(false);
+  const mountedRef = useRef(true);
+  const tickRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (tickRef.current !== null) {
+        window.clearInterval(tickRef.current);
+        tickRef.current = null;
+      }
+    };
+  }, []);
 
   const initialJob = info.selfUpdate ?? null;
   const shouldPollJob = polling || Boolean(initialJob && ACTIVE_PHASES.has(initialJob.phase));
@@ -166,10 +179,14 @@ export function SelfUpdatePanelBody({
     },
   });
 
-  const job = jobQuery.data?.job ?? initialJob;
+  const job = shouldPollJob ? (jobQuery.data?.job ?? initialJob) : initialJob;
   const isRunning = Boolean(job && ACTIVE_PHASES.has(job.phase));
-  const deployMode = jobQuery.data?.deployMode ?? info.deployMode ?? 'docker';
-  const selfUpdateEnabled = jobQuery.data?.selfUpdateEnabled ?? Boolean(info.selfUpdateEnabled);
+  const deployMode = shouldPollJob
+    ? (jobQuery.data?.deployMode ?? info.deployMode ?? 'docker')
+    : (info.deployMode ?? 'docker');
+  const selfUpdateEnabled = shouldPollJob
+    ? (jobQuery.data?.selfUpdateEnabled ?? Boolean(info.selfUpdateEnabled))
+    : Boolean(info.selfUpdateEnabled);
   const latestRelease = info.result?.release;
   const hasUpdate = info.result?.state === 'available';
   const rollbackVersions = info.rollbackVersions ?? [];
@@ -234,36 +251,62 @@ export function SelfUpdatePanelBody({
   async function handleRestart() {
     setRestarting(true);
     setRestartSeconds(1);
+    let previousBootId: string | undefined;
+    try {
+      const pre = await fetch('/health', { cache: 'no-store' });
+      if (pre.ok && pre.headers.get('content-type')?.includes('application/json')) {
+        const body = (await pre.json()) as { bootId?: string };
+        if (typeof body.bootId === 'string') previousBootId = body.bootId;
+      }
+    } catch {
+      // Proceed even if pre-check fails.
+    }
     try {
       await api('/admin/platform-update/restart', { method: 'POST' });
     } catch (err) {
-      setRestarting(false);
-      setRestartSeconds(0);
+      if (mountedRef.current) {
+        setRestarting(false);
+        setRestartSeconds(0);
+      }
       toast.error(err instanceof Error ? err.message : '重启请求失败');
       return;
     }
 
     const startedAt = Date.now();
-    const tick = window.setInterval(() => {
+    if (tickRef.current !== null) window.clearInterval(tickRef.current);
+    tickRef.current = window.setInterval(() => {
+      if (!mountedRef.current) return;
       setRestartSeconds(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
     }, 1000);
 
-    // Wait 1.5s for graceful shutdown to begin, then poll /health until the supervisor brings it back.
+    // Wait 1.5s for graceful shutdown to begin, then poll /health until a new bootId (or post-downtime recovery) responds.
     await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    let sawDown = false;
     let recovered = false;
     for (let attempt = 0; attempt < 45; attempt++) {
+      if (!mountedRef.current) break;
       try {
         const res = await fetch('/health', { cache: 'no-store' });
-        if (res.ok) {
-          recovered = true;
-          break;
+        if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
+          const body = (await res.json()) as { status?: string; bootId?: string };
+          const bootChanged = Boolean(previousBootId && body.bootId && body.bootId !== previousBootId);
+          if (body.status === 'ok' && (bootChanged || sawDown)) {
+            recovered = true;
+            break;
+          }
+        } else {
+          sawDown = true;
         }
       } catch {
-        // Expected while server is restarting.
+        sawDown = true;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 2000));
     }
-    window.clearInterval(tick);
+    if (tickRef.current !== null) {
+      window.clearInterval(tickRef.current);
+      tickRef.current = null;
+    }
+    if (!mountedRef.current) return;
     if (recovered) {
       toast.success('服务已重启完成，正在刷新页面…');
       window.location.reload();
@@ -766,7 +809,7 @@ export function VersionBadge({ admin, info }: { admin: boolean; info?: VersionSt
         <div
           role="dialog"
           aria-label="平台版本与自更新"
-          className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg sm:w-96"
+          className="fixed inset-x-3 top-14 z-50 max-h-[calc(100dvh-4.5rem)] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:max-h-none sm:w-96 sm:max-w-[calc(100vw-2rem)] sm:overflow-visible"
         >
           <SelfUpdatePanelBody info={info} compact onClose={() => setOpen(false)} />
         </div>

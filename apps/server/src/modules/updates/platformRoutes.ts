@@ -13,7 +13,8 @@ export function platformUpdateRoutes(service: PlatformUpdateService) {
   const app = new Hono<ApiEnv>();
   app.get('/version', async (c) => {
     c.header('Cache-Control', 'no-store');
-    return c.json(await service.status());
+    const isBrowserAdmin = c.get('role') === 'admin' && !c.get('cliGrantId');
+    return c.json(isBrowserAdmin ? await service.status() : await service.publicStatus());
   });
   app.get('/admin/platform-update', async (c) => c.json(await service.adminStatus(owner(c))));
   app.post('/admin/platform-update', async (c) => {

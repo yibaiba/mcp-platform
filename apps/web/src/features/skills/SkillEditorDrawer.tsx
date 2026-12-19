@@ -187,13 +187,13 @@ export function SkillEditorDrawer({
         }),
       });
     },
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
       toast.success(
         mode === 'edit'
           ? `已保存「${saved.name}」的新版本`
           : `已创建 Skill「${saved.name}」`,
       );
-      void qc.invalidateQueries({ queryKey: ['skills'] });
+      await qc.refetchQueries({ queryKey: ['skills'] });
       void qc.invalidateQueries({ queryKey: ['skill-detail', saved.id] });
       onSaved(saved.id);
       onOpenChange(false);

@@ -98,7 +98,12 @@ test('authenticated members can view but only administrators check or schedule u
   expect((await h.app.request('/api/v1/version')).status).toBe(401);
   const current = await member.request('/version');
   expect(current.status).toBe(200);
-  expect(await current.json()).toMatchObject({ result: null, scheduled: false });
+  const memberPayload = (await current.json()) as Record<string, unknown>;
+  expect(memberPayload).toMatchObject({ result: null, scheduled: false });
+  expect(memberPayload).not.toHaveProperty('selfUpdate');
+  expect(memberPayload).not.toHaveProperty('schema');
+  expect(memberPayload).not.toHaveProperty('deployMode');
+  expect(memberPayload).not.toHaveProperty('rollbackVersions');
   expect((await member.request('/admin/platform-update', { method: 'POST' })).status).toBe(403);
   expect(
     (

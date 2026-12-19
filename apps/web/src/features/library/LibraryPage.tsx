@@ -53,7 +53,7 @@ export default function LibraryPage() {
   }
   return (
     <>
-      <PageHeader title="Agent" />
+      <PageHeader title="提示词与资源" />
       <div className="library-kind">
         <Field label="内容类型">
           <SelectControl

@@ -128,8 +128,8 @@ export function ConnectionItem({
   const identity = publicService
     ? '无需账号授权'
     : connection.identityMode === 'independent'
-      ? '按调用凭证隔离'
-      : '连接账号';
+      ? '认证方式：按调用凭证隔离'
+      : '认证方式：复用连接账号';
   return (
     <section
       id={`connection-${connection.id}`}

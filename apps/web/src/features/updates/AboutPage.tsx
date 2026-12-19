@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { PageHeader } from '../../components/shared/PageHeader.js';
 import { useQuery } from '@tanstack/react-query';
 import { safeHttpUrl } from '../../lib/url.js';
@@ -11,6 +12,118 @@ import {
 } from './VersionBadge.js';
 
 export type { VersionStatus };
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
+  let last = 0;
+  let key = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index ?? 0;
+    if (start > last) parts.push(text.slice(last, start));
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code key={key++} className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('[')) {
+      const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
+      const href = linkMatch ? safeHttpUrl(linkMatch[2]) : undefined;
+      if (linkMatch && href) {
+        parts.push(
+          <a
+            key={key++}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary hover:underline"
+          >
+            {linkMatch[1]}
+          </a>,
+        );
+      } else {
+        parts.push(linkMatch?.[1] ?? token);
+      }
+    }
+    last = start + token.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+function ReleaseNotesBody({ body }: { body?: string }) {
+  if (!body?.trim()) {
+    return <p className="text-sm text-muted-foreground">此版本没有发布说明。</p>;
+  }
+  const lines = body.replaceAll('\r\n', '\n').split('\n');
+  const blocks: ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (line.trim().startsWith('```')) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i]!.trim().startsWith('```')) {
+        codeLines.push(lines[i]!);
+        i += 1;
+      }
+      i += 1;
+      blocks.push(
+        <pre
+          key={key++}
+          className="overflow-x-auto rounded-md border border-border bg-muted/50 p-3 font-mono text-xs leading-relaxed"
+        >
+          {codeLines.join('\n')}
+        </pre>,
+      );
+      continue;
+    }
+    const heading = /^(#{1,4})\s+(.+)$/.exec(line.trim());
+    if (heading) {
+      const level = heading[1]!.length;
+      blocks.push(
+        <div
+          key={key++}
+          className={level <= 2 ? 'pt-1 text-base font-semibold' : 'pt-1 text-sm font-semibold'}
+        >
+          {renderInlineMarkdown(heading[2]!)}
+        </div>,
+      );
+      i += 1;
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items: ReactNode[] = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i]!)) {
+        const text = lines[i]!.replace(/^\s*[-*]\s+/, '');
+        items.push(<li key={items.length}>{renderInlineMarkdown(text)}</li>);
+        i += 1;
+      }
+      blocks.push(
+        <ul key={key++} className="list-disc space-y-1 pl-5 text-sm leading-relaxed">
+          {items}
+        </ul>,
+      );
+      continue;
+    }
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+    blocks.push(
+      <p key={key++} className="m-0 text-sm leading-relaxed">
+        {renderInlineMarkdown(line)}
+      </p>,
+    );
+    i += 1;
+  }
+  return <div className="space-y-2">{blocks}</div>;
+}
 const states: Record<string, string> = {
   no_release: '暂无稳定 Release',
   failed: '检查失败',
@@ -88,10 +201,8 @@ export default function AboutPage() {
           {me.data?.role === 'admin' ? (
             <div className="space-y-4">
               <div className="flex flex-wrap gap-2">
-                <Action action={() => api('/admin/platform-update?force=true', { method: 'POST' })}>
-                  立即检查平台更新
-                </Action>
                 <Action
+                  invalidate={[['version']]}
                   action={() =>
                     api('/admin/platform-update', {
                       method: 'PATCH',
@@ -131,9 +242,7 @@ export default function AboutPage() {
                   </>
                 ) : null}
               </p>
-              <pre className="whitespace-pre-wrap break-words font-sans text-sm">
-                {info.result.release.body || '此版本没有发布说明。'}
-              </pre>
+              <ReleaseNotesBody body={info.result.release.body} />
             </article>
           ) : null}
         </section>

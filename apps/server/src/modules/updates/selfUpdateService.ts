@@ -458,12 +458,13 @@ export class SelfUpdateService {
         timeoutMs: stepTimeout(),
       });
 
-      // 5. Production build
+      // 5. Production build (stamp exact release tag so .build-info.json records the target version)
       job.phase = 'build';
       const buildCmd = pnpmInvocation(['build'], platform);
       await run(buildCmd.command, buildCmd.args, {
         cwd: this.deps.root,
         timeoutMs: stepTimeout(),
+        env: { PLATFORM_RELEASE_TAG: job.targetVersion },
       });
 
       // 6. Database migrations (idempotent)

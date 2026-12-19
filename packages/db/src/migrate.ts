@@ -1,7 +1,8 @@
+import { fileURLToPath } from 'node:url';
 import { config } from 'dotenv';
 import { createDatabase, databaseUrl } from './index.js';
 import { describeMigrationFailure, MigrationError, runMigrations } from './migrations.js';
-config({ path: new URL('../../../.env', import.meta.url).pathname });
+config({ path: fileURLToPath(new URL('../../../.env', import.meta.url)) });
 // Same runner and advisory lock as server startup (AUTO_MIGRATE), so running this next to a
 // starting server, or again after it, is a safe no-op.
 let pool: ReturnType<typeof createDatabase>['pool'] | undefined;

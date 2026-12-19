@@ -17,6 +17,7 @@ import {
   selectRollbackVersions,
 } from '../apps/server/src/modules/updates/platformService.js';
 import { platformUpdateRoutes } from '../apps/server/src/modules/updates/platformRoutes.js';
+import { DiskConnectorFiles } from '../apps/server/src/modules/devices/connectorFiles.js';
 import type { ApiEnv } from '../apps/server/src/shared/http.js';
 import { AppError } from '../apps/server/src/shared/errors.js';
 
@@ -163,14 +164,20 @@ describe('SelfUpdateService', () => {
       mkdirSync(join(tempRoot, '.git'));
       writeFileSync(join(tempRoot, '.env'), 'PORT=4300\n');
       const dataDir = join(tempRoot, '.data');
-      const calls: { command: string; args: string[]; pgPassword?: string }[] = [];
+      const calls: { command: string; args: string[]; pgPassword?: string; releaseTag?: string }[] =
+        [];
       let releaseFirstStep!: () => void;
       const firstStepGate = new Promise<void>((resolve) => {
         releaseFirstStep = resolve;
       });
 
       const runner: CommandRunner = async (command, args, options) => {
-        calls.push({ command, args, pgPassword: options.env?.PGPASSWORD });
+        calls.push({
+          command,
+          args,
+          pgPassword: options.env?.PGPASSWORD,
+          releaseTag: options.env?.PLATFORM_RELEASE_TAG,
+        });
         if (command === 'pg_dump') {
           await firstStepGate;
         }
@@ -246,6 +253,7 @@ describe('SelfUpdateService', () => {
       expect(calls[4]).toMatchObject({
         command: 'cmd.exe',
         args: ['/d', '/s', '/c', 'pnpm.cmd', 'build'],
+        releaseTag: 'v0.4.4',
       });
       expect(calls[5]).toMatchObject({
         command: 'cmd.exe',
@@ -398,10 +406,13 @@ describe('platformUpdateRoutes access & CLI Bearer guards', () => {
       if (opts.cliGrantId) c.set('cliGrantId', opts.cliGrantId);
       await next();
     });
+    const status = vi.fn(async () => ({ adminOnly: true }));
+    const publicStatus = vi.fn(async () => ({ adminOnly: false }));
     app.route(
       '/',
       platformUpdateRoutes({
-        status: vi.fn(async () => ({})),
+        status,
+        publicStatus,
         adminStatus: vi.fn(async () => ({})),
         check,
         schedule: vi.fn(async () => ({})),
@@ -411,8 +422,31 @@ describe('platformUpdateRoutes access & CLI Bearer guards', () => {
         restart,
       } as unknown as PlatformUpdateService),
     );
-    return { app, check, applyUpdate, rollbackUpdate, restart };
+    return { app, check, applyUpdate, rollbackUpdate, restart, status, publicStatus };
   }
+
+  test('serves redacted publicStatus on /version to non-admin members and CLI tokens', async () => {
+    const memberApp = createRouteApp({ role: 'member' });
+    const rMember = await memberApp.app.request('/version');
+    expect(rMember.status).toBe(200);
+    expect(await rMember.json()).toEqual({ adminOnly: false });
+    expect(memberApp.publicStatus).toHaveBeenCalledTimes(1);
+    expect(memberApp.status).not.toHaveBeenCalled();
+
+    const cliAdminApp = createRouteApp({ role: 'admin', cliGrantId: 'grant-99' });
+    const rCli = await cliAdminApp.app.request('/version');
+    expect(rCli.status).toBe(200);
+    expect(await rCli.json()).toEqual({ adminOnly: false });
+    expect(cliAdminApp.publicStatus).toHaveBeenCalledTimes(1);
+    expect(cliAdminApp.status).not.toHaveBeenCalled();
+
+    const browserAdminApp = createRouteApp({ role: 'admin' });
+    const rAdmin = await browserAdminApp.app.request('/version');
+    expect(rAdmin.status).toBe(200);
+    expect(await rAdmin.json()).toEqual({ adminOnly: true });
+    expect(browserAdminApp.status).toHaveBeenCalledTimes(1);
+    expect(browserAdminApp.publicStatus).not.toHaveBeenCalled();
+  });
 
   test('blocks CLI Bearer tokens on apply, rollback, and restart', async () => {
     const { app, applyUpdate, rollbackUpdate, restart } = createRouteApp({
@@ -566,6 +600,45 @@ describe('SelfUpdateService containerized pg_dump backup', () => {
       expect(svc.job()?.error).toContain('SELF_UPDATE_PG_CONTAINER');
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('DiskConnectorFiles deduplicates older desktop installers and merges SHA256SUMS', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mcp-connector-files-'));
+    try {
+      const desktopDir = join(root, 'desktop');
+      const installersDir = join(root, 'installers');
+      mkdirSync(desktopDir);
+      mkdirSync(installersDir);
+      writeFileSync(join(desktopDir, 'connector-desktop-darwin-arm64'), 'bin');
+      writeFileSync(join(desktopDir, 'SHA256SUMS'), 'aaa  connector-desktop-darwin-arm64\n');
+      writeFileSync(join(installersDir, 'mcplatform-connector_0.4.2_macos-universal.dmg'), 'old');
+      writeFileSync(join(installersDir, 'mcplatform-connector_0.4.4_macos-universal.dmg'), 'new');
+      writeFileSync(
+        join(installersDir, 'SHA256SUMS'),
+        'bbb  mcplatform-connector_0.4.4_macos-universal.dmg\n',
+      );
+
+      const files = new DiskConnectorFiles({
+        downloads: root,
+        installers: root,
+        desktop: desktopDir,
+        desktopInstallers: installersDir,
+      });
+      const listed = await files.listDesktop();
+      expect(listed.checksums).toBe(true);
+      expect(listed.items.map((i) => i.filename)).toEqual([
+        'mcplatform-connector_0.4.4_macos-universal.dmg',
+        'connector-desktop-darwin-arm64',
+      ]);
+      expect(listed.items[0]?.label).toContain('v0.4.4');
+
+      const sumFile = await files.open({ kind: 'desktop', name: 'SHA256SUMS' });
+      const text = await new Response(sumFile.body).text();
+      expect(text).toContain('bbb  mcplatform-connector_0.4.4_macos-universal.dmg');
+      expect(text).toContain('aaa  connector-desktop-darwin-arm64');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

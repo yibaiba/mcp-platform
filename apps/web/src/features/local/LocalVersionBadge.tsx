@@ -124,14 +124,16 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
           if (!active) return;
           setStatus(next);
           if (!next.updating) {
-            if (next.needRestart) {
+            if (next.error) {
+              setMessage('');
+              setError(next.error);
+            } else if (next.needRestart) {
+              setError('');
               setMessage(
                 next.targetVersion === 'backup'
                   ? '已从本地 .backup 原子恢复上一版本，请重启生效。'
                   : `已校验 SHA-256 并替换至 ${next.targetVersion ?? next.latestVersion ?? '目标版本'}，请重启生效。`,
               );
-            } else if (next.error) {
-              setError(next.error);
             }
           }
         })
@@ -191,6 +193,7 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
   const versionText = status.currentVersion.startsWith('v')
     ? status.currentVersion
     : `v${status.currentVersion}`;
+  const locked = busy !== null || restarting || status.updating;
   const highlight = status.hasUpdate || status.needRestart;
   const releaseHref = status.releaseUrl ? safeHttpUrl(status.releaseUrl) : undefined;
 
@@ -225,7 +228,7 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
             <button
               type="button"
               className="local-version-icon-btn"
-              disabled={busy !== null || restarting}
+              disabled={locked}
               title="强制检查 GitHub Release 更新"
               onClick={() => void runAction('正在检查更新…', 'update.check', { force: true })}
             >
@@ -321,7 +324,7 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
                     <button
                       type="button"
                       className="local-version-secondary"
-                      disabled={busy !== null || restarting}
+                      disabled={locked}
                       onClick={() => void runAction('正在恢复本地备份…', 'update.rollback')}
                     >
                       <RotateCcw size={13} /> 从本地 .backup 离线恢复上一版本
@@ -335,7 +338,7 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
                         <button
                           type="button"
                           className="local-version-mini"
-                          disabled={busy !== null || restarting}
+                          disabled={locked}
                           onClick={() =>
                             void runAction(`正在回退至 ${item.version}…`, 'update.rollback', {
                               version: item.version,

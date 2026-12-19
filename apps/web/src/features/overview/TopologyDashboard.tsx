@@ -576,12 +576,12 @@ export function TopologyDashboard() {
 
               {/* Center Hub: MCP Platform Control Plane */}
               <div className="flex flex-col items-center justify-center">
-                <div className="flex w-full max-w-44 flex-col items-center gap-1.5 rounded-xl border border-primary/50 bg-card/95 p-3 text-center shadow-sm">
+                <div className="flex w-full max-w-48 flex-col items-center gap-1.5 rounded-xl border border-primary/50 bg-card/95 p-3 text-center shadow-sm">
                   <div className="flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
                     <ShieldCheck size={20} aria-hidden="true" />
                   </div>
                   <div className="text-xs font-semibold">MCP 网关</div>
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="whitespace-nowrap text-[10px] text-muted-foreground">
                     权限隔离 · 沙箱路由
                   </div>
                   {summary.activeCallsNow > 0 ? (

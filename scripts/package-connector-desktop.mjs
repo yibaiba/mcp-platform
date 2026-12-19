@@ -4,6 +4,7 @@ import {
   constants,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -47,6 +48,23 @@ if (!args.includes('--skip-build'))
     timeout: 1_200_000,
   });
 mkdirSync(installerRoot, { recursive: true });
+// Prune stale installer versions for the targeted platforms so older releases do not accumulate.
+const pruneExts = new Set();
+if (targets.includes('linux')) {
+  pruneExts.add('.deb');
+  pruneExts.add('.rpm');
+}
+if (targets.includes('windows')) pruneExts.add('.exe');
+if (targets.includes('macos')) {
+  pruneExts.add('.dmg');
+  pruneExts.add('.pkg');
+}
+for (const name of readdirSync(installerRoot)) {
+  if (!name.startsWith('mcplatform-connector')) continue;
+  if ([...pruneExts].some((ext) => name.endsWith(ext))) {
+    rmSync(join(installerRoot, name), { force: true });
+  }
+}
 const stage = mkdtempSync(join(installerRoot, '.staging-'));
 try {
   const artifacts = [];

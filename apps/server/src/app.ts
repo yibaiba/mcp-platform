@@ -3,6 +3,7 @@ import { libraryRoutes } from './modules/library/routes.js';
 import { platformUpdateRoutes } from './modules/updates/platformRoutes.js';
 import { packageUpdateRoutes } from './modules/updates/routes.js';
 import { networkRoutes } from './modules/network/routes.js';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { sshAccessRoutes } from './modules/ssh-access/routes.js';
 import { SshAccessService } from './modules/ssh-access/service.js';
@@ -153,9 +154,10 @@ export function createApp(deps: {
     s.logger.report('HTTP_UNHANDLED_ERROR', c.get('ownerId'));
     return c.json({ code: 'INTERNAL_ERROR', error: '服务执行失败；请查看服务日志' }, 500);
   });
+  const bootId = randomUUID();
   app.get('/health', async (c) => {
     await db.execute(sql`select 1`);
-    return c.json({ status: 'ok', piEnabled: config.PI_ENABLED === 'true' });
+    return c.json({ status: 'ok', piEnabled: config.PI_ENABLED === 'true', bootId });
   });
   // `firstAccount`: nobody has signed up yet, so sign-up is open regardless of
   // ALLOW_REGISTRATION and that account becomes administrator.

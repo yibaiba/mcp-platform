@@ -313,13 +313,14 @@ code {
   position: sticky;
   top: 0;
   z-index: 9;
-  height: var(--topbar-height);
+  min-height: var(--topbar-height);
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 0 32px;
+  gap: 8px 16px;
+  padding: 8px 32px;
   background: var(--background);
 }
 .topbar-title {
@@ -339,8 +340,10 @@ code {
 .topbar-actions,
 .topbar-page-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
 }
 .info-tip {
   display: inline-grid;
@@ -820,8 +823,21 @@ legend {
     width: 100%;
   }
   .topbar {
-    height: 48px;
-    padding: 0 16px;
+    min-height: 48px;
+    height: auto;
+    padding: 8px 16px;
+    gap: 8px;
+  }
+  .topbar-title {
+    flex: 1 1 auto;
+    min-width: 120px;
+  }
+  .topbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .topbar-page-actions {
+    justify-content: flex-end;
   }
   .page {
     padding: 24px 16px;

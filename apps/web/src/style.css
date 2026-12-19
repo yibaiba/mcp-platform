@@ -87,6 +87,7 @@
   grid-template-rows: auto auto;
 }
 .stat-tile {
+  color: var(--card-foreground);
   border-color: var(--panel-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--glass-highlight), var(--shadow-md);

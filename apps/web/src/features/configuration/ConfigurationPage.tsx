@@ -84,7 +84,7 @@ export default function ConfigurationPage() {
   });
   return (
     <>
-      <PageHeader title="Agent" />
+      <PageHeader title="批量配置" />
       <Feedback error={manifests.error ?? secrets.error} />
       <div className="overview-grid">
         <Card className="panel padded">

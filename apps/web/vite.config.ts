@@ -40,6 +40,7 @@ export default defineConfig({
     port: 4301,
     proxy: {
       '/api': { target: 'http://localhost:4300', ws: true },
+      '/health': 'http://localhost:4300',
       '/mcp': 'http://localhost:4300',
       '/.well-known': 'http://localhost:4300',
     },

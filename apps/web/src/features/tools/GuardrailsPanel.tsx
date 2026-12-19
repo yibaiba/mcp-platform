@@ -993,7 +993,7 @@ export function GuardrailsPanel() {
             <div>
               <div className="text-xs font-medium">按工具名通配符强制审批（支持 * 和 ?）</div>
               <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">
-                即使工具标记为只读，命中这些模式时也会触发人工审批（例如 `*delete*`、`sftp_write*`、`drop_*`）。
+                即使工具标记为只读，命中这些模式时也会触发人工审批（例如 <code>*delete*</code>、<code>sftp_write*</code>、<code>drop_*</code>）。
               </p>
               <div className="mt-2 flex gap-2">
                 <Input
