@@ -90,3 +90,24 @@ Windows 不依赖 POSIX 文件模式保护配置，应在文件属性或 `icacls
 选择不可变 Skill 版本、Agent 配置、设备和 `skillRoots` 名称后安装。回滚也是安装指定旧版本。已管理目录被用户改动时报告冲突并保留内容；不会执行导入包内脚本。成功仅表示文件分发完成，返回 `reloadRequired: true`、`loadedVerified: false`。在 Claude Code 新会话中核对 Skill 列表，触发 Skill 并执行已授权 MCP 后，才能记录“实际加载成功”。
 
 设备 A “发送文件到平台”返回产物 ID；设备 B “接收平台产物”通过一次性传输令牌流式下载并核对 SHA-256，目标文件已存在时报错而不覆盖。把最终产物 ID 加入 Agent 配置即可使用 [授权下载接口](api.md)。
+
+## 连接器自更新与版本回退
+
+CLI 连接器内置基于 GitHub Releases 与强制 `SHA256SUMS` 校验的原子二进制自更新能力（同时复用本机配置的代理与 GitHub 镜像加速源，且仅允许从 `github.com`、`objects.githubusercontent.com` 或用户本机配置的镜像主机下载）：
+
+```sh
+# 检查最新稳定版与可回退历史版本
+connector update check
+
+# 校验 SHA-256 并原子替换当前可执行文件（自动保留 .backup 副本，失败时自动回滚）
+connector update apply
+connector update apply --version v0.4.3
+
+# 从本机 .backup 离线恢复上一版本，或回退到指定历史稳定版本
+connector update rollback
+connector update rollback --version v0.4.2
+```
+
+- 在本机管理页面（`connector manage`）右上角同样提供版本号徽章与更新弹窗，可一键检查、更新、离线恢复 `.backup`、回退历史版本或触发延迟优雅退出。
+- 安全边界：连接器自更新仅限本机操作，远端平台 WebSocket 通道一律拒绝执行 `update.*` 指令。
+- macOS `.app` 应用包或只读系统目录会自动提示使用官方 `.dmg` / `.pkg` / `.exe` / `.deb` / `.rpm` 安装包升级。

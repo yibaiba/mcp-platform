@@ -185,5 +185,6 @@ function beginShutdown() {
     process.exitCode = 1;
   });
 }
+services.platformUpdates.setRestartHandler(beginShutdown);
 process.once('SIGTERM', beginShutdown);
 process.once('SIGINT', beginShutdown);

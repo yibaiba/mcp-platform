@@ -4,18 +4,12 @@ import { safeHttpUrl } from '../../lib/url.js';
 import { api, json } from '../../lib/api.js';
 import { Action, Feedback, ListSkeleton } from '../../components/shared/Controls.js';
 import { ClientDownloads } from '../devices/ClientDownloads.js';
-export type VersionStatus = {
-  build: { version: string; commit: string; builtAt: string | null; release: boolean };
-  scheduled: boolean;
-  stale: boolean;
-  result: {
-    state: string;
-    error?: string;
-    checkedAt: string;
-    previousStale?: boolean;
-    release?: { tag_name: string; published_at: string; body: string; html_url: string };
-  } | null;
-};
+import {
+  SelfUpdatePanelBody,
+  type VersionStatus,
+} from './VersionBadge.js';
+
+export type { VersionStatus };
 const states: Record<string, string> = {
   no_release: '暂无稳定 Release',
   failed: '检查失败',
@@ -72,26 +66,31 @@ export default function AboutPage() {
           </details>
           {info.result?.error ? <p role="alert">{info.result.error}</p> : null}
           {me.data?.role === 'admin' ? (
-            <div className="flex flex-wrap gap-2">
-              <Action action={() => api('/admin/platform-update', { method: 'POST' })}>
-                检查平台更新
-              </Action>
-              <Action
-                action={() =>
-                  api('/admin/platform-update', {
-                    method: 'PATCH',
-                    body: json({ scheduled: !info.scheduled }),
-                  })
-                }
-              >
-                {info.scheduled ? '关闭每 24 小时检查' : '开启每 24 小时检查'}
-              </Action>
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Action action={() => api('/admin/platform-update?force=true', { method: 'POST' })}>
+                  立即检查平台更新
+                </Action>
+                <Action
+                  action={() =>
+                    api('/admin/platform-update', {
+                      method: 'PATCH',
+                      body: json({ scheduled: !info.scheduled }),
+                    })
+                  }
+                >
+                  {info.scheduled ? '关闭每 24 小时检查' : '开启每 24 小时检查'}
+                </Action>
+              </div>
+              <div className="rounded-lg border border-border/70 bg-muted/20 p-4">
+                <SelfUpdatePanelBody info={info} />
+              </div>
             </div>
           ) : (
-            <p>管理员可以发起检查或开启定时检查。</p>
+            <p>管理员可以发起检查、配置定时检查或执行版本升级与回退。</p>
           )}
           <p className="text-sm text-muted-foreground">
-            检查只读取 GitHub Releases，不下载或安装升级程序，不触发发布。
+            检查更新只读取 GitHub Releases；Docker 模式请在宿主机执行镜像升级命令，源码部署需显式开启 SELF_UPDATE_ENABLED=true 方可执行一键升级。
           </p>
           {info.result?.release ? (
             <article className="space-y-3">

@@ -58,6 +58,9 @@ func manage(ctx context.Context, options managementOptions) error {
 	fmt.Fprintf(os.Stderr, "本机管理（一次性链接）：%s\n", server.OpenURL())
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if runtime.Updater != nil {
+		runtime.Updater.SetRestartHandler(cancel)
+	}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(); cancel() }()
 	defer func() {

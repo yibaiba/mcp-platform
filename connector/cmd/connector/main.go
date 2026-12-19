@@ -23,11 +23,16 @@ func main() {
 }
 func execute() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: connector connect|pair|re-pair|run|manage|install|uninstall --config path [--server URL] [--scope user|system]")
+		return fmt.Errorf("usage: connector connect|pair|re-pair|run|manage|update|install|uninstall --config path [--server URL] [--scope user|system]")
 	}
 	action := os.Args[1]
 	if action == "bundle-stdio" {
 		return bundles.Stdio(os.Args[2:])
+	}
+	if action == "update" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return runUpdateCommand(ctx, os.Args[2:])
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	grace := flags.Duration("grace", 5*time.Second, "managed process shutdown grace period")

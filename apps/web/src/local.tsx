@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react';
 import { LocalManager } from './features/local/LocalManager.js';
 import { localApi, type ManagementApi } from './features/local/api.js';
 import { LocalThemeSwitch } from './features/local/LocalThemeSwitch.js';
+import { LocalVersionBadge } from './features/local/LocalVersionBadge.js';
 import { initTheme } from './lib/theme.js';
 import './tokens.css';
 import './features/local/local.css';
 initTheme();
 function App() {
   const [api, setApi] = useState<ManagementApi>();
+  const [csrf, setCsrf] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
     const token = new URLSearchParams(window.location.hash.slice(1)).get('open');
@@ -27,6 +29,7 @@ function App() {
       .then(async (response) => {
         const value = await response.json();
         if (!response.ok) throw new Error(value.error);
+        setCsrf(String(value.csrf ?? ''));
         setApi(localApi(value.csrf));
       })
       .catch((error: Error) => setError(error.message));
@@ -34,7 +37,10 @@ function App() {
   return (
     <main className="local-shell">
       <header>
-        <LocalThemeSwitch />
+        <div className="local-header-tools">
+          {csrf ? <LocalVersionBadge csrf={csrf} /> : null}
+          <LocalThemeSwitch />
+        </div>
         <span className="local-eyebrow">MCP PLATFORM · LOCAL</span>
         <h1>本机 MCP 与 Skills</h1>
         <p>本地资源随时可用。选择纳入同步后，连接平台时自动核对修改。</p>

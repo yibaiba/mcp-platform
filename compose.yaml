@@ -60,6 +60,8 @@ services:
       ALLOW_PRIVATE_MARKET_SOURCES: ${ALLOW_PRIVATE_MARKET_SOURCES:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       SSH_BINARY: ${SSH_BINARY:-}
+      SELF_UPDATE_ENABLED: ${SELF_UPDATE_ENABLED:-false}
+      PLATFORM_DEPLOY_MODE: ${PLATFORM_DEPLOY_MODE:-docker}
     cap_drop:
       - ALL
     security_opt:

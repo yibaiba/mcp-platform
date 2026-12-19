@@ -11,6 +11,7 @@ import (
 	"mcplatform/connector/internal/local/sources"
 	"mcplatform/connector/internal/local/storage"
 	"mcplatform/connector/internal/network"
+	"mcplatform/connector/internal/selfupdate"
 	"net/http"
 	"os"
 	"strings"
@@ -27,6 +28,7 @@ type Options struct {
 	Bundles             *bundles.Store
 	Network             *network.Store
 	NetworkClient       *http.Client
+	Updater             *selfupdate.Service
 	SyncTarget          string
 	AllowedServerOrigin string
 	Store               storage.Store
@@ -278,6 +280,9 @@ func (s *Service) Execute(ctx context.Context, request model.Request, remote boo
 	}
 	if strings.HasPrefix(request.Action, "network.") {
 		return s.networkRequest(ctx, request, remote)
+	}
+	if strings.HasPrefix(request.Action, "update.") {
+		return s.updateRequest(ctx, request, remote)
 	}
 	s.mu.Lock()
 	defer func() {

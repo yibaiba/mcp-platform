@@ -189,6 +189,18 @@ node scripts/check.mjs 600 node scripts/verify-compose.mjs
 
 ## 升级与回退
 
+### 控制台版本检查与自更新（Docker / 源码模式）
+
+控制台顶栏常驻版本号徽章与「关于与更新」页面会按部署模式提供不同的升级路径：
+
+- **Docker 部署（默认安全模式，`PLATFORM_DEPLOY_MODE=docker`）**：不在容器内执行 `docker.sock` 或覆盖镜像，仅提供强制刷新版本检查与宿主机一键复制命令：
+  ```sh
+  docker compose -f docker-compose.yml pull && docker compose -f docker-compose.yml up -d
+  # 如需回退到指定历史稳定版本：
+  PLATFORM_VERSION=v0.4.2 docker compose -f docker-compose.yml pull && PLATFORM_VERSION=v0.4.2 docker compose -f docker-compose.yml up -d
+  ```
+- **源码部署（需显式开启 `SELF_UPDATE_ENABLED=true`）**：默认关闭（`SELF_UPDATE_ENABLED=false`）。仅限管理员在浏览器控制台发起（拒绝 CLI Bearer 凭证），后台独立执行互斥流水线：`scripts/backup.mjs` 自动备份 → `git fetch --tags --force origin` → `git checkout --detach <已校验稳定 Release 标签>` → `pnpm install --frozen-lockfile` → `pnpm build` → `pnpm db:migrate` → 等待点击「立即重启服务」（延迟 500ms 优雅退出，配合 `/health` 倒计时轮询自动刷新页面）。历史版本回退最多展示最近 3 个早于当前版本的稳定 Release，且强制勾选「已确认完成数据库、持久目录与加密密钥备份」才允许执行。
+
 应用迁移前先停止服务并备份数据库、整个 DATA_DIR、应用、设备认证与 Pi 加密密钥。0003/0004 增加授权绑定、目录快照和加密交互状态；0005/0006 增加工作空间修订、任务事件、权限申请、临时授权、身份指纹与交接。旧 Profile 省略新增字段时保留已有值。本轮 `0007` 升级设备 HMAC，旧 Token 通道不再接受认证；必须同时升级 Go 连接器并逐台重新配对，保留设备 ID 与连接引用。`0008`/`0009` 增加声明模板、发现和 REST 持久化。Windows stdio host 与连接器必须使用相同版本。
 
 ### 从需要手填密钥的版本升级

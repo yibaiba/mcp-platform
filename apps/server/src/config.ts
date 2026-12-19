@@ -69,6 +69,10 @@ export const envSchema = z
     RATE_LIMIT_LOGIN_PER_IP: perMinute(20),
     // Hops allowed to set X-Forwarded-For: none (safe default), loopback, private, or CIDRs (comma separated).
     TRUSTED_PROXIES: withDefault(z.string().default('none')),
+    // In-app source self-update & graceful restart: off by default (admin browser-only when enabled).
+    SELF_UPDATE_ENABLED: withDefault(z.enum(['true', 'false']).default('false')),
+    // Deployment mode override for update guidance/actions: auto (detect /.dockerenv or .git) | docker | source.
+    PLATFORM_DEPLOY_MODE: withDefault(z.enum(['auto', 'docker', 'source']).default('auto')),
   })
   .refine(
     (value) => !value.CONFIG_MANIFEST_FILE || Boolean(value.CONFIG_MANIFEST_OWNER),

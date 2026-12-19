@@ -4,6 +4,7 @@ import { LibraryService } from './modules/library/service.js';
 import { createLibraryAdapter } from './modules/library/adapter.js';
 import { homedir } from 'node:os';
 import { PlatformUpdateService } from './modules/updates/platformService.js';
+import { SelfUpdateService } from './modules/updates/selfUpdateService.js';
 import { readBuildInfo } from './modules/updates/buildInfo.js';
 import { platformRoot } from './config.js';
 import { PackageUpdateService } from './modules/updates/packageService.js';
@@ -462,7 +463,17 @@ export function createServices(db: Database, config: Config) {
         }
       },
     }),
-    platformUpdates: new PlatformUpdateService({ db, network, build, now: () => new Date() }),
+    platformUpdates: new PlatformUpdateService({
+      db,
+      network,
+      build,
+      now: () => new Date(),
+      selfUpdate: new SelfUpdateService({
+        root: platformRoot,
+        enabled: config.SELF_UPDATE_ENABLED === 'true',
+        deployMode: config.PLATFORM_DEPLOY_MODE,
+      }),
+    }),
     packageUpdates,
     network,
     local,

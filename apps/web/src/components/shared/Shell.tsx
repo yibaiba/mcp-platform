@@ -1,4 +1,4 @@
-import type { VersionStatus } from '../../features/updates/AboutPage.js';
+import { VersionBadge, type VersionStatus } from '../../features/updates/VersionBadge.js';
 import { Button } from '../ui/button.js';
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -106,6 +106,7 @@ export function Shell() {
                 <div className="topbar-title" ref={bind.title} />
                 <div className="topbar-actions">
                   <span className="topbar-page-actions" ref={bind.actions} />
+                  <VersionBadge admin={admin} info={version.data} />
                   <button
                     type="button"
                     className="command-trigger"

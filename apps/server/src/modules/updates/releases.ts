@@ -49,7 +49,7 @@ export async function queryReleases(fetch: typeof globalThis.fetch, previous: Re
       !semver.prerelease(release.tag_name),
   );
   stable.sort((a, b) => semver.rcompare(a.tag_name, b.tag_name));
-  return { release: stable[0] ?? null, cache };
+  return { release: stable[0] ?? null, stableReleases: stable, cache };
 }
 async function releasePage(
   fetch: typeof globalThis.fetch,

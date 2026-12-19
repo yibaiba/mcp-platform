@@ -16,6 +16,7 @@ import (
 	"mcplatform/connector/internal/local/storage"
 	"mcplatform/connector/internal/mcpclient"
 	"mcplatform/connector/internal/network"
+	"mcplatform/connector/internal/selfupdate"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,6 +37,7 @@ type Options struct {
 type Runtime struct {
 	Local            *local.Service
 	Network          *network.Store
+	Updater          *selfupdate.Service
 	networkTransport *network.Transport
 	options          Options
 	ctx              context.Context
@@ -88,7 +90,12 @@ func Open(parent context.Context, options Options) (*Runtime, error) {
 	options.Client = &client
 	options.MCPTransport = transport
 	ctx, cancel := context.WithCancel(parent)
-	r := &Runtime{options: options, ctx: ctx, cancel: cancel, lease: lease, Network: settings, networkTransport: transport}
+	updater := selfupdate.New(selfupdate.Options{
+		CurrentVersion: agent.Version,
+		Client:         &client,
+		Network:        settings,
+	})
+	r := &Runtime{options: options, ctx: ctx, cancel: cancel, lease: lease, Network: settings, Updater: updater, networkTransport: transport}
 	r.remote = mcpclient.New(ctx, options.Diagnostics, options.MCPTransport)
 	r.local = mcpclient.New(ctx, options.Diagnostics, options.MCPTransport)
 	r.remote.Prepare = r.prepareNetwork
@@ -97,7 +104,7 @@ func Open(parent context.Context, options Options) (*Runtime, error) {
 	if options.Config.DeviceID != "" {
 		target = sources.ID(options.Config.Server, options.Config.DeviceID)
 	}
-	r.Local, err = local.New(ctx, local.Options{Bundles: &bundles.Store{Dir: filepath.Join(options.DataDir, "mcpb")}, Network: settings, NetworkClient: &client, Store: store, SyncTarget: target, AllowedServerOrigin: options.Config.Server,
+	r.Local, err = local.New(ctx, local.Options{Bundles: &bundles.Store{Dir: filepath.Join(options.DataDir, "mcpb")}, Network: settings, NetworkClient: &client, Updater: updater, Store: store, SyncTarget: target, AllowedServerOrigin: options.Config.Server,
 		Locations: options.Locations, Runtime: r.local, Changed: r.remote.InvalidateResource, Error: options.Error})
 	if err != nil {
 		return nil, errors.Join(err, r.Close())

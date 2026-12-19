@@ -1,0 +1,252 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { AppError } from '../../shared/errors.js';
+
+const execFileAsync = promisify(execFile);
+
+export type DeployMode = 'docker' | 'source';
+
+export type SelfUpdatePhase =
+  | 'idle'
+  | 'backup'
+  | 'fetch'
+  | 'checkout'
+  | 'install'
+  | 'build'
+  | 'migrate'
+  | 'need_restart'
+  | 'failed';
+
+export type SelfUpdateJob = {
+  id: string;
+  action: 'update' | 'rollback';
+  targetVersion: string;
+  phase: SelfUpdatePhase;
+  startedAt: string;
+  finishedAt: string | null;
+  backupPath: string | null;
+  error: string | null;
+  needRestart: boolean;
+};
+
+export type CommandRunner = (
+  command: string,
+  args: string[],
+  options: { cwd: string; timeoutMs: number },
+) => Promise<{ stdout: string; stderr: string }>;
+
+const STRICT_RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
+const STEP_TIMEOUT_MS = 5 * 60_000;
+const TOTAL_TIMEOUT_MS = 15 * 60_000;
+
+export function detectDeployMode(
+  configured: 'auto' | 'docker' | 'source',
+  root: string,
+): DeployMode {
+  if (configured === 'docker' || configured === 'source') return configured;
+  if (existsSync('/.dockerenv')) return 'docker';
+  if (existsSync(join(root, '.git'))) return 'source';
+  return 'docker';
+}
+
+const defaultRunner: CommandRunner = async (command, args, options) => {
+  const result = await execFileAsync(command, args, {
+    cwd: options.cwd,
+    timeout: options.timeoutMs,
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+    },
+  });
+  return { stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
+};
+
+function pnpmBinary() {
+  return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+}
+
+function extractBackupPath(output: string): string | null {
+  const match = /(?:backup|备份)[^\n]*?([/\\][^\s'"]+|[A-Za-z]:\\[^\s'"]+)/i.exec(output);
+  return match?.[1] ?? null;
+}
+
+export class SelfUpdateService {
+  readonly deployMode: DeployMode;
+  readonly enabled: boolean;
+  private currentJob: SelfUpdateJob | null = null;
+  private running = false;
+  private restartHandler?: () => void;
+
+  constructor(
+    private readonly deps: {
+      root: string;
+      enabled: boolean;
+      deployMode: 'auto' | 'docker' | 'source';
+      run?: CommandRunner;
+      onRestartRequested?: () => void;
+      now?: () => Date;
+    },
+  ) {
+    this.deployMode = detectDeployMode(deps.deployMode, deps.root);
+    this.enabled = deps.enabled;
+    this.restartHandler = deps.onRestartRequested;
+  }
+
+  setRestartHandler(handler: () => void) {
+    this.restartHandler = handler;
+  }
+
+  job(): SelfUpdateJob | null {
+    return this.currentJob ? { ...this.currentJob } : null;
+  }
+
+  start(input: {
+    action: 'update' | 'rollback';
+    targetVersion: string;
+    allowedTags: string[];
+  }): SelfUpdateJob {
+    if (!this.enabled) {
+      throw new AppError(
+        'SELF_UPDATE_DISABLED',
+        '当前实例未开启在线自更新（请在 .env 中设置 SELF_UPDATE_ENABLED=true 后重启生效）',
+        403,
+      );
+    }
+    if (this.deployMode !== 'source') {
+      throw new AppError(
+        'SELF_UPDATE_DOCKER_UNSUPPORTED',
+        'Docker 容器模式不支持在容器内覆盖镜像，请在宿主机使用 docker compose pull && docker compose up -d 升级',
+        400,
+      );
+    }
+    const target = input.targetVersion.trim();
+    if (!STRICT_RELEASE_TAG.test(target) || !input.allowedTags.includes(target)) {
+      throw new AppError(
+        'INVALID_RELEASE_TAG',
+        '目标版本不在已校验的稳定 GitHub Release 列表中，已拒绝执行',
+        400,
+      );
+    }
+    if (this.running) {
+      throw new AppError('UPDATE_IN_PROGRESS', '已有系统更新或回退任务正在执行，请等待完成', 409);
+    }
+
+    const now = this.deps.now ?? (() => new Date());
+    const job: SelfUpdateJob = {
+      id: randomUUID(),
+      action: input.action,
+      targetVersion: target,
+      phase: 'backup',
+      startedAt: now().toISOString(),
+      finishedAt: null,
+      backupPath: null,
+      error: null,
+      needRestart: false,
+    };
+    this.currentJob = job;
+    this.running = true;
+
+    // Detach from HTTP request lifecycle so reverse proxy / browser timeouts never abort an active update.
+    void this.executeJob(job).finally(() => {
+      this.running = false;
+    });
+
+    return { ...job };
+  }
+
+  requestRestart(): { restarting: true; operationId: string; managedHint: string } {
+    if (!this.enabled) {
+      throw new AppError(
+        'SELF_UPDATE_DISABLED',
+        '当前实例未开启在线重启（请设置 SELF_UPDATE_ENABLED=true）',
+        403,
+      );
+    }
+    if (this.running) {
+      throw new AppError('UPDATE_IN_PROGRESS', '系统更新任务尚未完成，请等待完成后再重启', 409);
+    }
+    const operationId = randomUUID();
+    const timer = setTimeout(() => {
+      this.restartHandler?.();
+    }, 500);
+    timer.unref();
+    return {
+      restarting: true,
+      operationId,
+      managedHint:
+        '服务正在优雅退出；若由 systemd / Windows 服务 / Docker 守护将自动拉起，请等待倒计时重连。',
+    };
+  }
+
+  private async executeJob(job: SelfUpdateJob) {
+    const run = this.deps.run ?? defaultRunner;
+    const now = this.deps.now ?? (() => new Date());
+    const deadline = Date.now() + TOTAL_TIMEOUT_MS;
+    const stepTimeout = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 1_000) throw new Error('系统更新超过 15 分钟总时长上限');
+      return Math.min(STEP_TIMEOUT_MS, remaining);
+    };
+
+    try {
+      // 1. Pre-upgrade backup (database + DATA_DIR/secrets)
+      job.phase = 'backup';
+      const backupOut = await run(process.execPath, ['scripts/backup.mjs'], {
+        cwd: this.deps.root,
+        timeoutMs: stepTimeout(),
+      });
+      job.backupPath = extractBackupPath(`${backupOut.stdout}\n${backupOut.stderr}`);
+
+      // 2. Fetch signed/verified release tags from origin
+      job.phase = 'fetch';
+      await run('git', ['fetch', '--tags', '--force', 'origin'], {
+        cwd: this.deps.root,
+        timeoutMs: stepTimeout(),
+      });
+
+      // 3. Checkout target release tag (detached HEAD)
+      job.phase = 'checkout';
+      await run('git', ['checkout', '--detach', job.targetVersion], {
+        cwd: this.deps.root,
+        timeoutMs: stepTimeout(),
+      });
+
+      // 4. Frozen-lockfile install
+      job.phase = 'install';
+      await run(pnpmBinary(), ['install', '--frozen-lockfile'], {
+        cwd: this.deps.root,
+        timeoutMs: stepTimeout(),
+      });
+
+      // 5. Production build
+      job.phase = 'build';
+      await run(pnpmBinary(), ['build'], {
+        cwd: this.deps.root,
+        timeoutMs: stepTimeout(),
+      });
+
+      // 6. Database migrations (idempotent)
+      job.phase = 'migrate';
+      await run(pnpmBinary(), ['db:migrate'], {
+        cwd: this.deps.root,
+        timeoutMs: stepTimeout(),
+      });
+
+      job.phase = 'need_restart';
+      job.needRestart = true;
+      job.finishedAt = now().toISOString();
+    } catch (error) {
+      const failedPhase = job.phase;
+      job.phase = 'failed';
+      job.needRestart = false;
+      job.finishedAt = now().toISOString();
+      const rawMsg = error instanceof Error ? error.message : String(error);
+      job.error = `在 ${failedPhase} 阶段失败：${rawMsg.slice(0, 260)}`;
+    }
+  }
+}

@@ -1,0 +1,321 @@
+import { describe, expect, test, vi } from 'vitest';
+import { Hono } from 'hono';
+import {
+  SelfUpdateService,
+  detectDeployMode,
+  type CommandRunner,
+} from '../apps/server/src/modules/updates/selfUpdateService.js';
+import {
+  selectRollbackVersions,
+  type PlatformUpdateService,
+} from '../apps/server/src/modules/updates/platformService.js';
+import { platformUpdateRoutes } from '../apps/server/src/modules/updates/platformRoutes.js';
+import type { ApiEnv } from '../apps/server/src/shared/http.js';
+import { AppError } from '../apps/server/src/shared/errors.js';
+
+function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (predicate()) {
+        clearInterval(timer);
+        resolve();
+        return;
+      }
+      if (Date.now() - start > timeoutMs) {
+        clearInterval(timer);
+        reject(new Error('timed out waiting for self-update job state'));
+      }
+    }, 10);
+  });
+}
+
+describe('detectDeployMode & selectRollbackVersions', () => {
+  test('honors explicit docker/source overrides', () => {
+    expect(detectDeployMode('docker', process.cwd())).toBe('docker');
+    expect(detectDeployMode('source', process.cwd())).toBe('source');
+  });
+
+  test('selects up to 3 strictly older stable releases for release builds', () => {
+    const releases = [
+      {
+        tag_name: 'v0.5.0',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-20T00:00:00Z',
+        body: '',
+        html_url: 'https://github.com/yibaiba/mcp-platform/releases/tag/v0.5.0',
+      },
+      {
+        tag_name: 'v0.4.3',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-19T00:00:00Z',
+        body: '',
+        html_url: 'https://github.com/yibaiba/mcp-platform/releases/tag/v0.4.3',
+      },
+      {
+        tag_name: 'v0.4.2',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-18T00:00:00Z',
+        body: '',
+        html_url: 'https://github.com/yibaiba/mcp-platform/releases/tag/v0.4.2',
+      },
+      {
+        tag_name: 'v0.4.1',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-17T00:00:00Z',
+        body: '',
+        html_url: 'https://github.com/yibaiba/mcp-platform/releases/tag/v0.4.1',
+      },
+      {
+        tag_name: 'v0.4.0',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-16T00:00:00Z',
+        body: '',
+        html_url: 'https://github.com/yibaiba/mcp-platform/releases/tag/v0.4.0',
+      },
+      {
+        tag_name: 'v0.3.9',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-15T00:00:00Z',
+        body: '',
+        html_url: 'https://github.com/yibaiba/mcp-platform/releases/tag/v0.3.9',
+      },
+    ];
+    const rollbacks = selectRollbackVersions(
+      { version: 'v0.4.3', commit: 'abc', builtAt: null, release: true },
+      releases,
+    );
+    expect(rollbacks.map((r) => r.version)).toEqual(['v0.4.2', 'v0.4.1', 'v0.4.0']);
+
+    const devRollbacks = selectRollbackVersions(
+      { version: 'dev', commit: 'abc', builtAt: null, release: false },
+      releases,
+    );
+    expect(devRollbacks.map((r) => r.version)).toEqual(['v0.4.3', 'v0.4.2', 'v0.4.1']);
+  });
+});
+
+describe('SelfUpdateService', () => {
+  test('rejects when disabled, docker mode, or unlisted/malformed tag', () => {
+    const disabled = new SelfUpdateService({
+      root: process.cwd(),
+      enabled: false,
+      deployMode: 'source',
+    });
+    expect(() =>
+      disabled.start({ action: 'update', targetVersion: 'v0.4.4', allowedTags: ['v0.4.4'] }),
+    ).toThrow(/SELF_UPDATE_ENABLED/);
+
+    const docker = new SelfUpdateService({
+      root: process.cwd(),
+      enabled: true,
+      deployMode: 'docker',
+    });
+    expect(() =>
+      docker.start({ action: 'update', targetVersion: 'v0.4.4', allowedTags: ['v0.4.4'] }),
+    ).toThrow(/Docker/);
+
+    const source = new SelfUpdateService({
+      root: process.cwd(),
+      enabled: true,
+      deployMode: 'source',
+    });
+    expect(() =>
+      source.start({ action: 'update', targetVersion: 'v0.4.4;rm -rf /', allowedTags: ['v0.4.4'] }),
+    ).toThrow(/GitHub Release/);
+    expect(() =>
+      source.start({ action: 'update', targetVersion: 'v9.9.9', allowedTags: ['v0.4.4'] }),
+    ).toThrow(/GitHub Release/);
+  });
+
+  test('executes backup -> fetch -> checkout -> install -> build -> migrate sequentially and enforces mutex', async () => {
+    const calls: string[] = [];
+    let releaseFirstStep!: () => void;
+    const firstStepGate = new Promise<void>((resolve) => {
+      releaseFirstStep = resolve;
+    });
+
+    const runner: CommandRunner = async (command, args) => {
+      calls.push(`${command} ${args.join(' ')}`);
+      if (args[0] === 'scripts/backup.mjs') {
+        await firstStepGate;
+        return { stdout: 'Backup saved to /var/backups/mcp-platform-20261219', stderr: '' };
+      }
+      return { stdout: 'ok', stderr: '' };
+    };
+
+    const svc = new SelfUpdateService({
+      root: process.cwd(),
+      enabled: true,
+      deployMode: 'source',
+      run: runner,
+    });
+
+    const started = svc.start({
+      action: 'update',
+      targetVersion: 'v0.4.4',
+      allowedTags: ['v0.4.4'],
+    });
+    expect(started.phase).toBe('backup');
+
+    expect(() =>
+      svc.start({
+        action: 'update',
+        targetVersion: 'v0.4.4',
+        allowedTags: ['v0.4.4'],
+      }),
+    ).toThrow(/正在执行/);
+
+    releaseFirstStep();
+    await waitFor(() => svc.job()?.phase === 'need_restart');
+
+    const done = svc.job();
+    expect(done?.needRestart).toBe(true);
+    expect(done?.backupPath).toBe('/var/backups/mcp-platform-20261219');
+    expect(done?.error).toBeNull();
+    expect(calls).toHaveLength(6);
+    expect(calls[0]).toContain('scripts/backup.mjs');
+    expect(calls[1]).toBe('git fetch --tags --force origin');
+    expect(calls[2]).toBe('git checkout --detach v0.4.4');
+    expect(calls[3]).toContain('install --frozen-lockfile');
+    expect(calls[4]).toContain('build');
+    expect(calls[5]).toContain('db:migrate');
+  });
+
+  test('records failed phase cleanly when a command fails and delays restart callback', async () => {
+    const svc = new SelfUpdateService({
+      root: process.cwd(),
+      enabled: true,
+      deployMode: 'source',
+      run: async (_cmd, args) => {
+        if (args[0] === 'checkout') throw new Error('tag not found');
+        return { stdout: '', stderr: '' };
+      },
+    });
+    svc.start({ action: 'rollback', targetVersion: 'v0.4.2', allowedTags: ['v0.4.2'] });
+    await waitFor(() => svc.job()?.phase === 'failed');
+    expect(svc.job()?.error).toContain('checkout');
+    expect(svc.job()?.needRestart).toBe(false);
+
+    const onRestart = vi.fn();
+    svc.setRestartHandler(onRestart);
+    const res = svc.requestRestart();
+    expect(res.restarting).toBe(true);
+    expect(onRestart).not.toHaveBeenCalled();
+    await waitFor(() => onRestart.mock.calls.length === 1, 1500);
+    expect(onRestart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('platformUpdateRoutes access & CLI Bearer guards', () => {
+  function createRouteApp(opts: { role: 'admin' | 'member'; cliGrantId?: string }) {
+    const check = vi.fn(async () => ({ result: { state: 'up_to_date' } }));
+    const applyUpdate = vi.fn(async () => ({ id: 'j1', phase: 'backup', targetVersion: 'v0.4.4' }));
+    const rollbackUpdate = vi.fn(async (_actor: string, raw: unknown) => {
+      const payload = raw as { version?: string; acknowledgeBackup?: boolean };
+      if (payload.acknowledgeBackup !== true) {
+        throw new AppError('BAD_REQUEST', '需确认已备份', 400);
+      }
+      return { id: 'j2', phase: 'backup', targetVersion: payload.version };
+    });
+    const restart = vi.fn(async () => ({ restarting: true, operationId: 'r1', managedHint: 'ok' }));
+    const jobStatus = vi.fn(async () => ({
+      deployMode: 'source',
+      selfUpdateEnabled: true,
+      job: null,
+    }));
+
+    const app = new Hono<ApiEnv>();
+    app.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ code: err.code, message: err.message }, err.status as 400);
+      }
+      return c.json({ code: 'INTERNAL_ERROR', message: err.message }, 500);
+    });
+    app.use('*', async (c, next) => {
+      c.set('ownerId', 'u1');
+      c.set('role', opts.role);
+      if (opts.cliGrantId) c.set('cliGrantId', opts.cliGrantId);
+      await next();
+    });
+    app.route(
+      '/',
+      platformUpdateRoutes({
+        status: vi.fn(async () => ({})),
+        adminStatus: vi.fn(async () => ({})),
+        check,
+        schedule: vi.fn(async () => ({})),
+        jobStatus,
+        applyUpdate,
+        rollbackUpdate,
+        restart,
+      } as unknown as PlatformUpdateService),
+    );
+    return { app, check, applyUpdate, rollbackUpdate, restart };
+  }
+
+  test('blocks CLI Bearer tokens on apply, rollback, and restart', async () => {
+    const { app, applyUpdate, rollbackUpdate, restart } = createRouteApp({
+      role: 'admin',
+      cliGrantId: 'grant-123',
+    });
+
+    const r1 = await app.request('/admin/platform-update/apply', {
+      method: 'POST',
+    });
+    expect(r1.status).toBe(403);
+    expect((await r1.json()).code).toBe('CLI_FORBIDDEN');
+
+    const r2 = await app.request('/admin/platform-update/rollback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 'v0.4.2', acknowledgeBackup: true }),
+    });
+    expect(r2.status).toBe(403);
+
+    const r3 = await app.request('/admin/platform-update/restart', { method: 'POST' });
+    expect(r3.status).toBe(403);
+
+    expect(applyUpdate).not.toHaveBeenCalled();
+    expect(rollbackUpdate).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  test('passes force=true and validates rollback payload for browser admin', async () => {
+    const { app, check, applyUpdate, rollbackUpdate } = createRouteApp({ role: 'admin' });
+
+    const rCheck = await app.request('/admin/platform-update?force=true', { method: 'POST' });
+    expect(rCheck.status).toBe(200);
+    expect(check).toHaveBeenCalledWith('u1', { force: true });
+
+    const rApply = await app.request('/admin/platform-update/apply', {
+      method: 'POST',
+    });
+    expect(rApply.status).toBe(202);
+    expect(applyUpdate).toHaveBeenCalledWith('u1');
+
+    const rBadRollback = await app.request('/admin/platform-update/rollback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 'v0.4.2', acknowledgeBackup: false }),
+    });
+    expect(rBadRollback.status).toBe(400);
+
+    const rRollback = await app.request('/admin/platform-update/rollback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 'v0.4.2', acknowledgeBackup: true }),
+    });
+    expect(rRollback.status).toBe(202);
+    expect(rollbackUpdate).toHaveBeenCalledWith('u1', {
+      version: 'v0.4.2',
+      acknowledgeBackup: true,
+    });
+  });
+});
