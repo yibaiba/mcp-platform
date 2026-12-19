@@ -15,21 +15,21 @@ export type { VersionStatus };
 
 function renderInlineMarkdown(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
+  const pattern = /(\*\*[\s\S]+?\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
   let key = 0;
   for (const match of text.matchAll(pattern)) {
     const start = match.index ?? 0;
     if (start > last) parts.push(text.slice(last, start));
     const token = match[0];
-    if (token.startsWith('`') && token.endsWith('`')) {
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(<strong key={key++}>{renderInlineMarkdown(token.slice(2, -2))}</strong>);
+    } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
         <code key={key++} className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
           {token.slice(1, -1)}
         </code>,
       );
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith('[')) {
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
       const href = linkMatch ? safeHttpUrl(linkMatch[2]) : undefined;
