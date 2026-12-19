@@ -1,6 +1,15 @@
-import { Disclosure } from '../../components/shared/Disclosure.js';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
+import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { nameNeedsToolPrefix, parseArgumentLines } from '@platform/contracts';
+import { Disclosure } from '../../components/shared/Disclosure.js';
+import { Badge } from '../../components/ui/badge.js';
+import { Button } from '../../components/ui/button.js';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '../../components/ui/collapsible.js';
 import { Input } from '../../components/ui/input.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { SelectItem } from '../../components/ui/select.js';
@@ -9,7 +18,6 @@ import { CheckChoice } from '../../components/shared/CheckChoice.js';
 import { Field, Form, value } from '../../components/shared/Controls.js';
 import { api, json, type Device } from '../../lib/api.js';
 import { useMe } from '../../lib/me.js';
-import { parseArgumentLines } from '@platform/contracts';
 import { parseJsonObject } from './jsonField.js';
 import { ArgumentsField } from './ArgumentsField.js';
 import { connectNow, type ConnectOutcome } from './connectNow.js';
@@ -21,6 +29,12 @@ const idOf = (value: unknown) =>
   value && typeof value === 'object' && 'id' in value && typeof value.id === 'string'
     ? value.id
     : undefined;
+
+const IDLE_PRESETS = [
+  { label: '5 分钟', seconds: '300' },
+  { label: '15 分钟', seconds: '900' },
+  { label: '关闭', seconds: '' },
+] as const;
 
 export function ConnectionForm({
   devices,
@@ -40,6 +54,18 @@ export function ConnectionForm({
   const [transport, setTransport] = useState(initialDeviceId ? 'stdio' : 'http');
   const [mode, setMode] = useState('existing');
   const [sshRiskAck, setSshRiskAck] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [identityMode, setIdentityMode] = useState<'shared' | 'independent'>('shared');
+  const [pinToolDefinitions, setPinToolDefinitions] = useState(false);
+  const [idleTimeoutSec, setIdleTimeoutSec] = useState('');
+  const [secondarySummary, setSecondarySummary] = useState({
+    toolPrefix: '',
+    cwd: '',
+    hasHeaders: false,
+    hasEnv: false,
+    hasExtraJson: false,
+  });
+  const advancedRef = useRef<HTMLDivElement>(null);
   // What the tool-prefix suggestion is based on, kept in sync while the user types.
   const [draft, setDraft] = useState({ name: '', url: '', command: '', args: '' });
   // Platform-host stdio is admin-only behind PLATFORM_STDIO_ENABLED; ssh-stdio is admin-only.
@@ -51,6 +77,36 @@ export function ConnectionForm({
   const isSshStdio = adapter === 'direct' && transport === 'ssh-stdio';
   const isStdioLike = transport === 'stdio' || isSshStdio;
   const needsCommand = isStdioLike || (adapter === 'device' && mode === 'managed');
+
+  const syncSecondarySummary = () => {
+    requestAnimationFrame(() => {
+      const root = advancedRef.current;
+      if (!root) return;
+      const read = (selector: string) =>
+        (root.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement | null)?.value ?? '';
+      const rawJson = read('textarea[name="advanced"]').trim();
+      const hasExtraJson = Boolean(rawJson && rawJson !== '{}');
+      setSecondarySummary({
+        toolPrefix: read('input[name="toolPrefix"]').trim(),
+        cwd: read('input[name="cwd"]').trim(),
+        hasHeaders: Boolean(read('input[name="headers"]').trim()),
+        hasEnv: Boolean(read('input[name="env"]').trim()),
+        hasExtraJson,
+      });
+    });
+  };
+
+  const activeOverrides: string[] = [];
+  if (secondarySummary.toolPrefix) activeOverrides.push(`前缀 ${secondarySummary.toolPrefix}`);
+  if (identityMode === 'independent') activeOverrides.push('独立身份');
+  if (idleTimeoutSec.trim()) activeOverrides.push(`闲置 ${idleTimeoutSec.trim()}s 休眠`);
+  if (pinToolDefinitions) activeOverrides.push('防篡改锁定');
+  if (needsCommand && secondarySummary.cwd) activeOverrides.push('自定义目录');
+  if (!isStdioLike && secondarySummary.hasHeaders) activeOverrides.push('请求头');
+  if (needsCommand && secondarySummary.hasEnv) activeOverrides.push('环境变量');
+  if (secondarySummary.hasExtraJson) activeOverrides.push('高级 JSON');
+  const needsPrefixHint = !secondarySummary.toolPrefix && nameNeedsToolPrefix(draft.name);
+
   async function submit(data: FormData) {
     if (isSshStdio && !sshRiskAck)
       throw new Error('请先勾选确认已阅读并了解 SSH 密钥远端命令模式的安全风险');
@@ -62,6 +118,20 @@ export function ConnectionForm({
     if (isSshStdio && !sshKnownHost && !sshTrustFirstUse)
       throw new Error('请填写远端主机公钥指纹（known_hosts），或勾选首次连接自动信任（TOFU）');
     const sshPortRaw = isSshStdio ? Number(value(data, 'sshPort') || '22') : 22;
+    const idleRaw = value(data, 'idleTimeoutSec').trim();
+    let idleTimeoutMs: number | undefined;
+    if (idleRaw) {
+      const parsed = Number(idleRaw);
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        throw new Error('空闲休眠时间必须是大于等于 1 的秒数');
+      }
+      idleTimeoutMs = Math.round(parsed * 1000);
+    }
+    const extraLifecycle =
+      extra.lifecycle && typeof extra.lifecycle === 'object' && !Array.isArray(extra.lifecycle)
+        ? (extra.lifecycle as Record<string, unknown>)
+        : undefined;
+    const cwd = needsCommand ? value(data, 'cwd').trim() : '';
     const config = {
       ...extra,
       // Rows win over the same key pasted into the JSON field.
@@ -76,7 +146,7 @@ export function ConnectionForm({
       url: !isStdioLike ? value(data, 'url') : undefined,
       command: needsCommand ? value(data, 'command') || undefined : undefined,
       args: needsCommand ? parseArgumentLines(value(data, 'args')) : [],
-      ...(isSshStdio && value(data, 'cwd').trim() ? { cwd: value(data, 'cwd').trim() } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(isSshStdio
         ? {
             ssh: {
@@ -89,7 +159,18 @@ export function ConnectionForm({
             },
           }
         : {}),
+      identityMode,
       pinToolDefinitions: data.has('pinToolDefinitions'),
+      ...(idleTimeoutMs !== undefined
+        ? {
+            lifecycle: {
+              startup: 'eager',
+              shutdownGraceMs: 5000,
+              ...extraLifecycle,
+              idleTimeoutMs,
+            },
+          }
+        : {}),
     };
     const created = save
       ? await save(config)
@@ -98,8 +179,22 @@ export function ConnectionForm({
     const id = idOf(created);
     if (onConnected && id) onConnected(await connectNow(id));
   }
+
   return (
-    <Form label={onConnected ? '保存并连接' : '保存连接'} submit={submit}>
+    <Form
+      label={onConnected ? '保存并连接' : '保存连接'}
+      submit={submit}
+      onInvalid={(event) => {
+        const input = event.target as HTMLInputElement;
+        if (advancedOpen || !advancedRef.current?.contains(input)) return;
+        event.preventDefault();
+        setAdvancedOpen(true);
+        requestAnimationFrame(() => {
+          input.focus();
+          input.reportValidity();
+        });
+      }}
+    >
       <div
         className="form-grid"
         onChange={(event) => {
@@ -200,9 +295,6 @@ export function ConnectionForm({
             <Field label="SSH 用户名" hint="请使用受限专用低权限账号，严禁使用 root">
               <Input name="sshUsername" placeholder="例如：mcp_runner" required autoComplete="off" />
             </Field>
-            <Field label="远端工作目录（可选）">
-              <Input name="cwd" placeholder="例如：/srv/mcp（留空使用远端默认目录）" />
-            </Field>
             <div className="sm:col-span-2">
               <Field
                 label="SSH 私钥（PEM / OpenSSH 格式）"
@@ -269,17 +361,7 @@ export function ConnectionForm({
           </>
         ) : null}
       </div>
-      <ToolPrefixField
-        source={{
-          name: draft.name,
-          url: !isStdioLike ? draft.url : undefined,
-          command: needsCommand ? draft.command : undefined,
-          args: needsCommand ? parseArgumentLines(draft.args) : undefined,
-        }}
-      />
-      <CheckChoice name="pinToolDefinitions" value="true">
-        锁定工具定义（防 Rug-Pull 静默篡改：上游修改描述或参数后暂停调用，待人工复核确认）
-      </CheckChoice>
+
       {isSshStdio ? (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
           <CheckChoice
@@ -293,39 +375,160 @@ export function ConnectionForm({
           </CheckChoice>
         </div>
       ) : null}
-      <Disclosure
-        keepMounted
-        title={isStdioLike ? '环境变量' : needsCommand ? '请求头与环境变量' : '请求头'}
+
+      <Collapsible
+        open={advancedOpen}
+        onOpenChange={setAdvancedOpen}
+        className="rounded-lg border border-border/80 bg-muted/15 px-3.5 py-2.5"
       >
-        <div className="grid gap-4">
-          {!isStdioLike ? (
-            <KeyValueEditor
-              kind="headers"
-              name="headers"
-              hint="每次请求都会带上，例如 Authorization。值加密存储，保存后不再显示。"
+        <CollapsibleTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              className="group flex h-auto w-full flex-wrap items-center justify-between gap-2 px-0 py-1 text-left"
             />
-          ) : null}
-          {needsCommand ? (
-            <KeyValueEditor
-              kind="env"
-              name="env"
-              hint="传给启动的进程，例如 API_KEY。值加密存储，保存后不再显示。"
-            />
-          ) : null}
-        </div>
-      </Disclosure>
-      <Disclosure keepMounted title="高级：其他连接字段（JSON）">
-        <Field
-          label="其他连接字段（JSON）"
-          hint={
-            isStdioLike
-              ? '可选。例如 cwd 指定执行目录；凭证加密存储。环境变量请用上方表单，这里也写了 env 的话会合并，同名以表单为准。'
-              : '可选。例如 oauth 预注册客户端、cwd；凭证加密存储。请求头和环境变量请用上方表单，这里也写了的话会合并，同名以表单为准。'
           }
         >
-          <Textarea name="advanced" defaultValue="{}" rows={4} />
-        </Field>
-      </Disclosure>
+          <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+            <ChevronDown
+              className="size-4 -rotate-90 text-muted-foreground transition-transform group-data-panel-open:rotate-0"
+              aria-hidden="true"
+            />
+            <SlidersHorizontal className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            高级设置
+          </span>
+          <span className="flex flex-wrap items-center gap-1.5">
+            {activeOverrides.length > 0 ? (
+              <Badge variant="secondary" className="font-normal">
+                {activeOverrides.length} 项自定义 ·{' '}
+                {activeOverrides.slice(0, 2).join('、')}
+                {activeOverrides.length > 2 ? '…' : ''}
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="font-normal text-muted-foreground">
+                默认配置
+              </Badge>
+            )}
+            {needsPrefixHint ? (
+              <Badge variant="outline" className="border-amber-500/40 font-normal text-amber-700 dark:text-amber-300">
+                建议设英文前缀
+              </Badge>
+            ) : null}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent keepMounted className="pt-4 data-closed:hidden">
+          <div
+            ref={advancedRef}
+            className="grid gap-4"
+            onChange={syncSecondarySummary}
+            onClick={syncSecondarySummary}
+          >
+            <ToolPrefixField
+              source={{
+                name: draft.name,
+                url: !isStdioLike ? draft.url : undefined,
+                command: needsCommand ? draft.command : undefined,
+                args: needsCommand ? parseArgumentLines(draft.args) : undefined,
+              }}
+            />
+
+            <div className="form-grid">
+              <Field
+                label="上游身份隔离模式"
+                hint="默认复用连接账号；多密钥或多用户独立凭据场景可选按调用凭证隔离。"
+              >
+                <SelectControl
+                  name="identityMode"
+                  value={identityMode}
+                  onValueChange={(next) => setIdentityMode(next as 'shared' | 'independent')}
+                >
+                  <SelectItem value="shared">复用连接账号（默认）</SelectItem>
+                  <SelectItem value="independent">按调用凭证独立授权</SelectItem>
+                </SelectControl>
+              </Field>
+              <div className="space-y-1.5">
+                <Field
+                  label="空闲休眠时间（秒，可选）"
+                  hint="Scale-to-Zero：无调用超过此时长自动休眠释放进程/内存，下次调用自动唤醒；留空保持常驻。"
+                >
+                  <Input
+                    name="idleTimeoutSec"
+                    type="number"
+                    min={1}
+                    placeholder="例如：300（留空不自动休眠）"
+                    value={idleTimeoutSec}
+                    onChange={(event) => setIdleTimeoutSec(event.target.value)}
+                  />
+                </Field>
+                <div className="flex flex-wrap gap-1.5">
+                  {IDLE_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.label}
+                      type="button"
+                      size="xs"
+                      variant={idleTimeoutSec === preset.seconds ? 'secondary' : 'outline'}
+                      onClick={() => setIdleTimeoutSec(preset.seconds)}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {needsCommand ? (
+              <Field label="工作目录（可选）">
+                <Input
+                  name="cwd"
+                  placeholder={
+                    isSshStdio ? '例如：/srv/mcp（留空使用远端默认目录）' : '留空使用默认工作目录'
+                  }
+                />
+              </Field>
+            ) : null}
+
+            <CheckChoice
+              name="pinToolDefinitions"
+              value="true"
+              checked={pinToolDefinitions}
+              onCheckedChange={setPinToolDefinitions}
+            >
+              锁定工具定义（防 Rug-Pull 静默篡改：上游修改描述或参数后暂停调用，待人工复核确认）
+            </CheckChoice>
+
+            <div className="grid gap-4 border-t border-border/60 pt-4">
+              {!isStdioLike ? (
+                <KeyValueEditor
+                  kind="headers"
+                  name="headers"
+                  hint="每次请求都会带上，例如 Authorization。值加密存储，保存后不再显示。"
+                />
+              ) : null}
+              {needsCommand ? (
+                <KeyValueEditor
+                  kind="env"
+                  name="env"
+                  hint="传给启动的进程，例如 API_KEY。值加密存储，保存后不再显示。"
+                />
+              ) : null}
+            </div>
+
+            <Disclosure keepMounted title="开发者选项：其他连接字段（JSON）">
+              <Field
+                label="其他连接字段（JSON）"
+                hint={
+                  isStdioLike
+                    ? '可选。例如额外配置字段；凭证加密存储。环境变量请用上方表单，这里也写了 env 的话会合并，同名以表单为准。'
+                    : '可选。例如 oauth 预注册客户端；凭证加密存储。请求头和环境变量请用上方表单，这里也写了的话会合并，同名以表单为准。'
+                }
+              >
+                <Textarea name="advanced" defaultValue="{}" rows={4} />
+              </Field>
+            </Disclosure>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </Form>
   );
 }

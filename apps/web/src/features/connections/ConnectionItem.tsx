@@ -1,22 +1,36 @@
 import { useState } from 'react';
 import { connectorPresets } from '@platform/contracts';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
   ArrowUpCircle,
+  Check,
+  Copy,
   Info,
   KeyRound,
   LoaderCircle,
   MoreHorizontal,
+  Plug,
+  PowerOff,
   RefreshCw,
   RotateCcw,
   Settings2,
   ShieldCheck,
+  ShieldOff,
+  Terminal,
   Wrench,
 } from 'lucide-react';
 import { toast } from '../../components/shared/Toast.js';
-import { api, type Connection, type Device } from '../../lib/api.js';
-import { InlineStatus, Status } from '../../components/shared/Controls.js';
+import { api, ApiError, json, type Connection, type Device } from '../../lib/api.js';
+import { copyToClipboard } from '../../lib/clipboard.js';
+import {
+  date,
+  Feedback,
+  InlineStatus,
+  relativeTime,
+  Status,
+} from '../../components/shared/Controls.js';
+import { Badge } from '../../components/ui/badge.js';
 import { Hint } from '../../components/ui/tooltip.js';
 import { Button } from '../../components/ui/button.js';
 import {
@@ -45,6 +59,16 @@ type Operation = { label: string; action: () => Promise<unknown>; inspect?: bool
 export type ConnectionInspection = { title: string; result: unknown };
 /** Result of adding or authorizing a connection, shown on its own row. */
 export type ConnectionNotice = { connectionId: string; message: string; error?: Error | null };
+
+type ConnectionDiagnostics = {
+  connectionId: string;
+  status: string;
+  idleSleepMs: number | null;
+  recovery: { sessionId: string; attempts?: number; nextAttemptAt?: string | null }[];
+  stderrTail: string;
+  truncated: boolean;
+  updatedAt: string | null;
+};
 
 export function ConnectionItem({
   connection,
@@ -78,6 +102,7 @@ export function ConnectionItem({
   const [failure, setFailure] = useState<{ label: string; message: string }>();
   const [message, setMessage] = useState('');
   const [authorizationOpen, setAuthorizationOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const connected = connection.status === 'connected';
@@ -91,6 +116,7 @@ export function ConnectionItem({
     connection.source !== 'sftp' &&
     (connection.source === 'openapi' || Boolean(connection.url));
   const root = `/connections/${connection.id}`;
+
   async function run(operation: Operation) {
     setBusy(operation.label);
     setFailure(undefined);
@@ -101,7 +127,11 @@ export function ConnectionItem({
         onInspect({ title: `${connection.name} · ${operation.label}`, result });
       else {
         const text =
-          operation.label === '刷新工具列表' ? '工具列表已刷新' : `${operation.label}已完成`;
+          operation.label === '刷新工具列表'
+            ? '工具列表已刷新'
+            : operation.label === '断开连接'
+              ? '连接已断开'
+              : `${operation.label}已完成`;
         setMessage(text);
         toast.success(`${connection.name}：${text}`);
       }
@@ -115,12 +145,59 @@ export function ConnectionItem({
       setBusy('');
     }
   }
+
   const perform = (operation: string, label: string, inspect = false) =>
     void run({
       label,
       inspect,
       action: () => api(`${root}/${operation}`, { method: 'POST' }),
     });
+
+  const togglePinToolDefinitions = () => {
+    const nextPinned = !connection.pinToolDefinitions;
+    const label = nextPinned ? '开启防篡改锁定' : '关闭防篡改锁定';
+    const wasConnected = connection.status === 'connected';
+    void (async () => {
+      setBusy(label);
+      setFailure(undefined);
+      setMessage('');
+      try {
+        await api(root, {
+          method: 'PATCH',
+          body: json({
+            revision: connection.revision,
+            pinToolDefinitions: nextPinned,
+          }),
+        });
+        if (wasConnected) {
+          try {
+            await api(`${root}/discover`, { method: 'POST' });
+          } catch (reconnectError) {
+            const reason =
+              reconnectError instanceof Error ? reconnectError.message : String(reconnectError);
+            toast.success(`${connection.name}：${label}已保存`);
+            setFailure({
+              label: '重新连接',
+              message: `${label}已保存，但重新连接失败：${reason}`,
+            });
+            return;
+          }
+        }
+        const text = nextPinned ? '已开启防 Rug-Pull 锁定' : '已关闭防 Rug-Pull 锁定';
+        setMessage(text);
+        toast.success(`${connection.name}：${text}`);
+      } catch (error) {
+        setFailure({
+          label,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        await query.invalidateQueries();
+        setBusy('');
+      }
+    })();
+  };
+
   const error = failure?.message ?? notice?.error?.message ?? connection.error;
   const needsAuthorization =
     supportsAuthorization &&
@@ -130,6 +207,7 @@ export function ConnectionItem({
     : connection.identityMode === 'independent'
       ? '认证方式：按调用凭证隔离'
       : '认证方式：复用连接账号';
+
   return (
     <section
       id={`connection-${connection.id}`}
@@ -172,18 +250,33 @@ export function ConnectionItem({
                 可回滚至 {packageUpdate.rollbackVersion}
               </button>
             ) : null}
-            {connection.pinToolDefinitions ? (
-              <Hint content="已开启防 Rug-Pull 锁定：上游静默修改工具定义后将暂停调用，待人工复核确认">
-                <span
-                  tabIndex={0}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
-                  aria-label="已开启防篡改锁定"
-                >
+            <Hint
+              content={
+                connection.pinToolDefinitions
+                  ? '已开启防 Rug-Pull 锁定（上游修改工具定义后将暂停调用）；点击关闭'
+                  : '未开启防 Rug-Pull 锁定；点击一键开启工具定义哈希锁定'
+              }
+            >
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                aria-pressed={Boolean(connection.pinToolDefinitions)}
+                aria-label={`${connection.name}：${connection.pinToolDefinitions ? '关闭' : '开启'}防 Rug-Pull 锁定`}
+                onClick={togglePinToolDefinitions}
+                className={
+                  connection.pinToolDefinitions
+                    ? 'inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-300 transition-colors'
+                    : 'inline-flex items-center gap-1 rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground disabled:opacity-50 transition-colors'
+                }
+              >
+                {connection.pinToolDefinitions ? (
                   <ShieldCheck size={12} aria-hidden="true" />
-                  已锁定
-                </span>
-              </Hint>
-            ) : null}
+                ) : (
+                  <ShieldOff size={12} aria-hidden="true" />
+                )}
+                {connection.pinToolDefinitions ? '已锁定' : '未锁定'}
+              </button>
+            </Hint>
             <Hint content={`${executionLocation(connection, devices)} · ${identity}`}>
               <span
                 tabIndex={0}
@@ -199,58 +292,84 @@ export function ConnectionItem({
           </p>
         </div>
         <div
-          className="flex items-center gap-2 max-sm:w-full max-sm:justify-end"
+          className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:justify-end"
           aria-busy={Boolean(busy)}
         >
           {connected ? (
             <>
               <Button
                 variant="outline"
+                size="sm"
                 render={<Link to="/profiles" search={{ connectionId: connection.id }} />}
               >
                 给 Agent 授权
               </Button>
               <Button
                 variant="ghost"
+                size="sm"
                 render={<Link to="/tools" search={{ connectionId: connection.id }} />}
               >
                 <Wrench size={14} aria-hidden="true" />
                 调试工具
               </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={Boolean(busy)}
+                aria-label={`断开 ${connection.name}`}
+                onClick={() => perform('stop', '断开连接')}
+              >
+                <PowerOff size={14} aria-hidden="true" />
+                断开
+              </Button>
             </>
-          ) : error ? null : (
+          ) : (
             <Button
               variant="outline"
+              size="sm"
               disabled={Boolean(busy)}
-              onClick={() => perform('discover', '刷新工具列表')}
+              aria-label={`连接 ${connection.name}`}
+              onClick={() => perform('discover', '连接')}
             >
               {busy ? (
                 <LoaderCircle
                   className="animate-spin motion-reduce:animate-none"
                   aria-hidden="true"
                 />
+              ) : error ? (
+                <RefreshCw size={14} aria-hidden="true" />
               ) : (
-                <RefreshCw aria-hidden="true" />
+                <Plug size={14} aria-hidden="true" />
               )}
-              {busy || '连接'}
+              {busy || (error ? '重连' : '连接')}
             </Button>
           )}
           {needsAuthorization ? (
             <Button
               variant="ghost"
+              size="sm"
               disabled={Boolean(busy)}
               onClick={() => setAuthorizationOpen(true)}
             >
               <KeyRound aria-hidden="true" /> 授权与账号
             </Button>
           ) : null}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`查看 ${connection.name} 诊断日志`}
+            onClick={() => setDiagnosticsOpen(true)}
+          >
+            <Terminal size={14} aria-hidden="true" />
+            诊断日志
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-10 max-sm:size-11"
+                  className="size-9 max-sm:size-11"
                   disabled={Boolean(busy)}
                 />
               }
@@ -261,6 +380,10 @@ export function ConnectionItem({
             <DropdownMenuContent align="end" className="min-w-48">
               <DropdownMenuItem onClick={() => onEdit(connection)}>
                 <Settings2 /> 编辑连接
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={togglePinToolDefinitions}>
+                {connection.pinToolDefinitions ? <ShieldOff /> : <ShieldCheck />}
+                {connection.pinToolDefinitions ? '关闭防 Rug-Pull 锁定' : '开启防 Rug-Pull 锁定'}
               </DropdownMenuItem>
               {onPackageUpdate &&
               (packageUpdate?.manageable ||
@@ -283,6 +406,9 @@ export function ConnectionItem({
               ) : null}
               <DropdownMenuItem onClick={() => onShare(connection)}>共享连接</DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => setDiagnosticsOpen(true)}>
+                <Terminal /> 诊断日志（stderr）
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => perform('check', '健康检查', true)}>
                 健康检查
               </DropdownMenuItem>
@@ -329,6 +455,20 @@ export function ConnectionItem({
         onEdit={() => onEdit(connection)}
         onRetry={() => perform('discover', '刷新工具列表')}
       />
+      {error ? (
+        <div className="mt-1.5 flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="text-muted-foreground"
+            onClick={() => setDiagnosticsOpen(true)}
+          >
+            <Terminal size={12} aria-hidden="true" />
+            查看实时诊断日志排障
+          </Button>
+        </div>
+      ) : null}
       {notice && !notice.error ? (
         <p className="mt-2 text-xs">
           <InlineStatus onDone={onNoticeDone}>{notice.message}</InlineStatus>
@@ -390,6 +530,192 @@ export function ConnectionItem({
           />
         </DialogContent>
       </Dialog>
+      <ConnectionDiagnosticsDialog
+        connection={connection}
+        open={diagnosticsOpen}
+        onOpenChange={setDiagnosticsOpen}
+      />
     </section>
+  );
+}
+
+function ConnectionDiagnosticsDialog({
+  connection,
+  open,
+  onOpenChange,
+}: {
+  connection: Connection;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const diagnostics = useQuery({
+    queryKey: ['connection-diagnostics', connection.id],
+    queryFn: () => api<ConnectionDiagnostics>(`/connections/${connection.id}/diagnostics`),
+    enabled: open,
+    retry: false,
+  });
+
+  const isNotFound = diagnostics.error instanceof ApiError && diagnostics.error.status === 404;
+  const data = diagnostics.data;
+  const effectiveStatus = data?.status ?? connection.status;
+  const effectiveIdleMs =
+    data !== undefined ? data.idleSleepMs : (connection.lifecycle?.idleTimeoutMs ?? null);
+  const recoveryRows =
+    data?.recovery ??
+    (connection.recovery ?? []).map((item, idx) => ({
+      sessionId: item.sessionId ?? `session-${idx + 1}`,
+      attempts: item.attempts,
+      nextAttemptAt: item.nextAt ?? null,
+    }));
+  const stderrTail = data?.stderrTail ?? '';
+
+  const handleCopy = async () => {
+    if (!stderrTail) return;
+    try {
+      await copyToClipboard(stderrTail);
+      setCopied(true);
+      toast.success('已复制脱敏诊断日志');
+      setTimeout(() => setCopied(false), 2000);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '复制失败');
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{connection.name} · 诊断日志</DialogTitle>
+          <DialogDescription>
+            展示连接运行状态、空闲休眠/自动恢复调度以及经过脱敏处理的最近 stderr 尾部日志。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">状态</span>
+                <Status value={effectiveStatus} />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">闲置休眠</span>
+                <span className="font-medium text-foreground">
+                  {effectiveIdleMs != null ? `${Math.round(effectiveIdleMs / 1000)} 秒` : '未开启'}
+                </span>
+              </div>
+              {data?.updatedAt ? (
+                <div className="flex items-center gap-1.5" title={date(data.updatedAt)}>
+                  <span className="text-muted-foreground">最近更新</span>
+                  <span className="font-medium text-foreground">{relativeTime(data.updatedAt)}</span>
+                </div>
+              ) : null}
+              {data?.truncated ? (
+                <Badge variant="outline" className="text-[11px] font-normal">
+                  已截断（仅保留最近 32 KiB）
+                </Badge>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={diagnostics.isFetching}
+                onClick={() => void diagnostics.refetch()}
+              >
+                <RefreshCw
+                  size={12}
+                  className={
+                    diagnostics.isFetching ? 'animate-spin motion-reduce:animate-none' : undefined
+                  }
+                  aria-hidden="true"
+                />
+                刷新
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={!stderrTail}
+                onClick={() => void handleCopy()}
+              >
+                {copied ? (
+                  <Check size={12} aria-hidden="true" />
+                ) : (
+                  <Copy size={12} aria-hidden="true" />
+                )}
+                {copied ? '已复制' : '复制日志'}
+              </Button>
+            </div>
+          </div>
+
+          {isNotFound ? (
+            <div
+              role="status"
+              className="rounded-md border border-border/80 bg-muted/30 p-3 text-xs text-muted-foreground"
+            >
+              当前后端服务尚未启用实时 stderr 诊断日志接口（404），下方展示该连接的已知状态摘要。
+            </div>
+          ) : diagnostics.error ? (
+            <Feedback error={diagnostics.error} onRetry={() => diagnostics.refetch()} />
+          ) : null}
+
+          {recoveryRows.length > 0 ? (
+            <section className="space-y-1.5" aria-label="自动恢复调度">
+              <h4 className="text-xs font-medium text-muted-foreground">自动恢复调度</h4>
+              <div className="divide-y rounded-md border border-border/70 bg-background/60 text-xs">
+                {recoveryRows.map((row) => (
+                  <div
+                    key={row.sessionId}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <code className="text-[11px] text-foreground">{row.sessionId}</code>
+                    <span className="text-muted-foreground">
+                      {row.attempts !== undefined ? `已重试 ${row.attempts} 次` : '等待恢复'}
+                      {row.nextAttemptAt
+                        ? ` · 下次尝试 ${date(row.nextAttemptAt)}`
+                        : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          <section className="space-y-1.5" aria-label="脱敏 stderr 日志">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-medium text-muted-foreground">stderr 诊断输出（已脱敏）</h4>
+              <span className="text-[11px] text-muted-foreground">
+                凭证明文已自动屏蔽，不会出现在日志中
+              </span>
+            </div>
+            {diagnostics.isPending ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border border-border/70 bg-muted/20 p-4 text-xs text-muted-foreground"
+              >
+                <LoaderCircle
+                  size={14}
+                  className="animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                正在读取诊断日志…
+              </div>
+            ) : stderrTail ? (
+              <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/80 bg-muted/30 p-3 font-mono text-xs leading-relaxed text-foreground">
+                {stderrTail}
+              </pre>
+            ) : !isNotFound && !diagnostics.error ? (
+              <div className="rounded-md border border-dashed border-border/80 bg-muted/15 p-4 text-xs text-muted-foreground">
+                当前暂无 stderr 诊断输出。HTTP / SSE 远程连接不会产生本地进程 stderr；若为 stdio
+                连接，请先触发连接或等待进程输出后再点「刷新」。
+              </div>
+            ) : null}
+          </section>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
