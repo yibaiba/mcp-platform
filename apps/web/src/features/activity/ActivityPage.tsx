@@ -2,7 +2,7 @@ import { PageHeader } from '../../components/shared/PageHeader.js';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Action, ListSkeleton, statusText } from '../../components/shared/Controls.js';
-import { History, MoreHorizontal } from 'lucide-react';
+import { Download, History, MoreHorizontal } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +31,7 @@ import {
   type Device,
 } from '../../lib/api.js';
 import { Empty, Feedback } from '../../components/shared/Controls.js';
+import { toast } from '../../components/shared/Toast.js';
 import { ActivityFilters } from './ActivityFilters.js';
 import type { ActivitySearch } from './activitySearch.js';
 import { callNames } from './callPresentation.js';
@@ -44,6 +45,7 @@ export default function ActivityPage() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [cleaning, setCleaning] = useState(false);
   const [preview, setPreview] = useState<{ count: number; token: string } | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
   const search = new URLSearchParams(
     Object.entries(filters).filter(([key, value]) => key !== 'callId' && Boolean(value)) as [
       string,
@@ -115,29 +117,96 @@ export default function ActivityPage() {
         body: JSON.stringify(Object.fromEntries(new URLSearchParams(search))),
       }),
     );
+  const exportCalls = async (format: 'csv' | 'json') => {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    try {
+      const exportParams = new URLSearchParams(search);
+      exportParams.set('format', format);
+      const response = await fetch(`/api/v1/activity/export?${exportParams.toString()}`, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        let message = `导出失败 (${response.status})`;
+        if (text) {
+          try {
+            const parsed = JSON.parse(text) as { error?: string };
+            if (parsed.error) message = parsed.error;
+          } catch {
+            // Keep fallback error message
+          }
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') ?? '';
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const filename = match?.[1] ?? `activity-calls.${format}`;
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+      toast.success(`已导出调用记录（${format.toUpperCase()}）`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '导出调用记录失败');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
   return (
     <>
       <PageHeader
         title="运行记录"
         actions={
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon" />}
-              aria-label="运行记录更多操作"
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={exportingFormat !== null}
+              onClick={() => void exportCalls('csv')}
             >
-              <MoreHorizontal aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuItem
-                onClick={() => {
-                  setPreview(null);
-                  setCleaning(true);
-                }}
+              <Download size={13} aria-hidden="true" />
+              {exportingFormat === 'csv' ? '导出中…' : '导出 CSV'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={exportingFormat !== null}
+              onClick={() => void exportCalls('json')}
+            >
+              <Download size={13} aria-hidden="true" />
+              {exportingFormat === 'json' ? '导出中…' : '导出 JSON'}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button variant="ghost" size="icon" />}
+                aria-label="运行记录更多操作"
               >
-                清理当前范围的记录…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <MoreHorizontal aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setPreview(null);
+                    setCleaning(true);
+                  }}
+                >
+                  清理当前范围的记录…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         }
       />
       <Feedback

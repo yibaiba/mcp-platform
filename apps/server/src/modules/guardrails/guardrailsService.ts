@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { z } from 'zod';
 import { networkConfiguration, type Database } from '@platform/db';
 import {
   DEFAULT_CIRCUIT_BREAKER_POLICY,
@@ -41,14 +42,90 @@ import { matchGlob, QuotaCircuitEngine } from './quotaCircuitEngine.js';
 
 const MAX_EVENTS_PER_OWNER = 120;
 const WINDOW_24H_MS = 24 * 3_600_000;
+const MAX_RESOLVED_HISTORY = 500;
+const MAX_CONSUMED_NONCES = 2_000;
+
+const remoteApprovalTokenPayloadSchema = z
+  .object({
+    v: z.literal(1),
+    aid: z.string().min(1).max(128),
+    oid: z.string().min(1).max(128),
+    nonce: z.string().min(16).max(128),
+    exp: z.number().int().positive(),
+  })
+  .strict();
+
+type RemoteApprovalTokenPayload = z.infer<typeof remoteApprovalTokenPayloadSchema>;
+
+export const remoteApprovalDecisionInputSchema = z
+  .object({
+    token: z.string().trim().min(1).max(4096),
+    decision: z.enum(['approve', 'deny']),
+    note: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export type RemoteApprovalStatus = 'pending' | 'resolved' | 'expired';
+
+export type RemoteApprovalView = {
+  approvalId: string;
+  agentName: string;
+  toolName: string;
+  connectionName: string;
+  safety: ToolSafety;
+  matchedReason: string;
+  argumentsPreview: Record<string, unknown>;
+  createdAt: string;
+  expiresAt: string;
+  status: RemoteApprovalStatus;
+  decision?: 'approve' | 'deny' | 'timeout' | 'aborted';
+  resolvedAt?: string;
+};
+
+export type RemoteApprovalDecisionResult = {
+  id: string;
+  decision: 'approve' | 'deny';
+  status: 'resolved';
+  toolName: string;
+  resolvedAt: string;
+};
+
+type RemoteApprovalResolution = {
+  approvalId: string;
+  ownerId: string;
+  nonce: string;
+  agentName: string;
+  toolName: string;
+  connectionName: string;
+  safety: ToolSafety;
+  matchedReason: string;
+  argumentsPreview: Record<string, unknown>;
+  createdAt: string;
+  expiresAt: string;
+  status: 'resolved' | 'expired';
+  decision: 'approve' | 'deny' | 'timeout' | 'aborted';
+  resolvedAt: string;
+};
 
 type PendingRecord = {
   approval: PendingGuardrailApproval;
   ownerId: string;
-  resolve: (result: { decision: 'approve' | 'deny' | 'timeout' | 'aborted'; note?: string }) => void;
+  remoteNonce: string;
+  resolve: (result: {
+    decision: 'approve' | 'deny' | 'timeout' | 'aborted';
+    note?: string;
+    viaRemote?: boolean;
+  }) => void;
   settled: boolean;
   timer: NodeJS.Timeout;
 };
+
+function safeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 function rowIdFor(ownerId: string) {
   return `guardrails:${ownerId}`;
@@ -84,9 +161,14 @@ function toPublicPolicy(policy: StoredGuardrailsPolicy): PublicGuardrailsPolicy 
 export class GuardrailsService {
   private readonly cache = new Map<string, { revision: number; policy: StoredGuardrailsPolicy }>();
   private readonly pending = new Map<string, PendingRecord>();
+  private readonly resolvedApprovals = new Map<string, RemoteApprovalResolution>();
+  private readonly consumedNonces = new Set<string>();
   private readonly events = new Map<string, GuardrailAuditEvent[]>();
   private readonly rugPullAlertedAt = new Map<string, number>();
   private readonly quotaCircuit = new QuotaCircuitEngine();
+  private readonly remoteSigningKey = createHmac('sha256', randomBytes(32))
+    .update('mcp-platform:guardrails:remote-approval:v1')
+    .digest();
 
   constructor(
     private readonly deps: {
@@ -97,6 +179,70 @@ export class GuardrailsService {
       fetch?: typeof globalThis.fetch;
     },
   ) {}
+
+  private signRemoteApprovalToken(payload: RemoteApprovalTokenPayload): string {
+    const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const signingInput = `v1.${payloadB64}`;
+    const sigB64 = createHmac('sha256', this.remoteSigningKey)
+      .update(signingInput)
+      .digest('base64url');
+    return `${signingInput}.${sigB64}`;
+  }
+
+  private verifyRemoteApprovalToken(token: string): RemoteApprovalTokenPayload {
+    if (!token || typeof token !== 'string') {
+      throw new AppError('INVALID_APPROVAL_TOKEN', '缺少有效的远程审批令牌', 401);
+    }
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts[0] !== 'v1' || !parts[1] || !parts[2]) {
+      throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批链接无效或格式错误', 401);
+    }
+    const [version, payloadB64, sigB64] = parts;
+    const expectedSig = createHmac('sha256', this.remoteSigningKey)
+      .update(`${version}.${payloadB64}`)
+      .digest();
+    const providedSig = Buffer.from(sigB64, 'base64url');
+    if (
+      providedSig.length !== expectedSig.length ||
+      providedSig.toString('base64url') !== sigB64 ||
+      !timingSafeEqual(providedSig, expectedSig)
+    ) {
+      throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批链接无效或签名校验失败', 401);
+    }
+    try {
+      const raw = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as unknown;
+      const parsed = remoteApprovalTokenPayloadSchema.safeParse(raw);
+      if (!parsed.success) {
+        throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批令牌内容无效', 401);
+      }
+      return parsed.data;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批令牌解析失败', 401);
+    }
+  }
+
+  private markNonceConsumed(nonce: string) {
+    this.consumedNonces.add(nonce);
+    while (this.consumedNonces.size > MAX_CONSUMED_NONCES) {
+      const oldest = this.consumedNonces.values().next().value;
+      if (oldest === undefined) break;
+      this.consumedNonces.delete(oldest);
+    }
+  }
+
+  private recordResolvedApproval(entry: RemoteApprovalResolution) {
+    this.resolvedApprovals.set(entry.approvalId, entry);
+    while (this.resolvedApprovals.size > MAX_RESOLVED_HISTORY) {
+      const oldest = this.resolvedApprovals.keys().next().value;
+      if (oldest === undefined) break;
+      this.resolvedApprovals.delete(oldest);
+    }
+  }
+
+  private remoteApprovalUrlFor(token: string): string {
+    return `${this.deps.publicUrl.replace(/\/$/, '')}/approve-action?token=${encodeURIComponent(token)}`;
+  }
 
   private cloneDefault(): StoredGuardrailsPolicy {
     return {
@@ -398,7 +544,17 @@ export class GuardrailsService {
     const approvalId = randomUUID();
     const now = Date.now();
     const timeoutMs = policy.approval.timeoutSeconds * 1000;
+    const expiresAtMs = now + timeoutMs;
     const argsPreview = sanitizeArgumentsPreview(input.arguments);
+    const remoteNonce = randomBytes(16).toString('base64url');
+    const remoteToken = this.signRemoteApprovalToken({
+      v: 1,
+      aid: approvalId,
+      oid: input.ownerId,
+      nonce: remoteNonce,
+      exp: expiresAtMs,
+    });
+    const remoteApprovalUrl = this.remoteApprovalUrlFor(remoteToken);
 
     const approval: PendingGuardrailApproval = {
       id: approvalId,
@@ -414,7 +570,7 @@ export class GuardrailsService {
       entry: input.entry,
       argumentsPreview: argsPreview,
       createdAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + timeoutMs).toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
     };
 
     if (input.onWaiting) await input.onWaiting();
@@ -422,10 +578,12 @@ export class GuardrailsService {
     const outcome = await new Promise<{
       decision: 'approve' | 'deny' | 'timeout' | 'aborted';
       note?: string;
+      viaRemote?: boolean;
     }>((resolve) => {
       const settle = (res: {
         decision: 'approve' | 'deny' | 'timeout' | 'aborted';
         note?: string;
+        viaRemote?: boolean;
       }) => {
         const rec = this.pending.get(approvalId);
         if (!rec || rec.settled) return;
@@ -433,6 +591,22 @@ export class GuardrailsService {
         clearTimeout(rec.timer);
         this.pending.delete(approvalId);
         input.signal.removeEventListener('abort', onAbort);
+        this.recordResolvedApproval({
+          approvalId,
+          ownerId: input.ownerId,
+          nonce: rec.remoteNonce,
+          agentName: approval.profileName ?? approval.entry,
+          toolName: approval.toolName,
+          connectionName: approval.connectionName,
+          safety: approval.safety,
+          matchedReason: approval.matchedReason,
+          argumentsPreview: approval.argumentsPreview,
+          createdAt: approval.createdAt,
+          expiresAt: approval.expiresAt,
+          status: res.decision === 'timeout' ? 'expired' : 'resolved',
+          decision: res.decision,
+          resolvedAt: new Date().toISOString(),
+        });
         resolve(res);
       };
 
@@ -442,6 +616,7 @@ export class GuardrailsService {
       this.pending.set(approvalId, {
         approval,
         ownerId: input.ownerId,
+        remoteNonce,
         resolve: settle,
         settled: false,
         timer,
@@ -459,6 +634,7 @@ export class GuardrailsService {
         title: `高危工具待审批：${approval.toolName}`,
         severity: input.safety === 'destructive' ? 'danger' : 'warning',
         summary: `${matchedReason}，调用已暂停等待人工放行（${policy.approval.timeoutSeconds} 秒内有效）。`,
+        remoteApprovalUrl,
         fields: [
           { label: '工具名称', value: approval.toolName },
           { label: '风险等级', value: toolSafetyLabels[input.safety] },
@@ -494,7 +670,9 @@ export class GuardrailsService {
         connectionName: input.connectionName,
         profileName: input.profileName,
         safety: input.safety,
-        summary: `人工已放行高危工具「${approval.toolName}」执行`,
+        summary: outcome.viaRemote
+          ? `人工已通过手机端远程审批放行高危工具「${approval.toolName}」执行`
+          : `人工已放行高危工具「${approval.toolName}」执行`,
         note: outcome.note,
       });
       if (input.onResumed) await input.onResumed();
@@ -509,7 +687,9 @@ export class GuardrailsService {
         connectionName: input.connectionName,
         profileName: input.profileName,
         safety: input.safety,
-        summary: `安全防火墙已拒绝「${approval.toolName}」执行`,
+        summary: outcome.viaRemote
+          ? `安全防火墙已通过手机端远程审批拒绝「${approval.toolName}」执行`
+          : `安全防火墙已拒绝「${approval.toolName}」执行`,
         note: outcome.note,
       });
       const detail = outcome.note ? `（审批备注：${outcome.note}）` : '';
@@ -644,6 +824,167 @@ export class GuardrailsService {
     }
     rec.resolve({ decision: parsed.decision, note: parsed.note });
     return { id: approvalId, decision: parsed.decision };
+  }
+
+  /**
+   * Issues a signed remote approval token for an existing pending approval (used by tests & internal helpers).
+   */
+  issueRemoteApprovalTokenForPending(ownerId: string, approvalId: string, expiresAtMs?: number): string {
+    const rec = this.pending.get(approvalId);
+    if (!rec || rec.ownerId !== ownerId || rec.settled) {
+      throw new AppError('APPROVAL_NOT_FOUND', '该审批请求不存在、已过期或已处理', 404);
+    }
+    const exp = expiresAtMs ?? Date.parse(rec.approval.expiresAt);
+    return this.signRemoteApprovalToken({
+      v: 1,
+      aid: approvalId,
+      oid: ownerId,
+      nonce: rec.remoteNonce,
+      exp,
+    });
+  }
+
+  /**
+   * Public signed inspection for mobile 1-tap approval landing page.
+   * Verifies HMAC signature & expiry; returns only redacted approval details (never credentials).
+   */
+  inspectRemoteApproval(token: string): RemoteApprovalView {
+    const payload = this.verifyRemoteApprovalToken(token);
+    const now = Date.now();
+    const rec = this.pending.get(payload.aid);
+
+    if (rec && !rec.settled) {
+      if (rec.ownerId !== payload.oid || !safeStringEqual(rec.remoteNonce, payload.nonce)) {
+        throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批令牌与审批记录不匹配', 401);
+      }
+      if (now >= payload.exp) {
+        rec.resolve({ decision: 'timeout' });
+        return {
+          approvalId: rec.approval.id,
+          agentName: rec.approval.profileName ?? rec.approval.entry,
+          toolName: rec.approval.toolName,
+          connectionName: rec.approval.connectionName,
+          safety: rec.approval.safety,
+          matchedReason: rec.approval.matchedReason,
+          argumentsPreview: rec.approval.argumentsPreview,
+          createdAt: rec.approval.createdAt,
+          expiresAt: new Date(payload.exp).toISOString(),
+          status: 'expired',
+          decision: 'timeout',
+          resolvedAt: new Date(now).toISOString(),
+        };
+      }
+      return {
+        approvalId: rec.approval.id,
+        agentName: rec.approval.profileName ?? rec.approval.entry,
+        toolName: rec.approval.toolName,
+        connectionName: rec.approval.connectionName,
+        safety: rec.approval.safety,
+        matchedReason: rec.approval.matchedReason,
+        argumentsPreview: rec.approval.argumentsPreview,
+        createdAt: rec.approval.createdAt,
+        expiresAt: new Date(payload.exp).toISOString(),
+        status: 'pending',
+      };
+    }
+
+    const resolved = this.resolvedApprovals.get(payload.aid);
+    if (resolved) {
+      if (resolved.ownerId !== payload.oid || !safeStringEqual(resolved.nonce, payload.nonce)) {
+        throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批令牌与审批记录不匹配', 401);
+      }
+      return {
+        approvalId: resolved.approvalId,
+        agentName: resolved.agentName,
+        toolName: resolved.toolName,
+        connectionName: resolved.connectionName,
+        safety: resolved.safety,
+        matchedReason: resolved.matchedReason,
+        argumentsPreview: resolved.argumentsPreview,
+        createdAt: resolved.createdAt,
+        expiresAt: resolved.expiresAt,
+        status: resolved.status,
+        decision: resolved.decision,
+        resolvedAt: resolved.resolvedAt,
+      };
+    }
+
+    if (now >= payload.exp) {
+      return {
+        approvalId: payload.aid,
+        agentName: '',
+        toolName: '',
+        connectionName: '',
+        safety: 'undeclared',
+        matchedReason: '',
+        argumentsPreview: {},
+        createdAt: '',
+        expiresAt: new Date(payload.exp).toISOString(),
+        status: 'expired',
+      };
+    }
+
+    throw new AppError('APPROVAL_NOT_FOUND', '该审批请求不存在、已过期或已处理', 404);
+  }
+
+  /**
+   * Public signed atomic single-use decision handler for mobile remote approval.
+   * Strictly verifies HMAC, rejects replays & expired tokens, and wakes the suspended MCP tool call.
+   */
+  decideRemoteApproval(rawInput: unknown): RemoteApprovalDecisionResult {
+    const parsed = remoteApprovalDecisionInputSchema.parse(rawInput);
+    const payload = this.verifyRemoteApprovalToken(parsed.token);
+    const now = Date.now();
+
+    if (this.consumedNonces.has(payload.nonce)) {
+      throw new AppError('APPROVAL_TOKEN_REPLAYED', '该远程审批链接已被使用，请勿重复提交', 409);
+    }
+
+    if (now >= payload.exp) {
+      const pendingRec = this.pending.get(payload.aid);
+      if (
+        pendingRec &&
+        !pendingRec.settled &&
+        pendingRec.ownerId === payload.oid &&
+        safeStringEqual(pendingRec.remoteNonce, payload.nonce)
+      ) {
+        pendingRec.resolve({ decision: 'timeout' });
+      }
+      throw new AppError('APPROVAL_EXPIRED', '该审批链接已超时过期，工具调用已被自动拦截', 410);
+    }
+
+    const rec = this.pending.get(payload.aid);
+    if (!rec || rec.settled) {
+      const resolved = this.resolvedApprovals.get(payload.aid);
+      if (resolved) {
+        if (resolved.ownerId !== payload.oid || !safeStringEqual(resolved.nonce, payload.nonce)) {
+          throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批令牌与审批记录不匹配', 401);
+        }
+        this.markNonceConsumed(payload.nonce);
+        if (resolved.status === 'expired') {
+          throw new AppError('APPROVAL_EXPIRED', '该审批请求已超时过期，工具调用已被自动拦截', 410);
+        }
+        throw new AppError('APPROVAL_ALREADY_RESOLVED', '该审批请求已处理完成，无需重复操作', 409);
+      }
+      throw new AppError('APPROVAL_NOT_FOUND', '该审批请求不存在、已过期或已处理', 404);
+    }
+
+    if (rec.ownerId !== payload.oid || !safeStringEqual(rec.remoteNonce, payload.nonce)) {
+      throw new AppError('INVALID_APPROVAL_TOKEN', '远程审批令牌与审批记录不匹配', 401);
+    }
+
+    // Atomically mark nonce consumed BEFORE settling the suspended promise.
+    this.markNonceConsumed(payload.nonce);
+    const toolName = rec.approval.toolName;
+    const resolvedAt = new Date(now).toISOString();
+    rec.resolve({ decision: parsed.decision, note: parsed.note, viaRemote: true });
+    return {
+      id: payload.aid,
+      decision: parsed.decision,
+      status: 'resolved',
+      toolName,
+      resolvedAt,
+    };
   }
 
   listEvents(ownerId: string): GuardrailAuditEvent[] {

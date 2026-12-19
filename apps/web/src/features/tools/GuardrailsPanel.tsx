@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  Download,
   EyeOff,
   Flame,
   Gauge,
@@ -299,6 +300,51 @@ export function GuardrailsPanel() {
     'approval',
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+
+  async function exportAudit(format: 'csv' | 'json') {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    try {
+      const response = await fetch(`/api/v1/guardrails/audit/export?format=${format}`, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        let message = `导出失败 (${response.status})`;
+        if (text) {
+          try {
+            const parsed = JSON.parse(text) as { error?: string };
+            if (parsed.error) message = parsed.error;
+          } catch {
+            // Keep fallback error message
+          }
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') ?? '';
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const filename = match?.[1] ?? `guardrails-audit.${format}`;
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+      toast.success(`已导出审计记录（${format.toUpperCase()}）`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '导出审计记录失败');
+    } finally {
+      setExportingFormat(null);
+    }
+  }
 
   const policyQuery = useQuery({
     queryKey: ['guardrails-policy'],
@@ -1820,7 +1866,31 @@ export function GuardrailsPanel() {
       {/* Tab 4: Audit Events */}
       {section === 'audit' ? (
         <Card className="panel padded">
-          <h3 className="m-0 mb-3 text-sm font-semibold">安全防火墙实时审计记录</h3>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="m-0 text-sm font-semibold">安全防火墙实时审计记录</h3>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={exportingFormat !== null}
+                onClick={() => void exportAudit('csv')}
+              >
+                <Download size={13} aria-hidden="true" />
+                {exportingFormat === 'csv' ? '导出中…' : '导出 CSV'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={exportingFormat !== null}
+                onClick={() => void exportAudit('json')}
+              >
+                <Download size={13} aria-hidden="true" />
+                {exportingFormat === 'json' ? '导出中…' : '导出 JSON'}
+              </Button>
+            </div>
+          </div>
           {(eventsQuery.data?.length ?? 0) === 0 ? (
             <p className="m-0 py-6 text-center text-xs text-muted-foreground">
               暂无防火墙拦截或脱敏记录。开启防护后，高危审批决策与 DLP 脱敏命中将实时记录在此（绝不记录敏感明文）。

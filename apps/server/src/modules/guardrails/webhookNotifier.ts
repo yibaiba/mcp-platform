@@ -9,8 +9,11 @@ export type WebhookNotificationPayload = {
   summary: string;
   fields: { label: string; value: string }[];
   actionUrl?: string;
+  remoteApprovalUrl?: string;
   sentAt: string;
 };
+
+export type WebhookChannelProvider = NotificationProvider | 'wecom' | 'telegram';
 
 export type WebhookDeliveryResult = {
   ok: boolean;
@@ -52,8 +55,33 @@ function buildFeishuBody(payload: WebhookNotificationPayload, secret?: string): 
     payload.summary,
     '',
     ...payload.fields.map((f) => `**${f.label}**：${f.value}`),
+    ...(payload.remoteApprovalUrl ? ['', `[手机一键审批](${payload.remoteApprovalUrl})`] : []),
     ...(payload.actionUrl ? ['', `[前往控制台处理](${payload.actionUrl})`] : []),
   ];
+  const actions: Record<string, unknown>[] = [];
+  if (payload.remoteApprovalUrl) {
+    actions.push({
+      tag: 'button',
+      type: payload.severity === 'danger' ? 'danger' : 'primary',
+      text: { tag: 'plain_text', content: '手机一键审批' },
+      url: payload.remoteApprovalUrl,
+    });
+  }
+  if (payload.actionUrl) {
+    actions.push({
+      tag: 'button',
+      type: payload.remoteApprovalUrl
+        ? 'default'
+        : payload.severity === 'danger'
+          ? 'danger'
+          : 'primary',
+      text: {
+        tag: 'plain_text',
+        content: payload.remoteApprovalUrl ? '打开控制台' : '打开安全防火墙处理',
+      },
+      url: payload.actionUrl,
+    });
+  }
   const body: Record<string, unknown> = {
     msg_type: 'interactive',
     card: {
@@ -70,18 +98,11 @@ function buildFeishuBody(payload: WebhookNotificationPayload, secret?: string): 
             content: lines.join('\n'),
           },
         },
-        ...(payload.actionUrl
+        ...(actions.length > 0
           ? [
               {
                 tag: 'action',
-                actions: [
-                  {
-                    tag: 'button',
-                    type: payload.severity === 'danger' ? 'danger' : 'primary',
-                    text: { tag: 'plain_text', content: '打开安全防火墙处理' },
-                    url: payload.actionUrl,
-                  },
-                ],
+                actions,
               },
             ]
           : []),
@@ -115,6 +136,7 @@ function buildDingTalkRequest(
     payload.summary,
     '',
     ...payload.fields.map((f) => `- **${f.label}**：${f.value}`),
+    ...(payload.remoteApprovalUrl ? ['', `[手机一键审批](${payload.remoteApprovalUrl})`] : []),
     ...(payload.actionUrl ? ['', `[立即前往控制台处理](${payload.actionUrl})`] : []),
   ];
   return {
@@ -129,9 +151,65 @@ function buildDingTalkRequest(
   };
 }
 
-function buildSlackBody(payload: WebhookNotificationPayload): Record<string, unknown> {
+function buildWeComBody(payload: WebhookNotificationPayload): Record<string, unknown> {
+  const mdLines = [
+    `### ${payload.title}`,
+    payload.summary,
+    ...payload.fields.map((f) => `> **${f.label}**：${f.value}`),
+    ...(payload.remoteApprovalUrl ? [`\n[手机一键审批](${payload.remoteApprovalUrl})`] : []),
+    ...(payload.actionUrl ? [`[前往控制台处理](${payload.actionUrl})`] : []),
+  ];
   return {
-    text: `${payload.title} — ${payload.summary}`,
+    msgtype: 'markdown',
+    markdown: {
+      content: mdLines.join('\n'),
+    },
+  };
+}
+
+function buildTelegramBody(payload: WebhookNotificationPayload): Record<string, unknown> {
+  const textLines = [
+    payload.title,
+    '',
+    payload.summary,
+    '',
+    ...payload.fields.map((f) => `${f.label}：${f.value}`),
+    ...(payload.remoteApprovalUrl ? ['', `手机一键审批：${payload.remoteApprovalUrl}`] : []),
+    ...(payload.actionUrl ? [`控制台：${payload.actionUrl}`] : []),
+  ];
+  const buttons: { text: string; url: string }[] = [];
+  if (payload.remoteApprovalUrl) {
+    buttons.push({ text: '手机一键审批', url: payload.remoteApprovalUrl });
+  }
+  if (payload.actionUrl) {
+    buttons.push({ text: '打开控制台', url: payload.actionUrl });
+  }
+  return {
+    text: textLines.join('\n'),
+    disable_web_page_preview: true,
+    ...(buttons.length > 0 ? { reply_markup: { inline_keyboard: [buttons] } } : {}),
+  };
+}
+
+function buildSlackBody(payload: WebhookNotificationPayload): Record<string, unknown> {
+  const actionElements: Record<string, unknown>[] = [];
+  if (payload.remoteApprovalUrl) {
+    actionElements.push({
+      type: 'button',
+      style: payload.severity === 'danger' ? 'danger' : 'primary',
+      text: { type: 'plain_text', text: '手机一键审批' },
+      url: payload.remoteApprovalUrl,
+    });
+  }
+  if (payload.actionUrl) {
+    actionElements.push({
+      type: 'button',
+      text: { type: 'plain_text', text: '打开安全防火墙处理' },
+      url: payload.actionUrl,
+    });
+  }
+  return {
+    text: `${payload.title} — ${payload.summary}${payload.remoteApprovalUrl ? ` (${payload.remoteApprovalUrl})` : ''}`,
     blocks: [
       {
         type: 'header',
@@ -152,13 +230,28 @@ function buildSlackBody(payload: WebhookNotificationPayload): Record<string, unk
             },
           ]
         : []),
-      ...(payload.actionUrl
+      ...(actionElements.length > 0
+        ? [
+            {
+              type: 'actions',
+              elements: actionElements,
+            },
+          ]
+        : []),
+      ...(payload.remoteApprovalUrl || payload.actionUrl
         ? [
             {
               type: 'section',
               text: {
                 type: 'mrkdwn',
-                text: `<${payload.actionUrl}|打开安全防火墙处理 →>`,
+                text: [
+                  payload.remoteApprovalUrl
+                    ? `<${payload.remoteApprovalUrl}|手机一键审批 →>`
+                    : '',
+                  payload.actionUrl ? `<${payload.actionUrl}|打开安全防火墙处理 →>` : '',
+                ]
+                  .filter(Boolean)
+                  .join('  ·  '),
               },
             },
           ]
@@ -167,9 +260,20 @@ function buildSlackBody(payload: WebhookNotificationPayload): Record<string, unk
   };
 }
 
+function resolveEffectiveProvider(
+  provider: WebhookChannelProvider,
+  parsedUrl: URL,
+): WebhookChannelProvider {
+  if (provider !== 'webhook') return provider;
+  const host = parsedUrl.hostname.toLowerCase();
+  if (host === 'qyapi.weixin.qq.com') return 'wecom';
+  if (host === 'api.telegram.org') return 'telegram';
+  return 'webhook';
+}
+
 export async function deliverWebhookNotification(
   channel: {
-    provider: NotificationProvider;
+    provider: WebhookChannelProvider;
     webhookUrl: string;
     secret?: string;
   },
@@ -185,14 +289,19 @@ export async function deliverWebhookNotification(
   };
 
   try {
-    assertValidWebhookUrl(channel.webhookUrl);
-    if (channel.provider === 'feishu') {
+    const parsedUrl = assertValidWebhookUrl(channel.webhookUrl);
+    const effectiveProvider = resolveEffectiveProvider(channel.provider, parsedUrl);
+    if (effectiveProvider === 'feishu') {
       bodyObj = buildFeishuBody(payload, channel.secret);
-    } else if (channel.provider === 'dingtalk') {
+    } else if (effectiveProvider === 'dingtalk') {
       const built = buildDingTalkRequest(channel.webhookUrl, payload, channel.secret);
       targetUrl = built.url;
       bodyObj = built.body;
-    } else if (channel.provider === 'slack') {
+    } else if (effectiveProvider === 'wecom') {
+      bodyObj = buildWeComBody(payload);
+    } else if (effectiveProvider === 'telegram') {
+      bodyObj = buildTelegramBody(payload);
+    } else if (effectiveProvider === 'slack') {
       bodyObj = buildSlackBody(payload);
     } else {
       bodyObj = {
@@ -202,7 +311,13 @@ export async function deliverWebhookNotification(
     }
 
     const serialized = JSON.stringify(bodyObj);
-    if (channel.secret && (channel.provider === 'slack' || channel.provider === 'webhook')) {
+    if (
+      channel.secret &&
+      (effectiveProvider === 'slack' ||
+        effectiveProvider === 'webhook' ||
+        effectiveProvider === 'wecom' ||
+        effectiveProvider === 'telegram')
+    ) {
       const sig = createHmac('sha256', channel.secret).update(serialized).digest('hex');
       headers['X-MCP-Signature-256'] = `sha256=${sig}`;
     }
@@ -230,12 +345,32 @@ export async function deliverWebhookNotification(
       };
     }
 
-    // Feishu / DingTalk return HTTP 200 with non-zero JSON code/errcode on signature or token errors.
-    if (channel.provider === 'feishu' || channel.provider === 'dingtalk') {
+    // Feishu / DingTalk / WeCom / Telegram can return HTTP 200 with non-zero code/errcode or ok:false.
+    if (
+      effectiveProvider === 'feishu' ||
+      effectiveProvider === 'dingtalk' ||
+      effectiveProvider === 'wecom' ||
+      effectiveProvider === 'telegram'
+    ) {
       const text = await response.text().catch(() => '');
       if (text) {
         try {
-          const parsed = JSON.parse(text) as { code?: number; errcode?: number; msg?: string; errmsg?: string };
+          const parsed = JSON.parse(text) as {
+            ok?: boolean;
+            code?: number;
+            errcode?: number;
+            msg?: string;
+            errmsg?: string;
+            description?: string;
+          };
+          if (parsed.ok === false) {
+            return {
+              ok: false,
+              status: response.status,
+              durationMs,
+              error: `平台接口拒绝: ${parsed.description ?? parsed.msg ?? '未知错误'}`,
+            };
+          }
           const errCode = parsed.code ?? parsed.errcode;
           if (typeof errCode === 'number' && errCode !== 0) {
             return {

@@ -7,6 +7,10 @@ import type { ShareService } from '../shares/shareService.js';
 import type { GuardrailsService } from '../guardrails/guardrailsService.js';
 import { discoveryTools } from '../discovery/tools.js';
 import { codeModeTool } from '../discovery/codeMode.js';
+import {
+  resultTrimTelemetry,
+  type ResultTrimTelemetry,
+} from '../result-presentation/presentationService.js';
 
 const REFERENCE_USD_PER_MILLION_TOKENS = 3.0;
 const RECENT_ACTIVE_WINDOW_MS = 5 * 60_000;
@@ -51,6 +55,15 @@ export type OverviewTelemetry = {
     potentialSavedPercent: number;
     estimatedSavedTokens24h: number;
     estimatedSavedUsd24h: number;
+    toolDefinitionSavedTokens24h: number;
+    resultTrimming: {
+      trimmedCalls24h: number;
+      originalBytes24h: number;
+      retainedBytes24h: number;
+      savedBytes24h: number;
+      estimatedSavedTokens24h: number;
+      estimatedSavedUsd24h: number;
+    };
     byAgent: {
       id: string;
       name: string;
@@ -61,6 +74,8 @@ export type OverviewTelemetry = {
       savedTokens: number;
       savedPercent: number;
       calls24h: number;
+      resultTrimSavedBytes24h: number;
+      resultTrimSavedTokens24h: number;
     }[];
   };
   topology: {
@@ -133,6 +148,7 @@ export class OverviewTelemetryService {
       devices: DeviceService;
       shares: ShareService;
       guardrails?: GuardrailsService;
+      resultTrimTelemetry?: ResultTrimTelemetry;
     },
   ) {}
 
@@ -318,10 +334,14 @@ export class OverviewTelemetryService {
     const edges: OverviewTelemetry['topology']['edges'] = [];
     const byAgentTokens: OverviewTelemetry['tokens']['byAgent'] = [];
 
+    const trimStats = (this.deps.resultTrimTelemetry ?? resultTrimTelemetry).summary24h(
+      ownerId,
+      now,
+    );
     let totalFullTokensPerTurn = 0;
     let totalExposedTokensPerTurn = 0;
     let potentialCodeModeTokensPerTurn = 0;
-    let estimatedSavedTokens24h = 0;
+    let toolDefinitionSavedTokens24h = 0;
     let optimizedAgentsCount = 0;
 
     for (const profile of rawProfiles) {
@@ -363,8 +383,9 @@ export class OverviewTelemetryService {
       totalFullTokensPerTurn += fullTokens;
       totalExposedTokensPerTurn += exposedTokens;
       potentialCodeModeTokensPerTurn += Math.min(exposedTokens, potentialForAgent);
-      estimatedSavedTokens24h += savedTokens * calls24h;
+      toolDefinitionSavedTokens24h += savedTokens * calls24h;
 
+      const agentTrim = trimStats.byProfile[profile.id];
       byAgentTokens.push({
         id: profile.id,
         name: profile.name,
@@ -375,6 +396,8 @@ export class OverviewTelemetryService {
         savedTokens,
         savedPercent,
         calls24h,
+        resultTrimSavedBytes24h: agentTrim?.savedBytes24h ?? 0,
+        resultTrimSavedTokens24h: agentTrim?.estimatedSavedTokens24h ?? 0,
       });
 
       const connectionIds = [...connToolCounts.keys()].filter((cid) => upstreamIds.has(cid));
@@ -423,8 +446,13 @@ export class OverviewTelemetryService {
       totalFullTokensPerTurn > 0
         ? Number(((potentialSaved / totalFullTokensPerTurn) * 100).toFixed(1))
         : 0;
+    const estimatedSavedTokens24h =
+      toolDefinitionSavedTokens24h + trimStats.estimatedSavedTokens24h;
     const estimatedSavedUsd24h = Number(
       ((estimatedSavedTokens24h / 1_000_000) * REFERENCE_USD_PER_MILLION_TOKENS).toFixed(4),
+    );
+    const resultTrimSavedUsd24h = Number(
+      ((trimStats.estimatedSavedTokens24h / 1_000_000) * REFERENCE_USD_PER_MILLION_TOKENS).toFixed(4),
     );
 
     const connectedCount = upstreams.filter((u) => u.status === 'connected').length;
@@ -464,6 +492,15 @@ export class OverviewTelemetryService {
         potentialSavedPercent,
         estimatedSavedTokens24h,
         estimatedSavedUsd24h,
+        toolDefinitionSavedTokens24h,
+        resultTrimming: {
+          trimmedCalls24h: trimStats.trimmedCalls24h,
+          originalBytes24h: trimStats.originalBytes24h,
+          retainedBytes24h: trimStats.retainedBytes24h,
+          savedBytes24h: trimStats.savedBytes24h,
+          estimatedSavedTokens24h: trimStats.estimatedSavedTokens24h,
+          estimatedSavedUsd24h: resultTrimSavedUsd24h,
+        },
         byAgent: byAgentTokens.sort((a, b) => b.fullTokens - a.fullTokens),
       },
       topology: {

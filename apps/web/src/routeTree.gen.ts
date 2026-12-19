@@ -25,6 +25,7 @@ import { Route as CliAuthorizeRouteImport } from './routes/cli-authorize'
 import { Route as AuthorizeRouteImport } from './routes/authorize'
 import { Route as AuthorizationsRouteImport } from './routes/authorizations'
 import { Route as ArtifactsRouteImport } from './routes/artifacts'
+import { Route as ApproveActionRouteImport } from './routes/approve-action'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as AboutRouteImport } from './routes/about'
@@ -110,6 +111,11 @@ const ArtifactsRoute = ArtifactsRouteImport.update({
   path: '/artifacts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApproveActionRoute = ApproveActionRouteImport.update({
+  id: '/approve-action',
+  path: '/approve-action',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ActivityRoute = ActivityRouteImport.update({
   id: '/activity',
   path: '/activity',
@@ -136,6 +142,7 @@ export interface FileRoutesByFullPath {
   '/about': typeof AboutRoute
   '/account': typeof AccountRoute
   '/activity': typeof ActivityRoute
+  '/approve-action': typeof ApproveActionRoute
   '/artifacts': typeof ArtifactsRoute
   '/authorizations': typeof AuthorizationsRoute
   '/authorize': typeof AuthorizeRoute
@@ -158,6 +165,7 @@ export interface FileRoutesByTo {
   '/about': typeof AboutRoute
   '/account': typeof AccountRoute
   '/activity': typeof ActivityRoute
+  '/approve-action': typeof ApproveActionRoute
   '/artifacts': typeof ArtifactsRoute
   '/authorizations': typeof AuthorizationsRoute
   '/authorize': typeof AuthorizeRoute
@@ -181,6 +189,7 @@ export interface FileRoutesById {
   '/about': typeof AboutRoute
   '/account': typeof AccountRoute
   '/activity': typeof ActivityRoute
+  '/approve-action': typeof ApproveActionRoute
   '/artifacts': typeof ArtifactsRoute
   '/authorizations': typeof AuthorizationsRoute
   '/authorize': typeof AuthorizeRoute
@@ -205,6 +214,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/account'
     | '/activity'
+    | '/approve-action'
     | '/artifacts'
     | '/authorizations'
     | '/authorize'
@@ -227,6 +237,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/account'
     | '/activity'
+    | '/approve-action'
     | '/artifacts'
     | '/authorizations'
     | '/authorize'
@@ -249,6 +260,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/account'
     | '/activity'
+    | '/approve-action'
     | '/artifacts'
     | '/authorizations'
     | '/authorize'
@@ -272,6 +284,7 @@ export interface RootRouteChildren {
   AboutRoute: typeof AboutRoute
   AccountRoute: typeof AccountRoute
   ActivityRoute: typeof ActivityRoute
+  ApproveActionRoute: typeof ApproveActionRoute
   ArtifactsRoute: typeof ArtifactsRoute
   AuthorizationsRoute: typeof AuthorizationsRoute
   AuthorizeRoute: typeof AuthorizeRoute
@@ -404,6 +417,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/approve-action': {
+      id: '/approve-action'
+      path: '/approve-action'
+      fullPath: '/approve-action'
+      preLoaderRoute: typeof ApproveActionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/activity': {
       id: '/activity'
       path: '/activity'
@@ -440,6 +460,7 @@ const rootRouteChildren: RootRouteChildren = {
   AboutRoute: AboutRoute,
   AccountRoute: AccountRoute,
   ActivityRoute: ActivityRoute,
+  ApproveActionRoute: ApproveActionRoute,
   ArtifactsRoute: ArtifactsRoute,
   AuthorizationsRoute: AuthorizationsRoute,
   AuthorizeRoute: AuthorizeRoute,

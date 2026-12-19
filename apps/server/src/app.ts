@@ -53,16 +53,23 @@ import { activeUser } from './modules/users/userAccess.js';
 import { UserService } from './modules/users/userService.js';
 import { userRoutes } from './modules/users/routes.js';
 import { disableUserRuntime } from './modules/users/userRuntime.js';
-import { activityRoutes } from './modules/activity/routes.js';
+import { getConnInfo } from '@hono/node-server/conninfo';
+import { activityExportRoutes, activityRoutes } from './modules/activity/routes.js';
 import { OverviewTelemetryService } from './modules/activity/telemetryService.js';
 import { overviewTelemetryRoutes } from './modules/activity/telemetryRoutes.js';
-import { guardrailsRoutes } from './modules/guardrails/routes.js';
+import { guardrailsRoutes, remoteApprovalRoutes } from './modules/guardrails/routes.js';
 import { logRoutes } from './modules/activity/logRoutes.js';
 import { metricsRoutes } from './modules/activity/metrics.js';
 import { requestLogging } from './modules/activity/requestLogging.js';
 import { shareRoutes } from './modules/shares/routes.js';
 import { createRateLimits, rateLimitResponse, type RateLimits } from './rateLimits.js';
-import { RateLimitError } from './shared/rateLimit.js';
+import {
+  RateLimiter,
+  RateLimitError,
+  clientAddress,
+  enforce,
+  trustedProxies,
+} from './shared/rateLimit.js';
 
 export function createApp(deps: {
   db: Database;
@@ -197,6 +204,29 @@ export function createApp(deps: {
     return c.json(await s.devices.pair(input.code, input.deviceId), 201);
   });
   app.route('/api/v1/cli', cliPublicRoutes({ auth: s.cliAuth, webOrigin: config.WEB_ORIGIN }));
+  const remoteApprovalLimiter = new RateLimiter();
+  const remoteApprovalProxies = trustedProxies(config.TRUSTED_PROXIES);
+  app.route(
+    '/api/v1/guardrails/remote-approval',
+    remoteApprovalRoutes(s.guardrails, {
+      rateLimit: async (c, next) => {
+        if (c.req.method !== 'OPTIONS') {
+          let peer: string | undefined;
+          try {
+            peer = getConnInfo(c).remote.address;
+          } catch {
+            peer = undefined;
+          }
+          const addr = clientAddress(peer, c.req.header('x-forwarded-for'), remoteApprovalProxies);
+          enforce(remoteApprovalLimiter, 'auth', addr, {
+            limit: config.RATE_LIMIT_ENABLED === 'true' ? config.RATE_LIMIT_AUTH_PER_IP : 0,
+            windowMs: 60_000,
+          });
+        }
+        await next();
+      },
+    }),
+  );
   registerAgentOAuth(app, deps);
   registerTransfers(app, deps);
   app.get('/mcp/:profileId/artifacts/:id', async (c) => {
@@ -358,6 +388,7 @@ export function createApp(deps: {
   app.route('/api/v1/devices', localRoutes(s.local));
   app.route('/api/v1/devices', deviceRoutes(s.devices));
   app.route('/api/v1/activity/calls', activityRoutes(s.activity));
+  app.route('/api/v1/activity', activityExportRoutes(s.activity));
   app.route(
     '/api/v1/overview',
     overviewTelemetryRoutes(
