@@ -1,7 +1,15 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { AppError } from '../../shared/errors.js';
 
@@ -35,7 +43,7 @@ export type SelfUpdateJob = {
 export type CommandRunner = (
   command: string,
   args: string[],
-  options: { cwd: string; timeoutMs: number },
+  options: { cwd: string; timeoutMs: number; env?: NodeJS.ProcessEnv },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const STRICT_RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
@@ -52,6 +60,37 @@ export function detectDeployMode(
   return 'docker';
 }
 
+/**
+ * Node.js >= 18.20 / 22+ rejects direct `execFile('pnpm.cmd', ...)` on Windows with EINVAL
+ * (CVE-2024-27980). Only hardcoded constant pnpm subcommands are passed here — never user input.
+ */
+export function pnpmInvocation(
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[] } {
+  if (platform === 'win32') {
+    return { command: 'cmd.exe', args: ['/d', '/s', '/c', 'pnpm.cmd', ...args] };
+  }
+  return { command: 'pnpm', args };
+}
+
+export function sanitizeDatabaseUrl(
+  rawUrl: string,
+  passwordFile?: string,
+): { url: string; pgPassword?: string } {
+  const parsed = new URL(rawUrl);
+  const queryPasswords = parsed.searchParams.getAll('password');
+  let pgPassword: string | undefined;
+  if (parsed.password || queryPasswords.length > 0) {
+    pgPassword = queryPasswords.at(-1) ?? decodeURIComponent(parsed.password);
+  } else if (passwordFile && existsSync(passwordFile)) {
+    pgPassword = readFileSync(passwordFile, 'utf8').replace(/\r?\n$/, '');
+  }
+  parsed.password = '';
+  parsed.searchParams.delete('password');
+  return { url: parsed.toString(), pgPassword };
+}
+
 const defaultRunner: CommandRunner = async (command, args, options) => {
   const result = await execFileAsync(command, args, {
     cwd: options.cwd,
@@ -60,19 +99,16 @@ const defaultRunner: CommandRunner = async (command, args, options) => {
     windowsHide: true,
     env: {
       ...process.env,
+      ...options.env,
       GIT_TERMINAL_PROMPT: '0',
     },
   });
   return { stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
 };
 
-function pnpmBinary() {
-  return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-}
-
-function extractBackupPath(output: string): string | null {
-  const match = /(?:backup|备份)[^\n]*?([/\\][^\s'"]+|[A-Za-z]:\\[^\s'"]+)/i.exec(output);
-  return match?.[1] ?? null;
+function formatBackupStamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}`;
 }
 
 export class SelfUpdateService {
@@ -87,7 +123,12 @@ export class SelfUpdateService {
       root: string;
       enabled: boolean;
       deployMode: 'auto' | 'docker' | 'source';
+      dataDir?: string;
+      databaseUrl?: string;
+      databasePasswordFile?: string;
+      platform?: NodeJS.Platform;
       run?: CommandRunner;
+      backup?: (timeoutMs: number) => Promise<string | null>;
       onRestartRequested?: () => void;
       now?: () => Date;
     },
@@ -183,9 +224,66 @@ export class SelfUpdateService {
     };
   }
 
+  private async performNativeSourceBackup(
+    run: CommandRunner,
+    now: Date,
+    timeoutMs: number,
+  ): Promise<string> {
+    const databaseUrl = this.deps.databaseUrl ?? process.env.DATABASE_URL;
+    if (!databaseUrl) {
+      throw new Error('缺少 DATABASE_URL，无法执行升级前数据库备份');
+    }
+    const { url, pgPassword } = sanitizeDatabaseUrl(
+      databaseUrl,
+      this.deps.databasePasswordFile ?? process.env.DATABASE_PASSWORD_FILE,
+    );
+    const dataRoot = resolve(this.deps.root, this.deps.dataDir ?? '.data');
+    const backupDir = join(
+      dataRoot,
+      'backups',
+      `pre-update-${formatBackupStamp(now)}-${randomUUID().slice(0, 8)}`,
+    );
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+
+    const envFile = join(this.deps.root, '.env');
+    if (existsSync(envFile)) {
+      const envBackup = join(backupDir, 'platform.env');
+      copyFileSync(envFile, envBackup);
+      try {
+        chmodSync(envBackup, 0o600);
+      } catch {
+        // Windows NTFS ignores POSIX chmod.
+      }
+    }
+
+    const secretsPath = join(dataRoot, 'secrets');
+    if (existsSync(secretsPath)) {
+      const secretsDest = join(backupDir, 'secrets');
+      if (statSync(secretsPath).isDirectory()) {
+        cpSync(secretsPath, secretsDest, { recursive: true });
+      } else {
+        copyFileSync(secretsPath, secretsDest);
+        try {
+          chmodSync(secretsDest, 0o600);
+        } catch {
+          // Ignore POSIX chmod on Windows.
+        }
+      }
+    }
+
+    const dumpPath = join(backupDir, 'database.dump');
+    await run('pg_dump', ['--format=custom', '--file', dumpPath, '--dbname', url], {
+      cwd: this.deps.root,
+      timeoutMs,
+      env: pgPassword ? { PGPASSWORD: pgPassword } : undefined,
+    });
+    return backupDir;
+  }
+
   private async executeJob(job: SelfUpdateJob) {
     const run = this.deps.run ?? defaultRunner;
     const now = this.deps.now ?? (() => new Date());
+    const platform = this.deps.platform ?? process.platform;
     const deadline = Date.now() + TOTAL_TIMEOUT_MS;
     const stepTimeout = () => {
       const remaining = deadline - Date.now();
@@ -194,13 +292,11 @@ export class SelfUpdateService {
     };
 
     try {
-      // 1. Pre-upgrade backup (database + DATA_DIR/secrets)
+      // 1. Pre-upgrade native source backup (PostgreSQL dump + .env + DATA_DIR/secrets)
       job.phase = 'backup';
-      const backupOut = await run(process.execPath, ['scripts/backup.mjs'], {
-        cwd: this.deps.root,
-        timeoutMs: stepTimeout(),
-      });
-      job.backupPath = extractBackupPath(`${backupOut.stdout}\n${backupOut.stderr}`);
+      job.backupPath = this.deps.backup
+        ? await this.deps.backup(stepTimeout())
+        : await this.performNativeSourceBackup(run, now(), stepTimeout());
 
       // 2. Fetch signed/verified release tags from origin
       job.phase = 'fetch';
@@ -218,21 +314,24 @@ export class SelfUpdateService {
 
       // 4. Frozen-lockfile install
       job.phase = 'install';
-      await run(pnpmBinary(), ['install', '--frozen-lockfile'], {
+      const installCmd = pnpmInvocation(['install', '--frozen-lockfile'], platform);
+      await run(installCmd.command, installCmd.args, {
         cwd: this.deps.root,
         timeoutMs: stepTimeout(),
       });
 
       // 5. Production build
       job.phase = 'build';
-      await run(pnpmBinary(), ['build'], {
+      const buildCmd = pnpmInvocation(['build'], platform);
+      await run(buildCmd.command, buildCmd.args, {
         cwd: this.deps.root,
         timeoutMs: stepTimeout(),
       });
 
       // 6. Database migrations (idempotent)
       job.phase = 'migrate';
-      await run(pnpmBinary(), ['db:migrate'], {
+      const migrateCmd = pnpmInvocation(['db:migrate'], platform);
+      await run(migrateCmd.command, migrateCmd.args, {
         cwd: this.deps.root,
         timeoutMs: stepTimeout(),
       });

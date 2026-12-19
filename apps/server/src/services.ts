@@ -472,6 +472,8 @@ export function createServices(db: Database, config: Config) {
         root: platformRoot,
         enabled: config.SELF_UPDATE_ENABLED === 'true',
         deployMode: config.PLATFORM_DEPLOY_MODE,
+        dataDir: config.DATA_DIR,
+        databaseUrl: config.DATABASE_URL,
       }),
     }),
     packageUpdates,

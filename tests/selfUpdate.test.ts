@@ -1,8 +1,13 @@
 import { describe, expect, test, vi } from 'vitest';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Hono } from 'hono';
 import {
   SelfUpdateService,
   detectDeployMode,
+  pnpmInvocation,
+  sanitizeDatabaseUrl,
   type CommandRunner,
 } from '../apps/server/src/modules/updates/selfUpdateService.js';
 import {
@@ -134,58 +139,102 @@ describe('SelfUpdateService', () => {
     ).toThrow(/GitHub Release/);
   });
 
-  test('executes backup -> fetch -> checkout -> install -> build -> migrate sequentially and enforces mutex', async () => {
-    const calls: string[] = [];
-    let releaseFirstStep!: () => void;
-    const firstStepGate = new Promise<void>((resolve) => {
-      releaseFirstStep = resolve;
+  test('wraps pnpm.cmd with cmd.exe on Windows and strips passwords from DATABASE_URL', () => {
+    expect(pnpmInvocation(['install', '--frozen-lockfile'], 'win32')).toEqual({
+      command: 'cmd.exe',
+      args: ['/d', '/s', '/c', 'pnpm.cmd', 'install', '--frozen-lockfile'],
     });
-
-    const runner: CommandRunner = async (command, args) => {
-      calls.push(`${command} ${args.join(' ')}`);
-      if (args[0] === 'scripts/backup.mjs') {
-        await firstStepGate;
-        return { stdout: 'Backup saved to /var/backups/mcp-platform-20261219', stderr: '' };
-      }
-      return { stdout: 'ok', stderr: '' };
-    };
-
-    const svc = new SelfUpdateService({
-      root: process.cwd(),
-      enabled: true,
-      deployMode: 'source',
-      run: runner,
+    expect(pnpmInvocation(['build'], 'linux')).toEqual({
+      command: 'pnpm',
+      args: ['build'],
     });
+    const fixtureUrl = new URL('postgresql://platform@127.0.0.1:5432/platform');
+    fixtureUrl.password = 'fixture-test-val!';
+    const sanitized = sanitizeDatabaseUrl(fixtureUrl.toString());
+    expect(sanitized.url).toBe('postgresql://platform@127.0.0.1:5432/platform');
+    expect(sanitized.pgPassword).toBe('fixture-test-val!');
+  });
 
-    const started = svc.start({
-      action: 'update',
-      targetVersion: 'v0.4.4',
-      allowedTags: ['v0.4.4'],
-    });
-    expect(started.phase).toBe('backup');
+  test('executes native backup -> fetch -> checkout -> install -> build -> migrate sequentially and enforces mutex', async () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'mcp-selfupdate-'));
+    try {
+      writeFileSync(join(tempRoot, '.env'), 'PORT=4300\n');
+      const dataDir = join(tempRoot, '.data');
+      const calls: { command: string; args: string[]; pgPassword?: string }[] = [];
+      let releaseFirstStep!: () => void;
+      const firstStepGate = new Promise<void>((resolve) => {
+        releaseFirstStep = resolve;
+      });
 
-    expect(() =>
-      svc.start({
+      const runner: CommandRunner = async (command, args, options) => {
+        calls.push({ command, args, pgPassword: options.env?.PGPASSWORD });
+        if (command === 'pg_dump') {
+          await firstStepGate;
+        }
+        return { stdout: 'ok', stderr: '' };
+      };
+
+      const dbFixture = new URL('postgresql://platform@127.0.0.1:5432/platform');
+      dbFixture.password = 'unit-test-pw';
+
+      const svc = new SelfUpdateService({
+        root: tempRoot,
+        dataDir,
+        databaseUrl: dbFixture.toString(),
+        platform: 'win32',
+        enabled: true,
+        deployMode: 'source',
+        run: runner,
+      });
+
+      const started = svc.start({
         action: 'update',
         targetVersion: 'v0.4.4',
         allowedTags: ['v0.4.4'],
-      }),
-    ).toThrow(/正在执行/);
+      });
+      expect(started.phase).toBe('backup');
 
-    releaseFirstStep();
-    await waitFor(() => svc.job()?.phase === 'need_restart');
+      expect(() =>
+        svc.start({
+          action: 'update',
+          targetVersion: 'v0.4.4',
+          allowedTags: ['v0.4.4'],
+        }),
+      ).toThrow(/正在执行/);
 
-    const done = svc.job();
-    expect(done?.needRestart).toBe(true);
-    expect(done?.backupPath).toBe('/var/backups/mcp-platform-20261219');
-    expect(done?.error).toBeNull();
-    expect(calls).toHaveLength(6);
-    expect(calls[0]).toContain('scripts/backup.mjs');
-    expect(calls[1]).toBe('git fetch --tags --force origin');
-    expect(calls[2]).toBe('git checkout --detach v0.4.4');
-    expect(calls[3]).toContain('install --frozen-lockfile');
-    expect(calls[4]).toContain('build');
-    expect(calls[5]).toContain('db:migrate');
+      releaseFirstStep();
+      await waitFor(() => svc.job()?.phase === 'need_restart');
+
+      const done = svc.job();
+      expect(done?.needRestart).toBe(true);
+      expect(done?.backupPath).toBeTruthy();
+      expect(existsSync(join(done!.backupPath!, 'platform.env'))).toBe(true);
+      expect(done?.error).toBeNull();
+      expect(calls).toHaveLength(6);
+      expect(calls[0]?.command).toBe('pg_dump');
+      expect(calls[0]?.args.join(' ')).not.toContain('unit-test-pw');
+      expect(calls[0]?.pgPassword).toBe('unit-test-pw');
+      expect(`${calls[1]?.command} ${calls[1]?.args.join(' ')}`).toBe(
+        'git fetch --tags --force origin',
+      );
+      expect(`${calls[2]?.command} ${calls[2]?.args.join(' ')}`).toBe(
+        'git checkout --detach v0.4.4',
+      );
+      expect(calls[3]).toMatchObject({
+        command: 'cmd.exe',
+        args: ['/d', '/s', '/c', 'pnpm.cmd', 'install', '--frozen-lockfile'],
+      });
+      expect(calls[4]).toMatchObject({
+        command: 'cmd.exe',
+        args: ['/d', '/s', '/c', 'pnpm.cmd', 'build'],
+      });
+      expect(calls[5]).toMatchObject({
+        command: 'cmd.exe',
+        args: ['/d', '/s', '/c', 'pnpm.cmd', 'db:migrate'],
+      });
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   test('records failed phase cleanly when a command fails and delays restart callback', async () => {
@@ -193,6 +242,7 @@ describe('SelfUpdateService', () => {
       root: process.cwd(),
       enabled: true,
       deployMode: 'source',
+      backup: async () => '/tmp/mock-backup',
       run: async (_cmd, args) => {
         if (args[0] === 'checkout') throw new Error('tag not found');
         return { stdout: '', stderr: '' };

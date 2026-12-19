@@ -31,9 +31,9 @@ func (s *Service) updateRequest(ctx context.Context, r model.Request, remote boo
 	case "update.check":
 		return s.options.Updater.Check(ctx, input.Force)
 	case "update.apply":
-		return s.options.Updater.Apply(ctx, input.Version)
+		return s.options.Updater.StartApply(input.Version)
 	case "update.rollback":
-		return s.options.Updater.Rollback(ctx, input.Version)
+		return s.options.Updater.StartRollback(input.Version)
 	case "update.restart":
 		if err := s.options.Updater.Restart(); err != nil {
 			return nil, err

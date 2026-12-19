@@ -103,7 +103,7 @@ export function dockerUpgradeCommand(version?: string) {
 }
 
 export function sourceUpgradeCommand(tag: string) {
-  return `pnpm backup && git fetch --tags && git checkout --detach ${tag} && pnpm install --frozen-lockfile && pnpm build && pnpm db:migrate`;
+  return `git fetch --tags && git checkout --detach ${tag} && pnpm install --frozen-lockfile && pnpm build && pnpm db:migrate`;
 }
 
 export function SelfUpdatePanelBody({
@@ -120,9 +120,10 @@ export function SelfUpdatePanelBody({
   const [ackBackup, setAckBackup] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [restartSeconds, setRestartSeconds] = useState(0);
+  const [polling, setPolling] = useState(false);
 
   const initialJob = info.selfUpdate ?? null;
-  const shouldPollJob = Boolean(initialJob && ACTIVE_PHASES.has(initialJob.phase));
+  const shouldPollJob = polling || Boolean(initialJob && ACTIVE_PHASES.has(initialJob.phase));
 
   const jobQuery = useQuery({
     queryKey: ['platform-update-job'],
@@ -133,7 +134,8 @@ export function SelfUpdatePanelBody({
     enabled: shouldPollJob,
     refetchInterval: (query) => {
       const phase = query.state.data?.job?.phase;
-      return phase && ACTIVE_PHASES.has(phase) ? 2000 : false;
+      if (phase && ACTIVE_PHASES.has(phase)) return 2000;
+      return polling && !phase ? 2000 : false;
     },
   });
 
@@ -148,6 +150,7 @@ export function SelfUpdatePanelBody({
 
   useEffect(() => {
     if (jobQuery.data?.job && !ACTIVE_PHASES.has(jobQuery.data.job.phase)) {
+      setPolling(false);
       void queryClient.invalidateQueries({ queryKey: ['version'] });
     }
   }, [jobQuery.data?.job, queryClient]);
@@ -166,6 +169,7 @@ export function SelfUpdatePanelBody({
   const applyMutation = useMutation({
     mutationFn: () => api<SelfUpdateJob>('/admin/platform-update/apply', { method: 'POST' }),
     onSuccess: (started) => {
+      setPolling(true);
       queryClient.setQueryData(['platform-update-job'], {
         deployMode,
         selfUpdateEnabled,
@@ -186,6 +190,7 @@ export function SelfUpdatePanelBody({
         body: json({ version, acknowledgeBackup: true }),
       }),
     onSuccess: (started) => {
+      setPolling(true);
       queryClient.setQueryData(['platform-update-job'], {
         deployMode,
         selfUpdateEnabled,

@@ -204,7 +204,8 @@ func (s *Service) Check(ctx context.Context, force bool) (Status, error) {
 	}
 	s.mu.Unlock()
 
-	stable, err := fetchStableReleases(ctx, s.opts.Client, s.opts.APIBase, s.opts.Repo)
+	apiClient := s.hardenedClient(s.extraAllowedHosts())
+	stable, err := fetchStableReleases(ctx, apiClient, s.opts.APIBase, s.opts.Repo)
 	if err != nil {
 		s.mu.Lock()
 		s.lastErr = err.Error()
@@ -239,25 +240,84 @@ func (s *Service) Check(ctx context.Context, force bool) (Status, error) {
 	return s.buildStatusLocked(), nil
 }
 
-// Apply downloads, verifies SHA-256, and atomically replaces the current binary with targetVersion (or latest if empty).
+// Apply synchronously downloads, verifies SHA-256, and atomically replaces the current binary (used by CLI).
 func (s *Service) Apply(ctx context.Context, targetVersion string) (Status, error) {
-	return s.installRelease(ctx, targetVersion, false)
-}
-
-// Rollback either restores the local .backup file (when targetVersion == "") or downloads an older stable release.
-func (s *Service) Rollback(ctx context.Context, targetVersion string) (Status, error) {
-	if strings.TrimSpace(targetVersion) == "" {
-		return s.rollbackFromBackup()
-	}
-	return s.installRelease(ctx, targetVersion, true)
-}
-
-func (s *Service) rollbackFromBackup() (Status, error) {
 	if !s.opMu.TryLock() {
 		return s.Status(), fmt.Errorf("another self-update or rollback operation is already running")
 	}
 	defer s.opMu.Unlock()
+	return s.installReleaseLocked(ctx, targetVersion, false)
+}
 
+// StartApply detaches download/verify/swap into a background goroutine so local HTTP timeouts never abort it.
+func (s *Service) StartApply(targetVersion string) (Status, error) {
+	if !s.opMu.TryLock() {
+		return s.Status(), fmt.Errorf("another self-update or rollback operation is already running")
+	}
+	if exe, err := s.resolveExecutable(); err != nil {
+		s.opMu.Unlock()
+		return s.Status(), err
+	} else if ok, reason := checkExecutableWritable(exe); !ok {
+		s.opMu.Unlock()
+		return s.Status(), fmt.Errorf("%s", reason)
+	}
+	s.setPhase("checking", targetVersion, true, "")
+	st := s.Status()
+	go func() {
+		defer s.opMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		_, _ = s.installReleaseLocked(ctx, targetVersion, false)
+	}()
+	return st, nil
+}
+
+// Rollback synchronously restores local .backup (when targetVersion == "") or downloads an older release (CLI).
+func (s *Service) Rollback(ctx context.Context, targetVersion string) (Status, error) {
+	if !s.opMu.TryLock() {
+		return s.Status(), fmt.Errorf("another self-update or rollback operation is already running")
+	}
+	defer s.opMu.Unlock()
+	if strings.TrimSpace(targetVersion) == "" {
+		return s.rollbackFromBackupLocked()
+	}
+	return s.installReleaseLocked(ctx, targetVersion, true)
+}
+
+// StartRollback runs offline .backup restore or historical release rollback asynchronously for local UI callers.
+func (s *Service) StartRollback(targetVersion string) (Status, error) {
+	if !s.opMu.TryLock() {
+		return s.Status(), fmt.Errorf("another self-update or rollback operation is already running")
+	}
+	if exe, err := s.resolveExecutable(); err != nil {
+		s.opMu.Unlock()
+		return s.Status(), err
+	} else if ok, reason := checkExecutableWritable(exe); !ok {
+		s.opMu.Unlock()
+		return s.Status(), fmt.Errorf("%s", reason)
+	}
+	phase := "rollback"
+	target := "backup"
+	if strings.TrimSpace(targetVersion) != "" {
+		phase = "checking"
+		target = strings.TrimSpace(targetVersion)
+	}
+	s.setPhase(phase, target, true, "")
+	st := s.Status()
+	go func() {
+		defer s.opMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		if strings.TrimSpace(targetVersion) == "" {
+			_, _ = s.rollbackFromBackupLocked()
+		} else {
+			_, _ = s.installReleaseLocked(ctx, targetVersion, true)
+		}
+	}()
+	return st, nil
+}
+
+func (s *Service) rollbackFromBackupLocked() (Status, error) {
 	s.mu.Lock()
 	s.updating = true
 	s.phase = "rollback"
@@ -289,27 +349,25 @@ func (s *Service) rollbackFromBackup() (Status, error) {
 	return s.buildStatusLocked(), nil
 }
 
-func (s *Service) installRelease(ctx context.Context, targetVersion string, rollback bool) (Status, error) {
-	if !s.opMu.TryLock() {
-		return s.Status(), fmt.Errorf("another self-update or rollback operation is already running")
-	}
-	defer s.opMu.Unlock()
-
+func (s *Service) installReleaseLocked(ctx context.Context, targetVersion string, rollback bool) (Status, error) {
 	exe, err := s.resolveExecutable()
 	if err != nil {
-		return s.Status(), err
+		return s.fail(err)
 	}
 	if ok, reason := checkExecutableWritable(exe); !ok {
-		return s.Status(), fmt.Errorf("%s", reason)
+		return s.fail(fmt.Errorf("%s", reason))
 	}
 	assetName, err := AssetName(s.opts.GOOS, s.opts.GOARCH)
 	if err != nil {
-		return s.Status(), err
+		return s.fail(err)
 	}
 
 	s.setPhase("checking", targetVersion, true, "")
 
-	stable, err := fetchStableReleases(ctx, s.opts.Client, s.opts.APIBase, s.opts.Repo)
+	extraHosts := s.extraAllowedHosts()
+	dlClient := s.hardenedClient(extraHosts)
+
+	stable, err := fetchStableReleases(ctx, dlClient, s.opts.APIBase, s.opts.Repo)
 	if err != nil {
 		return s.fail(err)
 	}
@@ -352,9 +410,6 @@ func (s *Service) installRelease(ctx context.Context, targetVersion string, roll
 	if !ok {
 		return s.fail(fmt.Errorf("release %s does not include mandatory SHA256SUMS asset", chosen.TagName))
 	}
-
-	extraHosts := s.extraAllowedHosts()
-	dlClient := s.hardenedClient(extraHosts)
 
 	s.setPhase("verifying_checksums", chosen.TagName, true, "")
 	expectedSHA, err := fetchExpectedSHA256(ctx, dlClient, checksumAsset.BrowserDownloadURL, assetName, extraHosts, s.opts.AllowHTTPForTest)

@@ -20,6 +20,7 @@ const (
 )
 
 var defaultTrustedHosts = map[string]bool{
+	"api.github.com":                       true,
 	"github.com":                           true,
 	"objects.githubusercontent.com":        true,
 	"release-assets.githubusercontent.com": true,

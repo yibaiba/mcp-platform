@@ -228,3 +228,80 @@ func TestRejectsChecksumMismatchAndUntrustedHosts(t *testing.T) {
 		t.Fatalf("expected untrusted host error, got %v", err)
 	}
 }
+
+func TestStartApplyAsyncAndAPIRedirect(t *testing.T) {
+	assetName, _ := AssetName(runtime.GOOS, runtime.GOARCH)
+	origBytes := []byte("v0.4.2-orig")
+	newBytes := []byte("v0.4.5-async-redirected")
+
+	var serverURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/yibaiba/mcp-platform/releases":
+			http.Redirect(w, r, serverURL+"/mirror/releases", http.StatusFound)
+		case "/mirror/releases":
+			_ = json.NewEncoder(w).Encode([]Release{{
+				TagName: "v0.4.5",
+				HTMLURL: "https://github.com/yibaiba/mcp-platform/releases/tag/v0.4.5",
+				Assets: []Asset{
+					{Name: assetName, BrowserDownloadURL: serverURL + "/dl/" + assetName},
+					{Name: "SHA256SUMS", BrowserDownloadURL: serverURL + "/dl/SHA256SUMS"},
+				},
+			}})
+		case "/dl/" + assetName:
+			_, _ = w.Write(newBytes)
+		case "/dl/SHA256SUMS":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", sha256Hex(newBytes), assetName)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	serverURL = srv.URL
+	parsed, _ := url.Parse(serverURL)
+
+	tmpDir := t.TempDir()
+	exePath := filepath.Join(tmpDir, "connector")
+	_ = os.WriteFile(exePath, origBytes, 0o755)
+
+	// Simulate platformclient.New which disables redirects on the base client.
+	baseClient := *srv.Client()
+	baseClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	svc := New(Options{
+		CurrentVersion:    "0.4.2",
+		ExecutablePath:    exePath,
+		Client:            &baseClient,
+		APIBase:           serverURL,
+		AllowHTTPForTest:  true,
+		ExtraAllowedHosts: []string{parsed.Hostname()},
+	})
+
+	// Check must follow safe redirect to allowed mirror host.
+	st, err := svc.Check(context.Background(), true)
+	if err != nil || !st.HasUpdate || st.LatestVersion != "v0.4.5" {
+		t.Fatalf("Check across redirect failed: st=%+v err=%v", st, err)
+	}
+
+	// StartApply returns immediately with Updating=true and completes in background.
+	started, err := svc.StartApply("v0.4.5")
+	if err != nil || !started.Updating {
+		t.Fatalf("StartApply failed: st=%+v err=%v", started, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur := svc.Status()
+		if !cur.Updating {
+			if !cur.NeedRestart || cur.Error != "" {
+				t.Fatalf("unexpected final async status: %+v", cur)
+			}
+			got, _ := os.ReadFile(exePath)
+			if string(got) != string(newBytes) {
+				t.Fatalf("expected %q, got %q", newBytes, got)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for async StartApply")
+}

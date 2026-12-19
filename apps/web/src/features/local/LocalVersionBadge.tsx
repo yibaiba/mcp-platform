@@ -63,6 +63,16 @@ async function callLocalUpdate<T>(
   return data as T;
 }
 
+const LOCAL_PHASE_LABELS: Record<string, string> = {
+  checking: '正在查询 GitHub Release…',
+  verifying_checksums: '正在拉取并核对 SHA256SUMS…',
+  downloading: '正在下载并实时校验 SHA-256…',
+  replacing: '正在原子替换可执行文件并保留 .backup…',
+  rollback: '正在恢复本地 .backup 副本…',
+  need_restart: '替换完成，等待重启生效',
+  failed: '更新失败',
+};
+
 export function LocalVersionBadge({ csrf }: { csrf: string }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<ConnectorUpdateStatus | null>(null);
@@ -105,6 +115,36 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!status?.updating) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void callLocalUpdate<ConnectorUpdateStatus>(csrf, 'update.status')
+        .then((next) => {
+          if (!active) return;
+          setStatus(next);
+          if (!next.updating) {
+            if (next.needRestart) {
+              setMessage(
+                next.targetVersion === 'backup'
+                  ? '已从本地 .backup 原子恢复上一版本，请重启生效。'
+                  : `已校验 SHA-256 并替换至 ${next.targetVersion ?? next.latestVersion ?? '目标版本'}，请重启生效。`,
+              );
+            } else if (next.error) {
+              setError(next.error);
+            }
+          }
+        })
+        .catch(() => {
+          // Keep polling until the background task finishes.
+        });
+    }, 1500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [csrf, status?.updating]);
+
   async function runAction(
     label: string,
     action: 'update.check' | 'update.apply' | 'update.rollback',
@@ -116,7 +156,9 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
     try {
       const next = await callLocalUpdate<ConnectorUpdateStatus>(csrf, action, content);
       setStatus(next);
-      if (action === 'update.apply') {
+      if (next.updating) {
+        setMessage('已在后台启动更新任务，关闭弹窗或慢速网络不会中断下载…');
+      } else if (action === 'update.apply') {
         setMessage(`已校验 SHA-256 并替换至 ${next.targetVersion ?? next.latestVersion ?? '最新版本'}，请重启生效。`);
       } else if (action === 'update.rollback') {
         setMessage('已完成版本回退，请重启连接器生效。');
@@ -224,9 +266,10 @@ export function LocalVersionBadge({ csrf }: { csrf: string }) {
                 )}
               </button>
             </div>
-          ) : busy ? (
+          ) : status.updating || busy ? (
             <div className="local-version-card">
-              <LoaderCircle size={14} className="spin" /> {busy}
+              <LoaderCircle size={14} className="spin" />{' '}
+              {status.updating ? (LOCAL_PHASE_LABELS[status.phase] ?? '正在执行更新…') : busy}
             </div>
           ) : status.hasUpdate ? (
             <div className="local-version-card is-amber">
