@@ -85,7 +85,10 @@ async function waitForHealth(base = origin) {
     try {
       const response = await request(`${base}/health`);
       assert.equal(response.status, 200);
-      assert.deepEqual(await response.json(), { status: 'ok', piEnabled: false });
+      const body = await response.json();
+      assert.equal(body.status, 'ok');
+      assert.equal(body.piEnabled, false);
+      assert.equal(typeof body.bootId, 'string');
       return;
     } catch (error) {
       lastError = error;
