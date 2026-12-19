@@ -272,7 +272,7 @@ func (m *Manager) openSession(ctx context.Context, transport mcp.Transport, p Pa
 			}
 		}
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcp-platform-connector", Version: "0.4.3"}, options)
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcp-platform-connector", Version: "0.4.4"}, options)
 	session, err := client.Connect(sessionCtx, transport, nil)
 	detached := stop()
 	if err != nil {
