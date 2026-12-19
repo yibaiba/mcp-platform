@@ -485,6 +485,7 @@ export function createServices(db: Database, config: Config) {
         deployMode: config.PLATFORM_DEPLOY_MODE,
         dataDir: config.DATA_DIR,
         databaseUrl: config.DATABASE_URL,
+        pgContainer: config.SELF_UPDATE_PG_CONTAINER,
         schemaStatus: readSchemaStatus,
       }),
     }),

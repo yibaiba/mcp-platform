@@ -73,6 +73,18 @@ export const envSchema = z
     SELF_UPDATE_ENABLED: withDefault(z.enum(['true', 'false']).default('false')),
     // Deployment mode override for update guidance/actions: auto (detect /.dockerenv or .git) | docker | source.
     PLATFORM_DEPLOY_MODE: withDefault(z.enum(['auto', 'docker', 'source']).default('auto')),
+    // Optional PostgreSQL Docker container name when running source deployment against a containerized DB.
+    SELF_UPDATE_PG_CONTAINER: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z
+        .string()
+        .trim()
+        .regex(
+          /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/,
+          'SELF_UPDATE_PG_CONTAINER 必须是合法的 Docker 容器名称',
+        )
+        .optional(),
+    ),
   })
   .refine(
     (value) => !value.CONFIG_MANIFEST_FILE || Boolean(value.CONFIG_MANIFEST_OWNER),

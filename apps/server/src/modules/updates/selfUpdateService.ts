@@ -1,11 +1,13 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   statSync,
 } from 'node:fs';
@@ -53,10 +55,11 @@ export type SelfUpdateJob = {
 export type CommandRunner = (
   command: string,
   args: string[],
-  options: { cwd: string; timeoutMs: number; env?: NodeJS.ProcessEnv },
+  options: { cwd: string; timeoutMs: number; env?: NodeJS.ProcessEnv; outputFile?: string },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const STRICT_RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
+const STRICT_CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 const STEP_TIMEOUT_MS = 5 * 60_000;
 const TOTAL_TIMEOUT_MS = 15 * 60_000;
 
@@ -87,7 +90,7 @@ export function pnpmInvocation(
 export function sanitizeDatabaseUrl(
   rawUrl: string,
   passwordFile?: string,
-): { url: string; pgPassword?: string } {
+): { url: string; pgPassword?: string; username: string; database: string } {
   const parsed = new URL(rawUrl);
   const queryPasswords = parsed.searchParams.getAll('password');
   let pgPassword: string | undefined;
@@ -96,22 +99,67 @@ export function sanitizeDatabaseUrl(
   } else if (passwordFile && existsSync(passwordFile)) {
     pgPassword = readFileSync(passwordFile, 'utf8').replace(/\r?\n$/, '');
   }
+  const username = parsed.username ? decodeURIComponent(parsed.username) : 'postgres';
+  const database = parsed.pathname.replace(/^\//, '')
+    ? decodeURIComponent(parsed.pathname.replace(/^\//, ''))
+    : 'postgres';
   parsed.password = '';
   parsed.searchParams.delete('password');
-  return { url: parsed.toString(), pgPassword };
+  return { url: parsed.toString(), pgPassword, username, database };
 }
 
 const defaultRunner: CommandRunner = async (command, args, options) => {
+  const env = {
+    ...process.env,
+    ...options.env,
+    GIT_TERMINAL_PROMPT: '0',
+  };
+  if (options.outputFile) {
+    const fd = openSync(options.outputFile, 'wx', 0o600);
+    return new Promise((resolvePromise, rejectPromise) => {
+      const child = spawn(command, args, {
+        cwd: options.cwd,
+        windowsHide: true,
+        env,
+        stdio: ['ignore', fd, 'pipe'],
+      });
+      let stderr = '';
+      let settled = false;
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          closeSync(fd);
+        } catch {
+          // Ignore double close.
+        }
+        if (err) rejectPromise(err);
+        else resolvePromise({ stdout: '', stderr });
+      };
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        finish(new Error(`${command} timed out after ${options.timeoutMs}ms`));
+      }, options.timeoutMs);
+      child.stderr?.on('data', (chunk: Buffer) => {
+        if (stderr.length < 32_768) stderr += chunk.toString('utf8');
+      });
+      child.once('error', (error) => finish(error));
+      child.once('exit', (code, signal) => {
+        if (code === 0) finish();
+        else {
+          const detail = stderr.trim() || `exit code ${code ?? 'null'} (signal ${signal ?? 'none'})`;
+          finish(new Error(`${command} failed: ${detail}`));
+        }
+      });
+    });
+  }
   const result = await execFileAsync(command, args, {
     cwd: options.cwd,
     timeout: options.timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
-    env: {
-      ...process.env,
-      ...options.env,
-      GIT_TERMINAL_PROMPT: '0',
-    },
+    env,
   });
   return { stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
 };
@@ -128,9 +176,15 @@ export function parseAppliedMigrationCount(stdout: string): number | null {
   return null;
 }
 
-export function buildRestoreHint(backupPath: string | null): string | null {
+export function buildRestoreHint(
+  backupPath: string | null,
+  pgContainer?: string,
+): string | null {
   if (!backupPath) return null;
   const dumpFile = join(backupPath, 'database.dump');
+  if (pgContainer && STRICT_CONTAINER_NAME.test(pgContainer)) {
+    return `docker exec -i ${pgContainer} pg_restore --clean --if-exists --username platform --dbname platform < "${dumpFile}"`;
+  }
   return `pg_restore --clean --if-exists --dbname "$DATABASE_URL" "${dumpFile}"`;
 }
 
@@ -149,6 +203,7 @@ export class SelfUpdateService {
       dataDir?: string;
       databaseUrl?: string;
       databasePasswordFile?: string;
+      pgContainer?: string;
       platform?: NodeJS.Platform;
       run?: CommandRunner;
       backup?: (timeoutMs: number) => Promise<string | null>;
@@ -266,7 +321,7 @@ export class SelfUpdateService {
     if (!databaseUrl) {
       throw new Error('缺少 DATABASE_URL，无法执行升级前数据库备份');
     }
-    const { url, pgPassword } = sanitizeDatabaseUrl(
+    const { url, pgPassword, username, database } = sanitizeDatabaseUrl(
       databaseUrl,
       this.deps.databasePasswordFile ?? process.env.DATABASE_PASSWORD_FILE,
     );
@@ -305,11 +360,36 @@ export class SelfUpdateService {
     }
 
     const dumpPath = join(backupDir, 'database.dump');
-    await run('pg_dump', ['--format=custom', '--file', dumpPath, '--dbname', url], {
-      cwd: this.deps.root,
-      timeoutMs,
-      env: pgPassword ? { PGPASSWORD: pgPassword } : undefined,
-    });
+    const container = this.deps.pgContainer?.trim();
+    if (container) {
+      if (!STRICT_CONTAINER_NAME.test(container)) {
+        throw new Error('SELF_UPDATE_PG_CONTAINER 包含非法字符，已拒绝执行备份');
+      }
+      // Pass `-e PGPASSWORD` without `=value` so Docker forwards it from the child env, never argv.
+      const dockerArgs = ['exec'];
+      if (pgPassword) dockerArgs.push('-e', 'PGPASSWORD');
+      dockerArgs.push(
+        container,
+        'pg_dump',
+        '--format=custom',
+        '--username',
+        username,
+        '--dbname',
+        database,
+      );
+      await run('docker', dockerArgs, {
+        cwd: this.deps.root,
+        timeoutMs,
+        env: pgPassword ? { PGPASSWORD: pgPassword } : undefined,
+        outputFile: dumpPath,
+      });
+    } else {
+      await run('pg_dump', ['--format=custom', '--file', dumpPath, '--dbname', url], {
+        cwd: this.deps.root,
+        timeoutMs,
+        env: pgPassword ? { PGPASSWORD: pgPassword } : undefined,
+      });
+    }
     return backupDir;
   }
 
@@ -385,7 +465,7 @@ export class SelfUpdateService {
         };
       }
       if (job.action === 'rollback' || afterSchema?.schemaAhead) {
-        job.restoreHint = buildRestoreHint(job.backupPath);
+        job.restoreHint = buildRestoreHint(job.backupPath, this.deps.pgContainer);
       }
 
       job.phase = 'need_restart';

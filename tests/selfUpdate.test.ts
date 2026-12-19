@@ -472,3 +472,80 @@ describe('platformUpdateRoutes access & CLI Bearer guards', () => {
     });
   });
 });
+
+describe('SelfUpdateService containerized pg_dump backup', () => {
+  test('uses docker exec -e PGPASSWORD without leaking credentials in argv and streams to outputFile', async () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'mcp-selfupdate-pgc-'));
+    try {
+      const calls: {
+        command: string;
+        args: string[];
+        pgPassword?: string;
+        outputFile?: string;
+      }[] = [];
+      const runner: CommandRunner = async (command, args, options) => {
+        calls.push({
+          command,
+          args,
+          pgPassword: options.env?.PGPASSWORD,
+          outputFile: options.outputFile,
+        });
+        return { stdout: '数据库已是最新，没有需要应用的迁移。', stderr: '' };
+      };
+      const dbFixture = new URL('postgresql://platform@127.0.0.1:5432/mcp_db');
+      dbFixture.password = 'container-secret-val';
+
+      const svc = new SelfUpdateService({
+        root: tempRoot,
+        dataDir: join(tempRoot, '.data'),
+        databaseUrl: dbFixture.toString(),
+        pgContainer: 'mcp-platform-pg',
+        enabled: true,
+        deployMode: 'source',
+        run: runner,
+      });
+      svc.start({ action: 'rollback', targetVersion: 'v0.4.2', allowedTags: ['v0.4.2'] });
+      await waitFor(() => svc.job()?.phase === 'need_restart');
+
+      expect(calls[0]?.command).toBe('docker');
+      expect(calls[0]?.args).toEqual([
+        'exec',
+        '-e',
+        'PGPASSWORD',
+        'mcp-platform-pg',
+        'pg_dump',
+        '--format=custom',
+        '--username',
+        'platform',
+        '--dbname',
+        'mcp_db',
+      ]);
+      expect(calls[0]?.args.join(' ')).not.toContain('container-secret-val');
+      expect(calls[0]?.pgPassword).toBe('container-secret-val');
+      expect(calls[0]?.outputFile).toContain('database.dump');
+      expect(svc.job()?.restoreHint).toContain('docker exec -i mcp-platform-pg pg_restore');
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('rejects invalid container names during backup', async () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'mcp-selfupdate-badc-'));
+    try {
+      const svc = new SelfUpdateService({
+        root: tempRoot,
+        dataDir: join(tempRoot, '.data'),
+        databaseUrl: 'postgresql://platform@127.0.0.1:5432/platform',
+        pgContainer: '-bad;container',
+        enabled: true,
+        deployMode: 'source',
+        run: async () => ({ stdout: '', stderr: '' }),
+      });
+      svc.start({ action: 'update', targetVersion: 'v0.4.4', allowedTags: ['v0.4.4'] });
+      await waitFor(() => svc.job()?.phase === 'failed');
+      expect(svc.job()?.error).toContain('SELF_UPDATE_PG_CONTAINER');
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+});
